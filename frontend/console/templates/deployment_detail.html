@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ deployment.name }} · {{ deployment.namespace }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-10" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-11" />
     <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
     <style>
     code {
@@ -47,11 +47,27 @@
       <section class="page-grid">
         <div class="panel">
           <h2>Deployment</h2>
-          <dl class="detail-list">
+          <dl class="detail-list deployment-readonly">
             <dt>Created</dt><dd>{{ deployment.created_at }}</dd>
             <dt>Ready replicas</dt><dd>{{ deployment.replicas_ready }} / {{ deployment.replicas_desired }}</dd>
             <dt>Strategy</dt><dd>{{ deployment.strategy }}</dd>
           </dl>
+          <fieldset class="deployment-editable hidden">
+            <legend>Scaling and rollout</legend>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="deployment-replicas">Desired replicas</label>
+                <input id="deployment-replicas" form="deployment-update-form" name="replicas" type="number" min="1" step="1" value="{{ deployment.replicas_desired }}" required />
+              </div>
+              <div class="form-group">
+                <label for="deployment-strategy">Strategy</label>
+                <select id="deployment-strategy" form="deployment-update-form" name="strategy">
+                  <option value="RollingUpdate" {% if deployment.strategy == "RollingUpdate" %}selected{% endif %}>Rolling update</option>
+                  <option value="Recreate" {% if deployment.strategy == "Recreate" %}selected{% endif %}>Recreate</option>
+                </select>
+              </div>
+            </div>
+          </fieldset>
         </div>
         {% if service_ports or containers %}
         <div class="panel">
@@ -59,11 +75,16 @@
             <h2>Exposed ports</h2><a href="{% url 'tunnels' %}?highlight={{ deployment.name }}">Network view</a>
           </div>
           <div class="deployment-readonly">
-          {% for port in service_ports %}
-            <div class="list-row"><span>Container port {{ port.target_port }}</span><span class="list-row-meta">Forwarded to {{ port.port }}</span></div>
-          {% empty %}
-            <div class="list-row-meta">No exposed ports.</div>
-          {% endfor %}
+            <table>
+              <thead><tr><th scope="col">Internal</th><th scope="col">External</th></tr></thead>
+              <tbody>
+                {% for port in service_ports %}
+                <tr><td>{{ port.target_port }}</td><td>{{ port.port }}</td></tr>
+                {% empty %}
+                <tr><td colspan="2">No exposed ports.</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
           </div>
           <div class="form-group deployment-editable hidden">
             <label for="ports">Port mappings</label>
@@ -189,7 +210,13 @@
       <section class="page-section">
         <div class="page-section-heading"><h2>Pod logs</h2></div>
         {% for pod in pods %}
-        <article class="panel log-panel"><h3>{{ pod.name }}</h3><iframe title="Logs for {{ pod.name }}" src="{% url 'pod_logs' deployment.namespace pod.name %}"></iframe></article>
+        <article class="panel log-panel">
+          <div class="page-section-heading">
+            <h3>{{ pod.name }}</h3>
+            <button class="button-secondary" type="button" onclick="reloadPodLogs('pod-log-{{ forloop.counter }}')">Reload logs</button>
+          </div>
+          <iframe id="pod-log-{{ forloop.counter }}" title="Logs for {{ pod.name }}" src="{% url 'pod_logs' deployment.namespace pod.name %}"></iframe>
+        </article>
         {% empty %}<p class="list-row-meta">No pod logs available.</p>{% endfor %}
       </section>
     </main>
@@ -215,6 +242,19 @@
         const willShow = section.classList.contains("hidden");
         section.classList.toggle("hidden", !willShow);
         button.innerText = willShow ? "Hide" : "Show";
+      }
+
+      function reloadPodLogs(frameId) {
+        const frame = document.getElementById(frameId);
+        const url = new URL(frame.src);
+        url.searchParams.set("reload", Date.now());
+        frame.src = url.toString();
+      }
+
+      const pageUrl = new URL(window.location.href);
+      if (pageUrl.searchParams.get("refresh") === "1") {
+        pageUrl.searchParams.delete("refresh");
+        window.setTimeout(() => window.location.replace(pageUrl.toString()), 2000);
       }
     </script>
   </body>

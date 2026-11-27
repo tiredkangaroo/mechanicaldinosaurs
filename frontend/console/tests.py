@@ -7,6 +7,7 @@ from cryptography.fernet import Fernet
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
+from kubernetes import client
 
 from .models import (
     APIKey,
@@ -92,9 +93,11 @@ class UpdateDeploymentTests(TestCase):
                 template=SimpleNamespace(
                     metadata=SimpleNamespace(labels={"app": "example"}),
                     spec=SimpleNamespace(
-                        containers=[
-                            SimpleNamespace(name="example-container", env=[])
-                        ]
+                        containers=[client.V1Container(
+                            name="example-container",
+                            image="example/image:latest",
+                            env=[],
+                        )]
                     ),
                 ),
             ),
@@ -112,18 +115,28 @@ class UpdateDeploymentTests(TestCase):
                 "memoryResourceRequest": "256Mi",
                 "cpuResourceLimit": "500m",
                 "memoryResourceLimit": "512Mi",
+                "replicas": "4",
+                "strategy": "Recreate",
                 "ports": "8080:80",
                 "env_vars": "ENV=production\nDEBUG=false",
             },
         )
 
         self.assertEqual(response.status_code, 302)
+        self.assertIn("refresh=1", response["Location"])
         patch_deployment.assert_called_once()
         deployment_body = patch_deployment.call_args.kwargs["body"]
+        deployment_spec_patch = deployment_body["spec"]
+        self.assertEqual(deployment_spec_patch["replicas"], 4)
+        self.assertEqual(deployment_spec_patch["strategy"], {
+            "type": "Recreate",
+            "rollingUpdate": None,
+        })
         container_patch = deployment_body["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(container_patch["image"], "example/image:latest")
         self.assertEqual(container_patch["resources"]["requests"]["cpu"], "250m")
         self.assertEqual(container_patch["ports"], [
-            {"container_port": 8080, "protocol": "TCP"}
+            {"containerPort": 8080, "protocol": "TCP"}
         ])
         self.assertEqual(container_patch["env"], [
             {"name": "ENV", "value": "production"},
@@ -137,7 +150,7 @@ class UpdateDeploymentTests(TestCase):
                     "ports": [{
                         "name": "port-8080",
                         "port": 80,
-                        "target_port": 8080,
+                        "targetPort": 8080,
                         "protocol": "TCP",
                     }]
                 }
@@ -145,12 +158,27 @@ class UpdateDeploymentTests(TestCase):
             _content_type="application/merge-patch+json",
         )
         record = Deployment.objects.get(name="example-deployment")
-        self.assertEqual(record.replicas_desired, 2)
+        self.assertEqual(record.replicas_desired, 4)
         self.assertEqual(record.service_name, "example-service")
 
     @patch("console.k3_views.k3.configure")
     @patch("console.k3_views.k3.kube_app_api.read_namespaced_deployment")
     def test_invalid_port_mapping_is_rejected(self, read_deployment, configure):
+        read_deployment.return_value = SimpleNamespace(
+            spec=SimpleNamespace(
+                replicas=1,
+                strategy=SimpleNamespace(type="RollingUpdate"),
+                template=SimpleNamespace(
+                    spec=SimpleNamespace(
+                        containers=[client.V1Container(
+                            name="example-container",
+                            image="example/image:latest",
+                            env=[],
+                        )]
+                    )
+                ),
+            )
+        )
         response = self.client.post(self.url, {"ports": "invalid"})
 
         self.assertEqual(response.status_code, 400)

@@ -325,8 +325,28 @@ def update_deployment(request, namespace, deployment_name):
         if not containers:
             return HttpResponse("deployment has no containers to update", status=400)
         container = containers[0]
+        current_strategy = getattr(deployment.spec, "strategy", None)
+        current_strategy_type = (
+            getattr(current_strategy, "type", None) or "RollingUpdate"
+        )
 
         try:
+            replicas_raw = request.POST.get("replicas", "").strip()
+            if replicas_raw:
+                replicas = int(replicas_raw)
+            elif deployment.spec.replicas is not None:
+                replicas = deployment.spec.replicas
+            else:
+                replicas = 1
+            if replicas < 1:
+                raise ValueError("replicas must be at least 1")
+
+            strategy_type = request.POST.get(
+                "strategy", current_strategy_type
+            ).strip()
+            if strategy_type not in {"RollingUpdate", "Recreate"}:
+                raise ValueError("strategy must be RollingUpdate or Recreate")
+
             current_resources = getattr(container, "resources", None)
             resource_requests = dict(
                 getattr(current_resources, "requests", None) or {}
@@ -364,9 +384,9 @@ def update_deployment(request, namespace, deployment_name):
                     target_port, service_port = int(target_raw.strip()), int(service_raw.strip())
                     if not 1 <= target_port <= 65535 or not 1 <= service_port <= 65535:
                         raise ValueError("ports must be between 1 and 65535")
-                    if target_port in [port["container_port"] for port in container_ports]:
+                    if target_port in [port["containerPort"] for port in container_ports]:
                         raise ValueError(f"duplicate container port: {target_port}")
-                    container_ports.append({"container_port": target_port, "protocol": "TCP"})
+                    container_ports.append({"containerPort": target_port, "protocol": "TCP"})
                     service_ports.append({
                         "name": f"port-{target_port}",
                         "port": service_port,
@@ -400,22 +420,40 @@ def update_deployment(request, namespace, deployment_name):
                     name=existing_env.name, value_from=existing_env.value_from
                 ))
 
+        api_client = client.ApiClient()
+        container_patch = api_client.sanitize_for_serialization(container)
+        container_patch.update({
+            "resources": {
+                "requests": resource_requests or None,
+                "limits": resource_limits or None,
+            },
+            "ports": container_ports,
+            "env": api_client.sanitize_for_serialization(env),
+        })
+
+        strategy_patch = {"type": strategy_type}
+        if strategy_type == "Recreate":
+            strategy_patch["rollingUpdate"] = None
+        elif current_strategy_type == "Recreate":
+            strategy_patch["rollingUpdate"] = {
+                "maxSurge": "25%",
+                "maxUnavailable": "25%",
+            }
+        elif getattr(current_strategy, "rolling_update", None) is not None:
+            strategy_patch["rollingUpdate"] = api_client.sanitize_for_serialization(
+                current_strategy.rolling_update
+            )
+
         k3.kube_app_api.patch_namespaced_deployment(
             name=deployment_name,
             namespace=namespace,
             body={
                 "spec": {
+                    "replicas": replicas,
+                    "strategy": strategy_patch,
                     "template": {
                         "spec": {
-                            "containers": [{
-                                "name": container.name,
-                                "resources": {
-                                    "requests": resource_requests or None,
-                                    "limits": resource_limits or None,
-                                },
-                                "ports": container_ports,
-                                "env": env,
-                            }]
+                            "containers": [container_patch]
                         }
                     }
                 }
@@ -433,7 +471,19 @@ def update_deployment(request, namespace, deployment_name):
                 k3.kube_core_api.patch_namespaced_service(
                     name=service_name,
                     namespace=namespace,
-                    body={"spec": {"ports": service_ports}},
+                    body={
+                        "spec": {
+                            "ports": [
+                                {
+                                    "name": port["name"],
+                                    "port": port["port"],
+                                    "targetPort": port["target_port"],
+                                    "protocol": port["protocol"],
+                                }
+                                for port in service_ports
+                            ]
+                        }
+                    },
                     _content_type="application/merge-patch+json",
                 )
             else:
@@ -457,7 +507,7 @@ def update_deployment(request, namespace, deployment_name):
             )
             service_name = None
 
-        record, created = Deployment.objects.get_or_create(
+        record, _ = Deployment.objects.get_or_create(
             namespace=namespace,
             name=deployment_name,
             defaults={
@@ -466,17 +516,13 @@ def update_deployment(request, namespace, deployment_name):
             },
         )
         record.service_name = service_name
-        update_fields = ["service_name"]
-        if deployment.spec.replicas:
-            record.replicas_desired = deployment.spec.replicas
-            update_fields.append("replicas_desired")
-        if not created:
-            record.save(update_fields=update_fields)
-        return redirect(
+        record.replicas_desired = replicas
+        record.save(update_fields=["service_name", "replicas_desired"])
+        detail_url = reverse(
             "deployment_detail",
-            namespace=namespace,
-            deployment_name=deployment_name,
+            kwargs={"namespace": namespace, "deployment_name": deployment_name},
         )
+        return redirect(f"{detail_url}?refresh=1")
     except ApiException as error:
         return HttpResponse(f"error updating deployment: {str(error)}", status=503)
 
