@@ -11,6 +11,93 @@
     code {
         background-color: transparent;
     }
+    .deployment-message {
+        margin: 0 0 18px;
+    }
+    .public-route-action-cell {
+        width: 1%;
+        text-align: right;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    .deployment-public-route + .deployment-public-route {
+        margin-top: 9px;
+        border-top: 1px solid var(--app-line);
+        padding-top: 8px;
+    }
+    .deployment-public-route {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 12px;
+    }
+    .deployment-public-route-content {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+    }
+    .public-route-remove-form {
+        margin: 0;
+        align-self: start;
+    }
+    .public-route-remove-button {
+        display: grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        min-height: 20px;
+        padding: 0;
+        border: 0 !important;
+        border-radius: 0;
+        background: transparent !important;
+        color: var(--app-danger);
+        transform: none;
+        box-shadow: none;
+    }
+    .public-route-remove-button:hover {
+        background: transparent !important;
+        color: var(--app-danger);
+        transform: none;
+    }
+    .public-route-add-button {
+        width: 34px;
+        min-height: 34px;
+        padding: 0;
+        border-radius: 50%;
+        font-size: 20px;
+        line-height: 1;
+    }
+    .public-route-form {
+        display: grid;
+        gap: 16px;
+        margin-top: 18px;
+    }
+    .public-route-hostname-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.2fr);
+        align-items: end;
+        gap: 10px;
+    }
+    .public-route-hostname-separator {
+        padding-bottom: 10px;
+        color: var(--app-muted);
+    }
+    .public-route-host-preview {
+        margin: -8px 0 0;
+        color: var(--app-muted);
+        font-size: 13px;
+    }
+    @media (max-width: 480px) {
+        .public-route-hostname-row {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 12px;
+        }
+        .public-route-hostname-separator {
+            display: none;
+        }
+    }
     </style>
   </head>
   <body class="app-page">
@@ -39,6 +126,9 @@
           <form method="POST" action="{% url 'delete_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-dangerous">Delete</button></form>
         </div>
       </header>
+      {% for message in messages %}
+      <div class="deployment-message {% if message.tags == 'error' %}error-flash{% else %}notice-success{% endif %}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">{{ message }}</div>
+      {% endfor %}
 
       {% if containers %}
       <form id="deployment-update-form" method="POST" action="{% url 'update_deployment' deployment.namespace deployment.name %}">{% csrf_token %}</form>
@@ -77,12 +167,67 @@
           </div>
           <div class="deployment-readonly">
             <table>
-              <thead><tr><th scope="col">Internal</th><th scope="col">External</th></tr></thead>
+              <thead><tr><th scope="col">Internal</th><th scope="col">External</th><th scope="col">Public Route</th><th scope="col" aria-label="Actions"></th></tr></thead>
               <tbody>
                 {% for port in service_ports %}
-                <tr><td>{{ port.target_port }}</td><td>{{ port.port }}</td></tr>
+                <tr>
+                  <td>{{ port.target_port }}</td>
+                  <td>{{ port.port }}</td>
+                  <td>
+                    {% if public_routes_status == "available" %}
+                      {% for route in port.public_routes %}
+                        <div class="deployment-public-route">
+                        <div class="deployment-public-route-content">
+                        {% if route.hostname %}
+                          {% if route.type == "https" or route.type == "http" %}
+                        <a href="https://{{ route.hostname }}" target="_blank" rel="noopener noreferrer">https://{{ route.hostname }}</a>
+                          {% else %}
+                        <code>{{ route.type }}://{{ route.hostname }}</code>
+                          {% endif %}
+                        <span class="list-row-meta">on <a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a></span>
+                        {% if route.path %}<span class="list-row-meta">Path match: <code>{{ route.path }}</code></span>{% endif %}
+                        {% else %}
+                        <span class="list-row-meta">Routed on <a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a> · hostname unavailable</span>
+                        {% endif %}
+                        </div>
+                        {% if route.hostname and route.tunnel_id %}
+                        <form method="POST" action="{{ public_route_delete_url }}" class="public-route-remove-form" onsubmit="return confirm('Remove this public route?')">
+                          {% csrf_token %}
+                          <input type="hidden" name="machine_name" value="{{ route.machine_name }}" />
+                          <input type="hidden" name="tunnel_id" value="{{ route.tunnel_id }}" />
+                          <input type="hidden" name="hostname" value="{{ route.hostname }}" />
+                          <input type="hidden" name="service_url" value="{{ route.service_url }}" />
+                          <input type="hidden" name="service_port" value="{{ route.service_port }}" />
+                          <input type="hidden" name="path" value="{{ route.path|default:'' }}" />
+                          <button class="public-route-remove-button" type="submit" title="Remove public route" aria-label="Remove public route for {{ route.hostname }}">
+                            <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                              <path d="M2.5 4h11M6 4V2.5h4V4m2.5 0-.6 9H4.1l-.6-9m3 2.5v4.5m3-4.5v4.5" />
+                            </svg>
+                          </button>
+                        </form>
+                        {% endif %}
+                        </div>
+                      {% empty %}
+                      <span class="list-row-meta">Internal only</span>
+                      {% endfor %}
+                    {% elif public_routes_status == "not_configured" %}
+                    <span class="list-row-meta">Not configured · <a href="{% url 'linked_apis' %}?tab=cloudflare">configure Cloudflare</a></span>
+                    {% else %}
+                    <span class="list-row-meta">Public route lookup unavailable</span>
+                    {% endif %}
+                  </td>
+                  <td class="public-route-action-cell">
+                    <button
+                      class="icon-button public-route-add-button"
+                      type="button"
+                      aria-label="Add public route for port {{ port.port }}"
+                      title="Add public route"
+                      onclick="openPublicRouteDialog('{{ port.port }}')"
+                    >+</button>
+                  </td>
+                </tr>
                 {% empty %}
-                <tr><td colspan="2">No exposed ports.</td></tr>
+                <tr><td colspan="4">No exposed ports.</td></tr>
                 {% endfor %}
               </tbody>
             </table>
@@ -199,7 +344,7 @@
               <dt>Created</dt><dd>{{ pod.created_at }} UTC</dd>
               <dt>Restarts</dt><dd>{{ pod.restarts }}</dd>
               <dt>IP</dt><dd>{{ pod.ip }}</dd>
-              <dt>Node</dt><dd>{{ pod.node }}</dd>
+              <dt>Node</dt><dd>{% if pod.node_machine_name %}<a href="{% url 'machine_detail' pod.node_machine_name %}">{{ pod.node }}</a>{% else %}{{ pod.node }}{% endif %}</dd>
             </dl>
             {% if pod.volumes %}<h4>Volumes</h4><ul>{% for volume in pod.volumes %}<li><strong>{{ volume.name }}</strong>{% if volume.persistent_volume_claim %} · PVC {{ volume.persistent_volume_claim.claim_name }}{% endif %}</li>{% endfor %}</ul>{% endif %}
           </article>
@@ -221,6 +366,62 @@
         {% empty %}<p class="list-row-meta">No pod logs available.</p>{% endfor %}
       </section>
     </main>
+    <dialog class="theme-dialog" id="public-route-dialog" aria-labelledby="public-route-title">
+      <form method="dialog" class="dialog-close-form">
+        <button class="icon-button" aria-label="Close">×</button>
+      </form>
+      <h2 id="public-route-title">Create public route</h2>
+      <div id="public-route-error" class="error-flash hidden" role="alert"></div>
+      <form method="POST" action="{{ public_route_create_url }}" id="public-route-form" class="public-route-form">
+        {% csrf_token %}
+        <input type="hidden" name="service_port" id="public-route-service-port" />
+        <div class="form-group">
+          <label for="public-route-machine">Machine</label>
+          <select name="machine_name" id="public-route-machine" required>
+            <option value="">Loading machines…</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="public-route-tunnel">Cloudflare tunnel</label>
+          <select name="tunnel_id" id="public-route-tunnel" required disabled>
+            <option value="">Select a machine first</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="public-route-protocol">Protocol</label>
+          <select name="protocol" id="public-route-protocol" required>
+            <option value="http">HTTP</option>
+            <option value="https">HTTPS</option>
+            <option value="tcp">TCP</option>
+            <option value="ssh">SSH</option>
+            <option value="rdp">RDP</option>
+            <option value="smb">SMB</option>
+          </select>
+        </div>
+        <div class="public-route-hostname-row">
+          <div class="form-group">
+            <label for="public-route-subdomain">Subdomain</label>
+            <input id="public-route-subdomain" name="subdomain" required maxlength="63" pattern="[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?" placeholder="app" />
+          </div>
+          <span class="public-route-hostname-separator">.</span>
+          <div class="form-group">
+            <label for="public-route-domain">Domain</label>
+            <select name="zone_id" id="public-route-domain" required>
+              <option value="">Loading domains…</option>
+            </select>
+          </div>
+        </div>
+        <p class="public-route-host-preview" aria-live="polite"><code id="public-route-hostname-preview">Select a domain</code></p>
+        <div class="form-group">
+          <label for="public-route-path">Path prefix <span class="list-row-meta">(optional)</span></label>
+          <input id="public-route-path" name="path" placeholder="/api" />
+        </div>
+        <div class="theme-dialog-footer">
+          <button class="button button-secondary" type="button" onclick="document.getElementById('public-route-dialog').close()">Cancel</button>
+          <button class="button button-primary" type="submit" id="public-route-submit">Create route</button>
+        </div>
+      </form>
+    </dialog>
     <script>
       function toggleDeploymentEditor() {
         const editButton = document.getElementById("deployment-edit-button");
@@ -250,6 +451,87 @@
         const url = new URL(frame.src);
         url.searchParams.set("reload", Date.now());
         frame.src = url.toString();
+      }
+
+      async function openPublicRouteDialog(servicePort) {
+        const dialog = document.getElementById("public-route-dialog");
+        const machineSelect = document.getElementById("public-route-machine");
+        const tunnelSelect = document.getElementById("public-route-tunnel");
+        const zoneSelect = document.getElementById("public-route-domain");
+        const errorBox = document.getElementById("public-route-error");
+        document.getElementById("public-route-service-port").value = servicePort;
+        errorBox.classList.add("hidden");
+        machineSelect.replaceChildren(new Option("Loading machines…", ""));
+        tunnelSelect.replaceChildren(new Option("Select a machine first", ""));
+        tunnelSelect.disabled = true;
+        zoneSelect.replaceChildren(new Option("Loading domains…", ""));
+        dialog.showModal();
+
+        try {
+          const response = await fetch("{{ public_route_options_url }}", {
+            headers: { "Accept": "application/json" },
+            credentials: "same-origin",
+          });
+          const options = await response.json();
+          if (!response.ok) {
+            throw new Error(options.error || "Could not load Cloudflare route options.");
+          }
+
+          machineSelect.replaceChildren(new Option("Select a machine", ""));
+          options.machines.forEach((machine) => {
+            const option = new Option(machine.name, machine.name);
+            machineSelect.add(option);
+          });
+          zoneSelect.replaceChildren(new Option("Select a domain", ""));
+          options.zones.forEach((zone) => {
+            zoneSelect.add(new Option(zone.name, zone.id));
+          });
+          zoneSelect.onchange = updatePublicRouteHostnamePreview;
+          document.getElementById("public-route-subdomain").oninput =
+            updatePublicRouteHostnamePreview;
+          document.getElementById("public-route-protocol").onchange =
+            updatePublicRoutePathAvailability;
+          updatePublicRouteHostnamePreview();
+          updatePublicRoutePathAvailability();
+
+          const updateTunnels = () => {
+            const selectedMachine = options.machines.find(
+              (machine) => machine.name === machineSelect.value
+            );
+            tunnelSelect.replaceChildren(new Option("Select a tunnel", ""));
+            (selectedMachine?.tunnels || []).forEach((tunnel) => {
+              tunnelSelect.add(new Option(`${tunnel.name} (${tunnel.id})`, tunnel.id));
+            });
+            tunnelSelect.disabled = !selectedMachine?.tunnels?.length;
+          };
+          machineSelect.onchange = updateTunnels;
+
+          if (!options.machines.length) {
+            throw new Error("No registered machines have an active associated Cloudflare tunnel.");
+          }
+          if (!options.zones.length) {
+            throw new Error("No Cloudflare domains are available on this account.");
+          }
+        } catch (error) {
+          errorBox.textContent = error.message;
+          errorBox.classList.remove("hidden");
+        }
+      }
+
+      function updatePublicRouteHostnamePreview() {
+        const subdomain = document.getElementById("public-route-subdomain").value.trim();
+        const domainSelect = document.getElementById("public-route-domain");
+        const domain = domainSelect.selectedOptions[0]?.textContent;
+        document.getElementById("public-route-hostname-preview").textContent =
+          domainSelect.value ? (subdomain ? `${subdomain}.${domain}` : domain) : "Select a domain";
+      }
+
+      function updatePublicRoutePathAvailability() {
+        const protocol = document.getElementById("public-route-protocol").value;
+        const pathInput = document.getElementById("public-route-path");
+        const pathSupported = protocol === "http" || protocol === "https";
+        pathInput.disabled = !pathSupported;
+        if (!pathSupported) pathInput.value = "";
       }
 
       const pageUrl = new URL(window.location.href);

@@ -2,8 +2,11 @@ from django.shortcuts import render, HttpResponse, redirect, reverse
 from django.http import JsonResponse
 from django.template.loader import render_to_string
 from django.views.decorators.cache import never_cache
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_GET, require_POST
 from .models import Machine
-from .deployment_sync import deployment_for_service
+from .deployment_sync import deployment_for_service, service_for_deployment
 import requests
 from . import k3
 from urllib.parse import urlparse
@@ -11,6 +14,11 @@ from django.conf import settings
 from .cloudflare_credentials import get_cloudflare_credentials
 from .credential_crypto import CredentialEncryptionError
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import copy
+import ipaddress
+import re
+
+PUBLIC_ROUTE_PROTOCOLS = {"http", "https", "tcp", "ssh", "rdp", "smb"}
 
 def tunnels(request):
     return render(request, "tunnels.html", {
@@ -65,7 +73,7 @@ def _network_data_context(request):
 
     tunnel_ids = []
     try:
-        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/tunnels", headers={
+        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/cfd_tunnel", headers={
             "Authorization": f"Bearer {api_token}",
             "Content-Type": "application/json"
         }, timeout=settings.DEFAULT_TIMEOUT)
@@ -117,13 +125,16 @@ def _network_data_context(request):
     # now we've got all the tunnels and their ingress rules, and we know which machines have which tunnels
     # which means we can associate the ingress rules with the machines
 
-    machine_tunnel_ingress = {} # machine name -> list of ingress rules
+    machine_tunnel_ingress = {} # machine name -> tunnel/configured ingress rule pairs
     for machine_name, tunnel_ids in machine_tunnels.items():
         for tunnel_id in tunnel_ids:
             ingress_rules = tunnel_ingress.get(tunnel_id, [])
             if machine_name not in machine_tunnel_ingress:
                 machine_tunnel_ingress[machine_name] = []
-            machine_tunnel_ingress[machine_name].extend(ingress_rules)
+            machine_tunnel_ingress[machine_name].extend(
+                {"tunnel_id": tunnel_id, "ingress_rule": ingress_rule}
+                for ingress_rule in ingress_rules
+            )
 
     k3_host = None
     deployments = []
@@ -156,6 +167,7 @@ def _network_data_context(request):
                 "k3_namespace": None,
                 "k3_service_name": None,
                 "ingress_rule": None,
+                "ingress_rules": [],
                 "highlight": service == highlight and highlight is not None,
             }
             for port, service in resp.json().items()
@@ -192,6 +204,7 @@ def _network_data_context(request):
                         "k3_namespace": svc.metadata.namespace,
                         "k3_service_name": svc.metadata.name,
                         "ingress_rule": None, # filled in later
+                        "ingress_rules": [],
                         "ingress_type": None, # also filled in later
                         "highlight": k3_deployment_name == highlight and highlight is not None, # highlight if this is the deployment we're looking for
                     }
@@ -206,14 +219,24 @@ def _network_data_context(request):
 
         # fill in ingress rule for all services if they exist
         ingress_rules = machine_tunnel_ingress.get(machine.name, [])
-        for ingress_rule in ingress_rules:
+        for tunnel_route in ingress_rules:
+            ingress_rule = tunnel_route["ingress_rule"]
             service = ingress_rule.get("service")
             service_parse = urlparse(service)
             
             port = service_parse.port
             if port in port_service_map:
-                port_service_map[port]["ingress_rule"] = ingress_rule
-                port_service_map[port]["ingress_type"] = service_parse.scheme # http, https, tcp, etc.
+                details = port_service_map[port]
+                route = {
+                    "ingress_rule": ingress_rule,
+                    "ingress_type": service_parse.scheme,
+                    "tunnel_id": tunnel_route["tunnel_id"],
+                }
+                routes = details.setdefault("ingress_rules", [])
+                if route not in routes:
+                    routes.append(route)
+                details["ingress_rule"] = ingress_rule
+                details["ingress_type"] = service_parse.scheme # http, https, tcp, etc.
             elif port is not None:
                 port_service_map[port] = {
                     "name": None,
@@ -221,6 +244,11 @@ def _network_data_context(request):
                     "k3_namespace": None,
                     "k3_service_name": None,
                     "ingress_rule": ingress_rule,
+                    "ingress_rules": [{
+                        "ingress_rule": ingress_rule,
+                        "ingress_type": service_parse.scheme,
+                        "tunnel_id": tunnel_route["tunnel_id"],
+                    }],
                     "ingress_type": service_parse.scheme,
                     "highlight": False,
                 }
@@ -240,6 +268,544 @@ def _network_data_context(request):
         "errors": errors,
         "cloudflare_configured": True,
     }
+
+
+def public_routes_for_deployment(request, namespace, deployment_name):
+    """Return Cloudflare tunnel routes associated with a deployment's Services."""
+    try:
+        context = _network_data_context(request)
+    except Exception:
+        return {}, "unavailable"
+
+    if not context.get("cloudflare_configured"):
+        return {}, "not_configured"
+    if context.get("errors"):
+        return {}, "unavailable"
+
+    routes_by_port = {}
+    for machine_name, port_services in context.get(
+        "machine_exposed_port_services", {}
+    ).items():
+        for port, details in port_services.items():
+            if (
+                details.get("k3_namespace") != namespace
+                or details.get("k3_deployment_name") != deployment_name
+            ):
+                continue
+
+            ingress_routes = details.get("ingress_rules") or [{
+                "ingress_rule": details.get("ingress_rule"),
+                "ingress_type": details.get("ingress_type"),
+            }]
+            for ingress_route in ingress_routes:
+                ingress_rule = ingress_route.get("ingress_rule")
+                if not ingress_rule:
+                    continue
+
+                routes_by_port.setdefault(port, []).append({
+                    "hostname": ingress_rule.get("hostname"),
+                    "type": ingress_route.get("ingress_type"),
+                    "machine_name": machine_name,
+                    "tunnel_id": ingress_route.get("tunnel_id"),
+                    "path": ingress_rule.get("path"),
+                    "service_url": ingress_rule.get("service"),
+                    "service_port": port,
+                })
+
+    return routes_by_port, "available"
+
+
+def _cloudflare_headers(api_token):
+    return {
+        "Authorization": f"Bearer {api_token}",
+        "Content-Type": "application/json",
+    }
+
+
+def _cloudflare_api_request(method, url, headers, *, params=None, body=None, allow_404=False):
+    response = requests.request(
+        method,
+        url,
+        headers=headers,
+        params=params,
+        json=body,
+        timeout=settings.DEFAULT_TIMEOUT,
+    )
+    if allow_404 and response.status_code == 404:
+        return None
+
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+    if not response.ok or not data.get("success"):
+        errors = data.get("errors") or []
+        message = errors[0].get("message") if errors and isinstance(errors[0], dict) else None
+        raise RuntimeError(message or f"Cloudflare API returned HTTP {response.status_code}")
+    return data
+
+
+def _cloudflare_list_all(url, headers, params=None):
+    results = []
+    page = 1
+    per_page = 50
+    while page <= 100:
+        page_params = {**(params or {}), "page": page, "per_page": per_page}
+        data = _cloudflare_api_request("GET", url, headers, params=page_params)
+        current_results = data.get("result") or []
+        results.extend(current_results)
+        result_info = data.get("result_info") or {}
+        total_pages = result_info.get("total_pages")
+        if total_pages is not None:
+            if page >= total_pages:
+                break
+        elif len(current_results) < per_page:
+            break
+        page += 1
+    if page > 100:
+        raise RuntimeError("Cloudflare returned too many pages of results.")
+    return results
+
+
+def _cloudflare_tunnels_and_zones(cloudflare):
+    account_id = cloudflare.get("account_id")
+    api_token = cloudflare.get("api_token")
+    if not account_id or not api_token:
+        raise RuntimeError("Cloudflare is not configured.")
+
+    headers = _cloudflare_headers(api_token)
+    base_url = "https://api.cloudflare.com/client/v4"
+    tunnels = _cloudflare_list_all(
+        f"{base_url}/accounts/{account_id}/cfd_tunnel", headers
+    )
+    zones = _cloudflare_list_all(
+        f"{base_url}/zones",
+        headers,
+        {"account.id": account_id},
+    )
+    return headers, base_url, tunnels, zones
+
+
+@login_required
+@require_GET
+def deployment_public_route_options(request, namespace, deployment_name):
+    """Return account-owned zones and registered machine tunnels for route creation."""
+    try:
+        cloudflare = get_cloudflare_credentials()
+        _, _, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
+        tunnel_by_id = {str(tunnel.get("id")): tunnel for tunnel in tunnels}
+
+        machines = []
+        for machine in Machine.objects.all().order_by("name"):
+            associated_tunnels = []
+            for association in machine.cf_tunnels or []:
+                tunnel_id = str(association.get("id", ""))
+                tunnel = tunnel_by_id.get(tunnel_id)
+                if tunnel:
+                    associated_tunnels.append({
+                        "id": tunnel_id,
+                        "name": tunnel.get("name") or association.get("name") or tunnel_id,
+                    })
+            if associated_tunnels:
+                machines.append({
+                    "name": machine.name,
+                    "tunnels": associated_tunnels,
+                })
+
+        return JsonResponse({
+            "machines": machines,
+            "zones": [
+                {"id": zone["id"], "name": zone["name"]}
+                for zone in zones
+                if zone.get("id") and zone.get("name")
+            ],
+        })
+    except Exception as error:
+        return JsonResponse({"error": str(error)}, status=503)
+
+
+def _public_route_path_regex(path_prefix):
+    path_prefix = path_prefix.strip()
+    if not path_prefix:
+        return None
+    if (
+        not path_prefix.startswith("/")
+        or len(path_prefix) > 200
+        or any(character.isspace() for character in path_prefix)
+        or "?" in path_prefix
+        or "#" in path_prefix
+    ):
+        raise ValueError("Path must be a URL path prefix starting with /.")
+    normalized = path_prefix.rstrip("/") or "/"
+    if normalized == "/":
+        return "^/.*$"
+    escaped = re.sub(r"([\\.^$|?*+(){}\[\]])", r"\\\1", normalized)
+    return f"^{escaped}(/.*)?$"
+
+
+def _deployment_service_port(namespace, deployment_name, service_port):
+    k3.configure()
+    deployment = k3.kube_app_api.read_namespaced_deployment(
+        name=deployment_name, namespace=namespace
+    )
+    services = k3.kube_core_api.list_namespaced_service(namespace=namespace).items
+    service_name = service_for_deployment(deployment, services)
+    service = next(
+        (
+            item for item in services
+            if item.metadata.name == service_name
+        ),
+        None,
+    )
+    if not service or not service.spec:
+        raise ValueError("This deployment has no associated Kubernetes Service.")
+
+    try:
+        requested_port = int(service_port)
+    except (TypeError, ValueError):
+        raise ValueError("Select a valid exposed port.")
+    selected_port = next(
+        (port for port in (service.spec.ports or []) if port.port == requested_port),
+        None,
+    )
+    if not selected_port:
+        raise ValueError("The selected port is not exposed by this deployment.")
+    return service, selected_port
+
+
+def _route_origin_for_port(namespace, deployment_name, service_port, protocol):
+    if protocol not in PUBLIC_ROUTE_PROTOCOLS:
+        raise ValueError("Choose a supported Cloudflare service protocol.")
+    service, selected_port = _deployment_service_port(
+        namespace, deployment_name, service_port
+    )
+
+    cluster_ip = service.spec.cluster_ip
+    if not cluster_ip or cluster_ip == "None":
+        raise ValueError("The deployment Service does not have a routable ClusterIP.")
+    try:
+        address = ipaddress.ip_address(cluster_ip)
+        host = f"[{cluster_ip}]" if address.version == 6 else cluster_ip
+    except ValueError:
+        raise ValueError("The deployment Service has an invalid ClusterIP.")
+    return f"{protocol}://{host}:{requested_port}"
+
+
+def _create_cloudflare_public_route(
+    *,
+    headers,
+    base_url,
+    account_id,
+    tunnel_id,
+    zone_id,
+    hostname,
+    service_url,
+    path_regex,
+):
+    config_url = (
+        f"{base_url}/accounts/{account_id}/cfd_tunnel/{tunnel_id}/configurations"
+    )
+    old_data = _cloudflare_api_request(
+        "GET", config_url, headers, allow_404=True
+    )
+    old_config = (
+        copy.deepcopy((old_data.get("result") or {}).get("config") or {})
+        if old_data
+        else None
+    )
+    new_config = copy.deepcopy(old_config or {})
+    ingress = new_config.get("ingress")
+    ingress = copy.deepcopy(ingress) if isinstance(ingress, list) else []
+
+    if not ingress or ingress[-1].get("hostname"):
+        ingress.append({"service": "http_status:404"})
+
+    rule = {
+        "hostname": hostname,
+        "service": service_url,
+        "originRequest": {},
+    }
+    if path_regex:
+        rule["path"] = path_regex
+
+    matching_indices = [
+        index for index, existing in enumerate(ingress)
+        if existing.get("hostname", "").lower() == hostname.lower()
+    ]
+    if any(
+        ingress[index].get("path") == path_regex
+        for index in matching_indices
+    ):
+        raise ValueError("A route for this hostname and path already exists on this tunnel.")
+    if not path_regex and matching_indices:
+        raise ValueError("This hostname already has a route on the selected tunnel.")
+
+    catchall_index = len(ingress) - 1
+    if path_regex and matching_indices:
+        insert_at = matching_indices[0]
+    elif matching_indices:
+        insert_at = min(matching_indices[-1] + 1, catchall_index)
+    else:
+        insert_at = catchall_index
+    ingress.insert(insert_at, rule)
+    new_config["ingress"] = ingress
+
+    dns_url = f"{base_url}/zones/{zone_id}/dns_records"
+    dns_data = _cloudflare_api_request(
+        "GET", dns_url, headers, params={"name": hostname}
+    )
+    matching_records = [
+        record for record in (dns_data.get("result") or [])
+        if record.get("name", "").lower() == hostname.lower()
+    ]
+    expected_target = f"{tunnel_id}.cfargotunnel.com"
+    matching_dns = None
+    for record in matching_records:
+        if (
+            record.get("type") == "CNAME"
+            and record.get("content", "").lower().rstrip(".")
+            == expected_target.lower()
+        ):
+            matching_dns = record
+            continue
+        raise ValueError(
+            "A DNS record already exists for this hostname and points somewhere else."
+        )
+
+    _cloudflare_api_request(
+        "PUT", config_url, headers, body={"config": new_config}
+    )
+    try:
+        if matching_dns:
+            if not matching_dns.get("proxied"):
+                _cloudflare_api_request(
+                    "PATCH",
+                    f"{dns_url}/{matching_dns['id']}",
+                    headers,
+                    body={"proxied": True},
+                )
+        else:
+            _cloudflare_api_request(
+                "POST",
+                dns_url,
+                headers,
+                body={
+                    "type": "CNAME",
+                    "name": hostname,
+                    "content": expected_target,
+                    "proxied": True,
+                },
+            )
+    except Exception:
+        # Avoid leaving an ingress active if its DNS record could not be created.
+        if old_config is None:
+            _cloudflare_api_request(
+                "DELETE", config_url, headers, allow_404=True
+            )
+        else:
+            _cloudflare_api_request(
+                "PUT", config_url, headers, body={"config": old_config}
+            )
+        raise
+
+
+@login_required
+@require_POST
+def create_deployment_public_route(request, namespace, deployment_name):
+    redirect_url = reverse(
+        "deployment_detail",
+        kwargs={"namespace": namespace, "deployment_name": deployment_name},
+    )
+    try:
+        machine_name = request.POST.get("machine_name", "").strip()
+        tunnel_id = request.POST.get("tunnel_id", "").strip()
+        zone_id = request.POST.get("zone_id", "").strip()
+        subdomain = request.POST.get("subdomain", "").strip().lower()
+        protocol = request.POST.get("protocol", "").strip().lower()
+        path_regex = _public_route_path_regex(request.POST.get("path", ""))
+
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", subdomain):
+            raise ValueError("Enter a valid subdomain label.")
+        if protocol not in PUBLIC_ROUTE_PROTOCOLS:
+            raise ValueError("Choose a supported Cloudflare service protocol.")
+        if path_regex and protocol not in {"http", "https"}:
+            raise ValueError("Path matching is supported only for HTTP and HTTPS routes.")
+
+        cloudflare = get_cloudflare_credentials()
+        headers, base_url, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
+        machine = Machine.objects.filter(name=machine_name).first()
+        if not machine or not any(
+            str(association.get("id", "")) == tunnel_id
+            for association in (machine.cf_tunnels or [])
+        ):
+            raise ValueError("Choose a tunnel associated with a registered machine.")
+
+        tunnel = next(
+            (item for item in tunnels if str(item.get("id")) == tunnel_id),
+            None,
+        )
+        if not tunnel:
+            raise ValueError("The selected tunnel is not available in this Cloudflare account.")
+        zone = next((item for item in zones if item.get("id") == zone_id), None)
+        if not zone:
+            raise ValueError("Choose a domain owned by this Cloudflare account.")
+
+        hostname = f"{subdomain}.{zone['name']}".lower()
+        service_url = _route_origin_for_port(
+            namespace,
+            deployment_name,
+            request.POST.get("service_port", ""),
+            protocol,
+        )
+
+        _create_cloudflare_public_route(
+            headers=headers,
+            base_url=base_url,
+            account_id=cloudflare["account_id"],
+            tunnel_id=tunnel_id,
+            zone_id=zone_id,
+            hostname=hostname,
+            service_url=service_url,
+            path_regex=path_regex,
+        )
+        messages.success(request, f"Created public route https://{hostname}.")
+    except Exception as error:
+        messages.error(request, f"Could not create public route: {error}")
+
+    return redirect(redirect_url)
+
+
+@login_required
+@require_POST
+def delete_deployment_public_route(request, namespace, deployment_name):
+    redirect_url = reverse(
+        "deployment_detail",
+        kwargs={"namespace": namespace, "deployment_name": deployment_name},
+    )
+    try:
+        machine_name = request.POST.get("machine_name", "").strip()
+        tunnel_id = request.POST.get("tunnel_id", "").strip()
+        hostname = request.POST.get("hostname", "").strip().lower()
+        service_url = request.POST.get("service_url", "").strip()
+        requested_path = request.POST.get("path", "").strip() or None
+        service_port = request.POST.get("service_port", "")
+
+        machine = Machine.objects.filter(name=machine_name).first()
+        if not machine or not any(
+            str(association.get("id", "")) == tunnel_id
+            for association in (machine.cf_tunnels or [])
+        ):
+            raise ValueError("The route is not associated with this machine and tunnel.")
+
+        cloudflare = get_cloudflare_credentials()
+        headers, base_url, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
+        if not any(str(item.get("id")) == tunnel_id for item in tunnels):
+            raise ValueError("The selected tunnel is not available in this Cloudflare account.")
+
+        zone = next(
+            (
+                item for item in sorted(
+                    zones,
+                    key=lambda item: len(item.get("name", "")),
+                    reverse=True,
+                )
+                if hostname == item.get("name", "").lower()
+                or hostname.endswith("." + item.get("name", "").lower())
+            ),
+            None,
+        )
+        if not zone:
+            raise ValueError("The route hostname is not in a domain owned by this account.")
+
+        _, selected_port = _deployment_service_port(
+            namespace, deployment_name, service_port
+        )
+        try:
+            parsed_service = urlparse(service_url)
+            service_origin_port = parsed_service.port
+        except ValueError:
+            raise ValueError("The route has an invalid origin service.")
+        allowed_ports = {
+            selected_port.port,
+            selected_port.node_port,
+        }
+        if (
+            parsed_service.scheme not in PUBLIC_ROUTE_PROTOCOLS
+            or not parsed_service.hostname
+            or service_origin_port not in allowed_ports
+        ):
+            raise ValueError("The route does not match the selected deployment port.")
+
+        config_url = (
+            f"{base_url}/accounts/{cloudflare['account_id']}/cfd_tunnel/"
+            f"{tunnel_id}/configurations"
+        )
+        old_data = _cloudflare_api_request(
+            "GET", config_url, headers, allow_404=True
+        )
+        old_config = (
+            copy.deepcopy((old_data.get("result") or {}).get("config") or {})
+            if old_data
+            else None
+        )
+        if old_config is None:
+            raise ValueError("The tunnel no longer has a route configuration.")
+
+        ingress = copy.deepcopy(old_config.get("ingress") or [])
+        route_index = next(
+            (
+                index for index, rule in enumerate(ingress)
+                if (rule.get("hostname") or "").lower() == hostname
+                and rule.get("service") == service_url
+                and (rule.get("path") or None) == requested_path
+            ),
+            None,
+        )
+        if route_index is None:
+            raise ValueError("This public route no longer exists on the selected tunnel.")
+
+        ingress.pop(route_index)
+        new_config = copy.deepcopy(old_config)
+        new_config["ingress"] = ingress
+        _cloudflare_api_request(
+            "PUT", config_url, headers, body={"config": new_config}
+        )
+
+        hostname_still_routed = any(
+            (rule.get("hostname") or "").lower() == hostname
+            for rule in ingress
+        )
+        if not hostname_still_routed:
+            try:
+                dns_url = f"{base_url}/zones/{zone['id']}/dns_records"
+                dns_data = _cloudflare_api_request(
+                    "GET", dns_url, headers, params={"name": hostname}
+                )
+                expected_target = f"{tunnel_id}.cfargotunnel.com".lower()
+                records_to_delete = [
+                    record for record in (dns_data.get("result") or [])
+                    if record.get("name", "").lower() == hostname
+                    and record.get("type") == "CNAME"
+                    and record.get("content", "").lower().rstrip(".") == expected_target
+                ]
+                for record in records_to_delete:
+                    _cloudflare_api_request(
+                        "DELETE",
+                        f"{dns_url}/{record['id']}",
+                        headers,
+                    )
+            except Exception:
+                _cloudflare_api_request(
+                    "PUT", config_url, headers, body={"config": old_config}
+                )
+                raise
+
+        messages.success(request, f"Removed public route for {hostname}.")
+    except Exception as error:
+        messages.error(request, f"Could not remove public route: {error}")
+
+    return redirect(redirect_url)
+
 
 def add_tunnel(request, machine_name):
     if request.method == "POST":

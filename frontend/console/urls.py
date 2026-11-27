@@ -71,4 +71,19 @@ urlpatterns = [
     path('tunnels/data/', tunnels_views.tunnels_data, name='tunnels_data'),
     path('machine/<str:machine_name>/tunnels/add-tunnel/', tunnels_views.add_tunnel, name='add_tunnel'),
     path('machine/<str:machine_name>/tunnels/<str:tunnel_id>/remove', tunnels_views.remove_tunnel, name='remove_tunnel'),
+    path(
+        'k3/deployments/<str:namespace>/<str:deployment_name>/public-route-options/',
+        tunnels_views.deployment_public_route_options,
+        name='deployment_public_route_options',
+    ),
+    path(
+        'k3/deployments/<str:namespace>/<str:deployment_name>/public-routes/create/',
+        tunnels_views.create_deployment_public_route,
+        name='create_deployment_public_route',
+    ),
+    path(
+        'k3/deployments/<str:namespace>/<str:deployment_name>/public-routes/delete/',
+        tunnels_views.delete_deployment_public_route,
+        name='delete_deployment_public_route',
+    ),
 ]

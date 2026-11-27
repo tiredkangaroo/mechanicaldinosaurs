@@ -34,16 +34,23 @@
         </div>
         <div class="route-ingress">
           <span class="route-label">Public route</span>
-          {% if details.ingress_rule and details.ingress_rule.hostname %}
-            {% if details.ingress_type == "https" or details.ingress_type == "http" %}
-            <a class="route-host" href="{{ details.ingress_type }}://{{ details.ingress_rule.hostname }}" target="_blank" rel="noopener noreferrer">
-              {{ details.ingress_type }}://{{ details.ingress_rule.hostname }}
-            </a>
-            {% else %}
-            <code class="route-host">{{ details.ingress_type }}://{{ details.ingress_rule.hostname }}</code>
-            {% endif %}
-          {% elif details.ingress_rule %}
-          <span class="route-private"><span class="badge badge-tunnel">Routed</span> Hostname unavailable</span>
+          {% if details.ingress_rules %}
+            {% for route in details.ingress_rules %}
+            <div class="route-public-entry">
+              {% if route.ingress_rule.hostname %}
+                {% if route.ingress_type == "https" or route.ingress_type == "http" %}
+                <a class="route-host" href="{{ route.ingress_type }}://{{ route.ingress_rule.hostname }}" target="_blank" rel="noopener noreferrer">
+                  {{ route.ingress_type }}://{{ route.ingress_rule.hostname }}
+                </a>
+                {% else %}
+                <code class="route-host">{{ route.ingress_type }}://{{ route.ingress_rule.hostname }}</code>
+                {% endif %}
+                {% if route.ingress_rule.path %}<span class="route-private">Path: <code>{{ route.ingress_rule.path }}</code></span>{% endif %}
+              {% else %}
+              <span class="route-private"><span class="badge badge-tunnel">Routed</span> Hostname unavailable</span>
+              {% endif %}
+            </div>
+            {% endfor %}
           {% else %}
           <span class="route-private">Internal only</span>
           {% endif %}

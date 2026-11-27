@@ -8,12 +8,14 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth import authenticate, login, logout
 from django.views.decorators.http import require_POST
 from os import environ, path
+from urllib.parse import urlparse
 from kubernetes import client, config
 from kubernetes.client.rest import ApiException
 from django.conf import settings
 import resend
 from django.views.decorators.clickjacking import xframe_options_exempt
 from . import k3
+from .tunnels_views import public_routes_for_deployment
 
 def deploy(request):
     k3.configure()
@@ -273,6 +275,12 @@ def deployment_detail(request, namespace, deployment_name):
         except ApiException as e:
             print("error fetching service for deployment: " + str(e))
 
+        public_routes, public_routes_status = public_routes_for_deployment(
+            request, namespace, deployment_name
+        )
+        for port in service_ports:
+            port["public_routes"] = public_routes.get(port["port"], [])
+
         ports_text = ", ".join(
             f"{port['target_port']}:{port['port']}"
             for port in service_ports
@@ -282,6 +290,33 @@ def deployment_detail(request, namespace, deployment_name):
         # probably not a great way to do it bc u naming stuff could be messed up
         selector_labels = deployment.spec.selector.match_labels
         pod_list_ctx = []
+
+        machine_aliases = {}
+        for machine in Machine.objects.all():
+            machine_aliases[machine.name.casefold()] = machine.name
+            machine_host = urlparse(f"//{machine.hostport}").hostname
+            if machine_host:
+                machine_aliases[machine_host.casefold()] = machine.name
+
+        node_machine_names = {}
+        try:
+            for node in k3.kube_core_api.list_node().items:
+                node_identifiers = {
+                    (node.metadata.name or "").casefold(),
+                    ((node.metadata.labels or {}).get("kubernetes.io/hostname") or "").casefold(),
+                }
+                node_identifiers.update(
+                    address.address.casefold()
+                    for address in (node.status.addresses or [])
+                    if address.address
+                )
+                for identifier in node_identifiers:
+                    machine_name = machine_aliases.get(identifier)
+                    if machine_name:
+                        node_machine_names[node.metadata.name] = machine_name
+                        break
+        except Exception as e:
+            print("error matching Kubernetes nodes to machines: " + str(e))
         
         if selector_labels:
             # Convert label dict to standard comma-separated selector string (e.g. "app=my-app")
@@ -296,6 +331,10 @@ def deployment_detail(request, namespace, deployment_name):
                     "status": pod.status.phase,
                     "ip": pod.status.pod_ip,
                     "node": pod.spec.node_name,
+                    "node_machine_name": node_machine_names.get(
+                        pod.spec.node_name,
+                        machine_aliases.get((pod.spec.node_name or "").casefold()),
+                    ),
                     "restarts": sum([c.restart_count for c in pod.status.container_statuses]) if pod.status.container_statuses else 0,
                     "created_at": pod.metadata.creation_timestamp,
                     "volumes": pod.spec.volumes
@@ -305,6 +344,19 @@ def deployment_detail(request, namespace, deployment_name):
             "deployment": deploy_data,
             "containers": containers,
             "service_ports": service_ports,
+            "public_routes_status": public_routes_status,
+            "public_route_options_url": reverse(
+                "deployment_public_route_options",
+                kwargs={"namespace": namespace, "deployment_name": deployment_name},
+            ),
+            "public_route_create_url": reverse(
+                "create_deployment_public_route",
+                kwargs={"namespace": namespace, "deployment_name": deployment_name},
+            ),
+            "public_route_delete_url": reverse(
+                "delete_deployment_public_route",
+                kwargs={"namespace": namespace, "deployment_name": deployment_name},
+            ),
             "service_cluster_ip": service_cluster_ip,
             "ports_text": ports_text,
             "pods": pod_list_ctx
