@@ -17,16 +17,8 @@
           <img src="{% static 'vm-box.png' %}" alt="" />
           <div><h1>{{ vm.config.name }}</h1><p>On <a href="{% url 'machine_detail' machine.name %}">{{ machine.name }}</a></p></div>
         </div>
-        <span class="status-line"><i class="status-indicator status-{{ vm.status|lower }}"></i>{{ vm.status }}</span>
-      </header>
-
-      {% if error %}<div class="error-flash" role="alert">{{ error }}
-        <button class="button-secondary" type="button" onclick="window.location.href='{% url 'vm_detail' machine.name vm.config.name %}'">Dismiss</button>
-      </div>{% endif %}
-
-      <section class="panel">
-        <div class="page-section-heading"><h2>Virtual machine</h2></div>
         <div class="action-row">
+          <span class="status-line"><i class="status-indicator status-{{ vm.status|lower }}"></i>{{ vm.status }}</span>
           {% if vm.status == 'running' %}
           <form method="post" action="{% url 'vm_stop' machine.name vm.config.name %}">
             {% csrf_token %}<input type="hidden" name="force" value="false" /><button type="submit">Stop</button>
@@ -46,11 +38,15 @@
             {% csrf_token %}<button type="submit" class="button-dangerous">Delete</button>
           </form>
         </div>
-      </section>
+      </header>
+
+      {% if error %}<div class="error-flash" role="alert">{{ error }}
+        <button class="button-secondary" type="button" onclick="window.location.href='{% url 'vm_detail' machine.name vm.config.name %}'">Dismiss</button>
+      </div>{% endif %}
 
       <div class="page-grid">
         <section class="panel">
-          <h2>Configuration</h2>
+          <h2>{% if vm.status == 'running' %}Usage{% else %}Configuration{% endif %}</h2>
           <dl class="detail-list">
             <dt>vCPUs</dt><dd>{{ vm.config.vcpus }}</dd>
             {% if vm.status == 'running' %}
