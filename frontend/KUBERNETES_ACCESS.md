@@ -59,8 +59,8 @@ The API address must be reachable from the console host, commonly
 that DNS name/IP. Do not disable TLS verification or expose port 6443 to the
 public internet; allow access from the console host only.
 
-In the staff-only **Kubernetes settings** page, enter the API URL, token, and
-CA certificate PEM, click **Test connection**, then **Save settings**.
+In the staff-only **Linked APIs → Kubernetes** tab, enter the API URL, token,
+and CA certificate PEM, click **Test connection**, then **Save**.
 Alternatively set these environment variables:
 
 ```text

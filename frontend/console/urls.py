@@ -9,6 +9,7 @@ from . import tunnels_views
 from . import shell_views
 from . import kubernetes_views
 from . import cloudflare_views
+from . import linked_apis_views
 
 urlpatterns = [
     path('', views.index, name='index'),
@@ -17,6 +18,7 @@ urlpatterns = [
     path('logout/', auth_views.logout_view, name='logout'),
     path('settings/kubernetes/', kubernetes_views.kubernetes_settings, name='kubernetes_settings'),
     path('settings/cloudflare/', cloudflare_views.cloudflare_settings, name='cloudflare_settings'),
+    path('settings/apis/', linked_apis_views.linked_apis, name='linked_apis'),
 
     path('machines/', machine_views.machines, name='machines'),
     path('machine/add/', machine_views.add_machine, name='add_machine'),

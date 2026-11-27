@@ -216,3 +216,19 @@ class CloudflareSettingsTests(TestCase):
         self.assertContains(response, "Found 1 tunnels.")
         self.assertFalse(CloudflareAccountSettings.objects.exists())
         get.assert_called_once()
+
+
+class LinkedAPIsPageTests(TestCase):
+    def test_linked_apis_page_shows_both_integrations(self):
+        user = User.objects.create_user(
+            username="integrations-admin",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(user)
+
+        response = self.client.get(reverse("linked_apis"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-api-tab="kubernetes"')
+        self.assertContains(response, 'data-api-tab="cloudflare"')

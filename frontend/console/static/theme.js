@@ -8,28 +8,56 @@
       background: "#f4f6f8",
       surface: "#ffffff",
       ink: "#26333c",
-      accent: "#648e87",
+      accent: "#47756e",
     },
     dusk: {
       name: "Warm dusk",
       background: "#f5f0eb",
       surface: "#fffaf5",
       ink: "#3c312d",
-      accent: "#b47b61",
+      accent: "#94634e",
     },
     grove: {
       name: "Quiet grove",
       background: "#eef3ef",
       surface: "#fbfdfb",
       ink: "#293a32",
-      accent: "#668b70",
+      accent: "#4f7658",
     },
     midnight: {
-      name: "Midnight",
-      background: "#151d20",
-      surface: "#202a2e",
-      ink: "#e7eeee",
-      accent: "#8ab7aa",
+      name: "Slate",
+      background: "#eef1f5",
+      surface: "#ffffff",
+      ink: "#344252",
+      accent: "#536d8a",
+    },
+    catppuccin: {
+      name: "Catppuccin",
+      background: "#eff1f5",
+      surface: "#ffffff",
+      ink: "#4c4f69",
+      accent: "#8839ef",
+    },
+    "rose-pine": {
+      name: "Rose Pine",
+      background: "#faf4ed",
+      surface: "#fffaf3",
+      ink: "#575279",
+      accent: "#6e5a8a",
+    },
+    solarized: {
+      name: "Solarized",
+      background: "#fdf6e3",
+      surface: "#eee8d5",
+      ink: "#586e75",
+      accent: "#268bd2",
+    },
+    github: {
+      name: "GitHub",
+      background: "#f6f8fa",
+      surface: "#ffffff",
+      ink: "#1f2328",
+      accent: "#0969da",
     },
   };
 
@@ -44,13 +72,18 @@
     try {
       const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
       return {
-        active: typeof stored.active === "string" ? stored.active : "cloud",
+        active:
+          typeof stored.active === "string" && stored.active !== "neobrutalism"
+            ? stored.active
+            : "cloud",
         custom: Array.isArray(stored.custom)
           ? stored.custom.filter((theme) => isPalette(theme) && typeof theme.id === "string")
           : [],
+        mode: ["system", "light", "dark"].includes(stored.mode) ? stored.mode : "light",
+        neobrutalism: stored.neobrutalism === true || stored.active === "neobrutalism",
       };
     } catch {
-      return { active: "cloud", custom: [] };
+      return { active: "cloud", custom: [], mode: "light", neobrutalism: false };
     }
   };
 
@@ -61,22 +94,104 @@
   ];
   const getPalette = (id) => allPalettes().find((palette) => palette.id === id) || palettes.cloud;
 
+  const resolveMode = () =>
+    settings.mode === "system"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light"
+      : settings.mode;
+
   const applyPalette = (palette) => {
     const root = document.documentElement;
+    const mode = resolveMode();
+    const resolvedPalette = mode === "dark" ? darkVariant(palette) : palette;
+    const accentStrong = resolvedPalette.accent;
     root.dataset.theme = palette.id || "custom";
-    root.style.setProperty("--app-bg", palette.background);
-    root.style.setProperty("--app-surface", palette.surface);
-    root.style.setProperty("--app-ink", palette.ink);
-    root.style.setProperty("--app-accent", palette.accent);
-    root.style.setProperty("--app-muted", `color-mix(in srgb, ${palette.ink} 58%, ${palette.background})`);
-    root.style.setProperty("--app-line", `color-mix(in srgb, ${palette.ink} 11%, ${palette.surface})`);
-    root.style.setProperty("--app-accent-strong", `color-mix(in srgb, ${palette.accent} 82%, ${palette.ink})`);
-    root.style.setProperty("--app-accent-soft", `color-mix(in srgb, ${palette.accent} 13%, ${palette.surface})`);
-    root.style.setProperty("--app-danger-soft", `color-mix(in srgb, #b35f56 10%, ${palette.surface})`);
-    const [r, g, b] = [1, 3, 5].map((offset) => parseInt(palette.background.slice(offset, offset + 2), 16) / 255);
-    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    root.style.colorScheme = luminance < 0.4 ? "dark" : "light";
+    root.dataset.colorMode = mode;
+    root.style.setProperty("--app-bg", resolvedPalette.background);
+    root.style.setProperty("--app-surface", resolvedPalette.surface);
+    root.style.setProperty("--app-ink", resolvedPalette.ink);
+    root.style.setProperty("--app-accent", resolvedPalette.accent);
+    root.style.setProperty("--app-muted", `color-mix(in srgb, ${resolvedPalette.ink} 58%, ${resolvedPalette.background})`);
+    root.style.setProperty("--app-line", `color-mix(in srgb, ${resolvedPalette.ink} 11%, ${resolvedPalette.surface})`);
+    root.style.setProperty("--app-accent-strong", accentStrong);
+    root.style.setProperty("--app-accent-soft", `color-mix(in srgb, ${resolvedPalette.accent} 13%, ${resolvedPalette.surface})`);
+    root.style.setProperty("--app-danger-soft", `color-mix(in srgb, #b35f56 10%, ${resolvedPalette.surface})`);
+    root.style.setProperty("--app-button-text", contrastText(accentStrong, resolvedPalette));
+    root.style.setProperty("--app-hover-button-text", contrastText(resolvedPalette.ink, resolvedPalette));
+    if (settings.neobrutalism && mode !== "dark") root.dataset.themeStyle = "neobrutalism";
+    else delete root.dataset.themeStyle;
+    root.style.colorScheme = mode;
   };
+
+  function hexToHsl(hex) {
+    const [red, green, blue] = [1, 3, 5].map(
+      (offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255,
+    );
+    const max = Math.max(red, green, blue);
+    const min = Math.min(red, green, blue);
+    const delta = max - min;
+    let hue = 0;
+    let saturation = 0;
+    const lightness = (max + min) / 2;
+    if (delta) {
+      saturation = delta / (1 - Math.abs(2 * lightness - 1));
+      if (max === red) hue = ((green - blue) / delta) % 6;
+      else if (max === green) hue = (blue - red) / delta + 2;
+      else hue = (red - green) / delta + 4;
+      hue = (hue * 60 + 360) % 360;
+    }
+    return [hue, saturation, lightness];
+  }
+
+  function hslToHex(hue, saturation, lightness) {
+    const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+    const section = hue / 60;
+    const secondary = chroma * (1 - Math.abs((section % 2) - 1));
+    const rgb =
+      section < 1 ? [chroma, secondary, 0] :
+      section < 2 ? [secondary, chroma, 0] :
+      section < 3 ? [0, chroma, secondary] :
+      section < 4 ? [0, secondary, chroma] :
+      section < 5 ? [secondary, 0, chroma] : [chroma, 0, secondary];
+    const match = lightness - chroma / 2;
+    return `#${rgb.map((channel) => Math.round((channel + match) * 255).toString(16).padStart(2, "0")).join("")}`;
+  }
+
+  function darkVariant(palette) {
+    const [bgHue, bgSaturation] = hexToHsl(palette.background);
+    const [surfaceHue, surfaceSaturation] = hexToHsl(palette.surface);
+    const [inkHue, inkSaturation] = hexToHsl(palette.ink);
+    const [accentHue, accentSaturation] = hexToHsl(palette.accent);
+    return {
+      ...palette,
+      background: hslToHex(bgHue, Math.min(Math.max(bgSaturation, 0.1), 0.32), 0.12),
+      surface: hslToHex(surfaceHue, Math.min(Math.max(surfaceSaturation, 0.1), 0.32), 0.18),
+      ink: hslToHex(inkHue, Math.min(Math.max(inkSaturation, 0.08), 0.3), 0.9),
+      accent: hslToHex(accentHue, Math.max(accentSaturation, 0.42), 0.72),
+    };
+  }
+
+  function relativeLuminance(hex) {
+    const channels = [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
+    const linear = channels.map((channel) =>
+      channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+    );
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+  }
+
+  function contrastRatio(first, second) {
+    const [lighter, darker] = [relativeLuminance(first), relativeLuminance(second)].sort(
+      (a, b) => b - a,
+    );
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+
+  function contrastText(background, palette) {
+    return ["#ffffff", palette.ink, palette.background, "#111111"].sort(
+      (first, second) => contrastRatio(second, background) - contrastRatio(first, background),
+    )[0];
+  }
 
   const persist = () => {
     try {
@@ -87,6 +202,8 @@
   };
 
   applyPalette(getPalette(settings.active));
+
+  let syncNeobrutalismControl = () => {};
 
   const initializeControls = () => {
     const sectionLinks = [...document.querySelectorAll("[data-section-link]")];
@@ -122,10 +239,25 @@
     const select = document.getElementById("theme-select");
     if (!dialog || !select) return;
 
+    const modeSelect = document.getElementById("theme-mode");
     const colors = [...dialog.querySelectorAll("[data-theme-color]")];
+    const customizer = document.getElementById("theme-customizer");
+    const neobrutalismToggle = document.getElementById("theme-neobrutalism");
     const nameInput = document.getElementById("theme-name");
     const feedback = document.getElementById("theme-feedback");
     const deleteButton = document.getElementById("delete-theme");
+    let previewPalette = null;
+    modeSelect.value = settings.mode;
+    syncNeobrutalismControl = () => {
+      const isDark = resolveMode() === "dark";
+      const wasEnabled = settings.neobrutalism;
+      if (isDark) settings.neobrutalism = false;
+      neobrutalismToggle.disabled = isDark;
+      neobrutalismToggle.checked = settings.neobrutalism;
+      if (wasEnabled !== settings.neobrutalism) persist();
+    };
+    syncNeobrutalismControl();
+    applyPalette(getPalette(settings.active));
 
     const refreshSelect = () => {
       select.replaceChildren();
@@ -143,7 +275,12 @@
           .forEach((palette) => addOption(customGroup, palette));
         select.append(customGroup);
       }
+      const newTheme = document.createElement("option");
+      newTheme.value = "__new__";
+      newTheme.textContent = "New theme…";
+      select.append(newTheme);
       select.value = settings.active;
+      modeSelect.value = settings.mode;
       updateEditor();
     };
 
@@ -155,11 +292,14 @@
     };
 
     const updateEditor = () => {
-      const palette = getPalette(select.value);
+      const isNewTheme = select.value === "__new__";
+      const palette = getPalette(isNewTheme ? settings.active : select.value);
       colors.forEach((input) => {
         input.value = palette[input.dataset.themeColor];
       });
-      deleteButton.hidden = !!palette.builtIn;
+      customizer.hidden = !isNewTheme;
+      deleteButton.hidden = isNewTheme || !!palette.builtIn;
+      if (isNewTheme) nameInput.value = "";
       feedback.textContent = "";
     };
 
@@ -182,18 +322,36 @@
       button.addEventListener("click", () => dialog.close()),
     );
     select.addEventListener("change", () => {
+      if (select.value === "__new__") {
+        updateEditor();
+        return;
+      }
       settings.active = select.value;
+      previewPalette = null;
       applyPalette(getPalette(settings.active));
       persist();
       updateEditor();
     });
+    modeSelect.addEventListener("change", () => {
+      settings.mode = modeSelect.value;
+      syncNeobrutalismControl();
+      persist();
+      applyPalette(previewPalette || getPalette(settings.active));
+    });
     colors.forEach((input) =>
       input.addEventListener("input", () => {
-        applyPalette(readEditor());
+        previewPalette = readEditor();
+        applyPalette(previewPalette);
         feedback.textContent = "Previewing changes. Save them as a theme to keep this palette.";
       }),
     );
+    neobrutalismToggle.addEventListener("change", () => {
+      settings.neobrutalism = neobrutalismToggle.checked;
+      persist();
+      applyPalette(previewPalette || getPalette(settings.active));
+    });
     document.getElementById("save-theme").addEventListener("click", () => {
+      if (select.value !== "__new__") return;
       const name = nameInput.value.trim();
       if (!name) {
         feedback.textContent = "Enter a name for this theme first.";
@@ -203,6 +361,7 @@
       const palette = { ...readEditor(), name, id: `custom-${Date.now().toString(36)}` };
       settings.custom.push(palette);
       settings.active = palette.id;
+      previewPalette = null;
       persist();
       refreshSelect();
       nameInput.value = "";
@@ -225,6 +384,19 @@
 
     refreshSelect();
   };
+
+  const systemColorScheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const handleSystemColorSchemeChange = () => {
+    if (settings.mode === "system") {
+      syncNeobrutalismControl();
+      applyPalette(getPalette(settings.active));
+    }
+  };
+  if (systemColorScheme.addEventListener) {
+    systemColorScheme.addEventListener("change", handleSystemColorSchemeChange);
+  } else if (systemColorScheme.addListener) {
+    systemColorScheme.addListener(handleSystemColorSchemeChange);
+  }
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", initializeControls, { once: true });

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Linked APIs</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-10" />
+    <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow">
+      <a class="back-link" href="{% url 'index' %}">← Overview</a>
+      <header class="page-heading"><div><h1>Linked APIs</h1></div></header>
+
+      <div class="api-tabs" role="tablist" aria-label="Linked API settings">
+        <button type="button" class="api-tab" id="tab-kubernetes" role="tab" aria-controls="panel-kubernetes"
+          aria-selected="{% if active_tab == 'kubernetes' %}true{% else %}false{% endif %}" data-api-tab="kubernetes">Kubernetes</button>
+        <button type="button" class="api-tab" id="tab-cloudflare" role="tab" aria-controls="panel-cloudflare"
+          aria-selected="{% if active_tab == 'cloudflare' %}true{% else %}false{% endif %}" data-api-tab="cloudflare">Cloudflare</button>
+      </div>
+
+      <section class="panel api-panel" id="panel-kubernetes" role="tabpanel" aria-labelledby="tab-kubernetes"
+        {% if active_tab != 'kubernetes' %}hidden{% endif %}>
+        {% if kube_error_message %}<div class="error-flash" role="alert">{{ kube_error_message }}</div>{% endif %}
+        {% if kube_success_message %}<div class="notice-success" role="status">{{ kube_success_message }}</div>{% endif %}
+        {% if kube_encryption_error %}<div class="error-flash" role="alert">{{ kube_encryption_error }}</div>{% endif %}
+        <div class="api-panel-heading">
+          <div><h2>Kubernetes</h2><p>Connect to the cluster control plane.</p></div>
+          {% if kube_credentials_configured %}<span class="status-pill status-running"><i></i>Credentials saved</span>
+          {% else %}<span class="status-pill status-stopped"><i></i>Not connected</span>{% endif %}
+        </div>
+        {% if not encryption_key_configured %}
+        <div class="notice-error api-warning"><code>CONSOLE_CREDENTIALS_ENCRYPTION_KEY</code> must be configured before saving credentials.</div>
+        {% endif %}
+        <form class="form-card linked-api-form" method="post" action="{% url 'kubernetes_settings' %}">
+          {% csrf_token %}
+          <label class="form-group" for="api_server">Control node URL
+            <input type="url" id="api_server" name="api_server" value="{{ api_server }}"
+              placeholder="https://cluster.example.net:6443" required />
+          </label>
+          <label class="form-group" for="kube_token">Bearer token
+            <textarea id="kube_token" name="token" rows="3" autocomplete="new-password"
+              placeholder="Leave blank to keep the saved token"></textarea>
+          </label>
+          <label class="form-group" for="ca_cert">CA certificate (PEM)
+            <textarea id="ca_cert" name="ca_cert" rows="5"
+              placeholder="Optional when the certificate is system-trusted"></textarea>
+          </label>
+          <details>
+            <summary>Use client certificate authentication instead</summary>
+            <div class="api-details-fields">
+              <label class="form-group" for="client_cert">Client certificate (PEM)
+                <textarea id="client_cert" name="client_cert" rows="5" autocomplete="off"></textarea>
+              </label>
+              <label class="form-group" for="client_key">Client private key (PEM)
+                <textarea id="client_key" name="client_key" rows="5" autocomplete="new-password"></textarea>
+              </label>
+            </div>
+          </details>
+          <label class="checkbox-group"><input type="checkbox" name="clear_saved_credentials" />
+            Clear saved credentials (environment credentials may then apply)
+          </label>
+          <div class="form-actions">
+            <button class="button-secondary" type="submit" name="action" value="test">Test connection</button>
+            <button type="submit" name="action" value="save">Save</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel api-panel" id="panel-cloudflare" role="tabpanel" aria-labelledby="tab-cloudflare"
+        {% if active_tab != 'cloudflare' %}hidden{% endif %}>
+        {% if cf_error_message %}<div class="error-flash" role="alert">{{ cf_error_message }}</div>{% endif %}
+        {% if cf_success_message %}<div class="notice-success" role="status">{{ cf_success_message }}</div>{% endif %}
+        {% if cf_encryption_error %}<div class="error-flash" role="alert">{{ cf_encryption_error }}</div>{% endif %}
+        <div class="api-panel-heading">
+          <div><h2>Cloudflare</h2><p>Manage tunnel lookups and network exposure.</p></div>
+          {% if cf_credentials_configured %}<span class="status-pill status-running"><i></i>Credentials saved</span>
+          {% else %}<span class="status-pill status-stopped"><i></i>Not connected</span>{% endif %}
+        </div>
+        {% if not encryption_key_configured %}
+        <div class="notice-error api-warning"><code>CONSOLE_CREDENTIALS_ENCRYPTION_KEY</code> must be configured before saving credentials.</div>
+        {% endif %}
+        <form class="form-card linked-api-form" method="post" action="{% url 'cloudflare_settings' %}">
+          {% csrf_token %}
+          <label class="form-group" for="cf_account_id">Cloudflare account ID
+            <input type="text" id="cf_account_id" name="account_id" value="{{ cf_account_id }}" autocomplete="off" required />
+          </label>
+          <label class="form-group" for="cf_api_token">API token
+            <input type="password" id="cf_api_token" name="api_token" autocomplete="new-password"
+              placeholder="Leave blank to keep the saved token" />
+            <small>Use a token scoped to this account with Cloudflare Tunnel Read and Edit.</small>
+          </label>
+          <label class="checkbox-group"><input type="checkbox" name="clear_saved_credentials" />
+            Clear the saved API token
+          </label>
+          <div class="form-actions">
+            <button class="button-secondary" type="submit" name="action" value="test">Test connection</button>
+            <button type="submit" name="action" value="save">Save</button>
+          </div>
+        </form>
+      </section>
+    </main>
+    <script>
+      const apiTabs = [...document.querySelectorAll("[data-api-tab]")];
+      const apiPanels = [...document.querySelectorAll(".api-panel")];
+      function selectApiTab(name) {
+        apiTabs.forEach((tab) => {
+          const selected = tab.dataset.apiTab === name;
+          tab.setAttribute("aria-selected", selected ? "true" : "false");
+          tab.tabIndex = selected ? 0 : -1;
+        });
+        apiPanels.forEach((panel) => {
+          panel.hidden = panel.id !== `panel-${name}`;
+        });
+      }
+      apiTabs.forEach((tab) => tab.addEventListener("click", () => selectApiTab(tab.dataset.apiTab)));
+      selectApiTab("{{ active_tab }}");
+    </script>
+  </body>
+</html>

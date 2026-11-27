@@ -8,10 +8,10 @@ from . import k3
 from .credential_crypto import (
     CredentialEncryptionError,
     decrypt_credentials,
-    encryption_key_configured,
     encrypt_credentials,
 )
 from .models import KubernetesClusterSettings
+from .linked_api_context import linked_api_context
 
 
 SECRET_FIELDS = ("token", "ca_cert", "client_cert", "client_key")
@@ -127,12 +127,11 @@ def kubernetes_settings(request):
 
     return render(
         request,
-        "kubernetes_settings.html",
-        {
-            "api_server": api_server,
-            "credentials_configured": bool(saved_credentials),
-            "encryption_key_configured": encryption_key_configured(),
-            "error_message": error_message,
-            "success_message": success_message,
-        },
+        "linked_apis.html",
+        linked_api_context(
+            "kubernetes",
+            api_server=api_server,
+            kube_error_message=error_message or "",
+            kube_success_message=success_message or "",
+        ),
     )

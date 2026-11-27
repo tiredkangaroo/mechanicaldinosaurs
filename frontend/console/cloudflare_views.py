@@ -7,9 +7,9 @@ from django.shortcuts import render
 from .cloudflare_credentials import get_cloudflare_credentials
 from .credential_crypto import (
     CredentialEncryptionError,
-    encryption_key_configured,
     encrypt_credentials,
 )
+from .linked_api_context import linked_api_context
 from .models import CloudflareAccountSettings
 
 
@@ -100,12 +100,11 @@ def cloudflare_settings(request):
 
     return render(
         request,
-        "cloudflare_settings.html",
-        {
-            "account_id": account_id,
-            "credentials_configured": bool(saved_credentials.get("api_token")),
-            "encryption_key_configured": encryption_key_configured(),
-            "error_message": error_message,
-            "success_message": success_message,
-        },
+        "linked_apis.html",
+        linked_api_context(
+            "cloudflare",
+            cf_account_id=account_id,
+            cf_error_message=error_message or "",
+            cf_success_message=success_message or "",
+        ),
     )

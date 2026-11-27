@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mechanical Dinosaurs</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-4" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-10" />
     <link rel="icon" type="image/x-icon" href="{% static 'favicon.png' %}">
-    <script src="{% static 'theme.js' %}?v=20261127-4" defer></script>
+    <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
   </head>
   <body class="dashboard-page">
     <header class="console-topbar">
@@ -19,12 +19,10 @@
         <a class="is-active" href="{% url 'index' %}">Overview</a>
         <a href="{% url 'tunnels' %}">Network</a>
         {% if request.user.is_staff %}
-        <a href="{% url 'kubernetes_settings' %}">Kubernetes</a>
-        <a href="{% url 'cloudflare_settings' %}">Cloudflare</a>
+        <a href="{% url 'linked_apis' %}">Linked APIs</a>
         {% endif %}
       </nav>
       <div class="topbar-actions">
-        <button class="button button-quiet" type="button" data-open-themes>Appearance</button>
         <a class="topbar-logout" href="{% url 'logout' %}">Log out</a>
       </div>
     </header>
@@ -32,10 +30,11 @@
     <div class="dashboard-shell">
       <aside class="dashboard-rail" aria-label="Sections">
         <p class="rail-label">Workspace</p>
-        <a class="rail-link" data-section-link href="#machines">Machines <span>{{ machines|length }}</span></a>
-        <a class="rail-link" data-section-link href="#vms">Virtual machines <span>{{ vms|length }}</span></a>
+        <a class="rail-link" data-section-link href="#machines">Machines</a>
+        <a class="rail-link" data-section-link href="#vms">Virtual machines</a>
         <a class="rail-link" data-section-link href="#deployments">Deployments</a>
-        <a class="rail-link" data-section-link href="#automations">Automations <span>{{ automations|length }}</span></a>
+        <a class="rail-link" data-section-link href="#automations">Automations</a>
+        <button class="appearance-button" type="button" data-open-themes>Appearance</button>
       </aside>
 
       <main class="dashboard-content">
@@ -161,14 +160,28 @@
       <h2 id="theme-dialog-title">Appearance</h2>
       <p class="dialog-intro">Choose a palette or save your own. Themes are stored in this browser.</p>
       <div class="theme-field"><label for="theme-select">Theme set</label><select id="theme-select"></select></div>
-      <div class="theme-colors">
-        <label><span>Background</span><input type="color" data-theme-color="background"></label>
-        <label><span>Surface</span><input type="color" data-theme-color="surface"></label>
-        <label><span>Text</span><input type="color" data-theme-color="ink"></label>
-        <label><span>Accent</span><input type="color" data-theme-color="accent"></label>
+      <div class="theme-field">
+        <label for="theme-mode">Mode</label>
+        <select id="theme-mode">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
       </div>
-      <label class="theme-field" for="theme-name">Save palette as</label>
-      <div class="theme-save-row"><input id="theme-name" type="text" maxlength="32" placeholder="e.g. Ocean dusk"><button class="button button-primary" id="save-theme" type="button">Save</button></div>
+      <label class="theme-addon">
+        <input id="theme-neobrutalism" type="checkbox" />
+        <span><strong>Neobrutalism style</strong><small>Apply bold borders and shadows; available in Light mode.</small></span>
+      </label>
+      <div id="theme-customizer" hidden>
+        <div class="theme-colors">
+          <label><span>Background</span><input type="color" data-theme-color="background"></label>
+          <label><span>Surface</span><input type="color" data-theme-color="surface"></label>
+          <label><span>Text</span><input type="color" data-theme-color="ink"></label>
+          <label><span>Accent</span><input type="color" data-theme-color="accent"></label>
+        </div>
+        <label class="theme-field" for="theme-name">New theme name</label>
+        <div class="theme-save-row"><input id="theme-name" type="text" maxlength="32" placeholder="e.g. Ocean dusk"><button class="button button-primary" id="save-theme" type="button">Save theme</button></div>
+      </div>
       <div class="theme-dialog-footer"><button class="button button-subtle" id="delete-theme" type="button" hidden>Delete theme</button><button class="button button-primary" type="button" data-close-themes>Done</button></div>
       <p class="theme-feedback" id="theme-feedback" role="status" aria-live="polite"></p>
     </dialog>

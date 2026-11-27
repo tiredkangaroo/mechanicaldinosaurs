@@ -77,7 +77,7 @@ def machine_detail(request, machine_name):
         cloudflare = get_cloudflare_credentials()
         if not cloudflare.get("account_id") or not cloudflare.get("api_token"):
             account_tunnels = {
-                "error": "Cloudflare is not configured. Ask a staff member to add credentials in Settings → Cloudflare."
+                "error": "Cloudflare is not configured. Ask a staff member to add credentials in Linked APIs → Cloudflare."
             }
         else:
             resp = requests.get(
