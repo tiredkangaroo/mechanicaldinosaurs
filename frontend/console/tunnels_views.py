@@ -1,6 +1,7 @@
 from django.shortcuts import render, HttpResponse, redirect, reverse
 from os import environ, path
-from .models import Machine, Deployment
+from .models import Machine
+from .deployment_sync import deployment_for_service
 import requests
 from . import k3
 from urllib.parse import urlparse
@@ -12,6 +13,7 @@ cloudflare_api_token = settings.CLOUDFLARE_API_TOKEN
 
 # note: more of these api calls need to be wrapped in try/except
 def tunnels(request):
+    k3.configure()
     # this should connect the externally routed tunnel to the internal service (k3s deployment)
 
     highlight = request.GET.get("highlight")
@@ -111,14 +113,13 @@ def tunnels(request):
         machine_host, _ = machine.hostport.split(":")
         k3_host = urlparse(k3.kube_core_api.api_client.configuration.host).hostname
         if machine_host == k3_host: # this is the k3 control node
+            deployments = k3.kube_app_api.list_deployment_for_all_namespaces(
+                watch=False
+            ).items
             for svc in k3.kube_core_api.list_service_for_all_namespaces(watch=False).items:
                 for svc_port in svc.spec.ports:
-                    k3_deployment_name = None
-                    try:
-                        deployment = Deployment.objects.get(service_name=svc.metadata.name)
-                        k3_deployment_name = deployment.name
-                    except Deployment.DoesNotExist:
-                        pass # no deployment associated that we know is associated with this service
+                    deployment = deployment_for_service(svc, deployments)
+                    k3_deployment_name = deployment.metadata.name if deployment else None
                     
                     obj = {
                         "name": svc.metadata.name,

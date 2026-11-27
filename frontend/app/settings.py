@@ -49,6 +49,8 @@ DEFAULT_TIMEOUT = (2, 10)
 
 ALLOWED_HOSTS = [
     '.localhost',
+    'localhost',
+    '127.0.0.1',
     'mechanicaldinosaurs.net',
     environ.get('ALLOWED_HOST', 'mechanicaldinosaurs.net'),
 ]
@@ -108,6 +110,13 @@ def postgres_config():
     
     # adding validations here bc im a dumbass
     if not postgres_url:
+        if DEBUG:
+            # Make it possible to run the console locally without provisioning
+            # PostgreSQL. Production still requires DATABASE_URL.
+            return {
+                'ENGINE': 'django.db.backends.sqlite3',
+                'NAME': BASE_DIR / 'db.sqlite3',
+            }
         raise Exception("DATABASE_URL environment variable not set")
     url = urlparse(postgres_url)
     if url.scheme != 'postgres':

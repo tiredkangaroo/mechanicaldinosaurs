@@ -1,6 +1,7 @@
 from django.shortcuts import render, HttpResponse, redirect, reverse
 from django.http import StreamingHttpResponse
 from .models import Machine, Deployment
+from .deployment_sync import service_for_deployment
 import requests, math, uuid, socket
 from dateutil import parser 
 from django.contrib.auth.decorators import login_required
@@ -14,6 +15,7 @@ from django.views.decorators.clickjacking import xframe_options_exempt
 from . import k3
 
 def deploy(request):
+    k3.configure()
     if request.method == 'POST':
         name = request.POST.get('name').lower().strip()
         image = request.POST.get('image')
@@ -158,16 +160,24 @@ def deploy(request):
             except ApiException as e:
                 return HttpResponse(f"error creating service: {str(e)}", status=503) # imagine getting this far just to have the service creation fail
 
-            try:
-                Deployment.objects.create(name=f"{name}-deployment", replicas_desired=replicas, service_name=f"{name}-service")
-            except Exception as e:
-                print(f"error creating deployment record in db: {str(e)}")
+        try:
+            Deployment.objects.update_or_create(
+                namespace=namespace,
+                name=f"{name}-deployment",
+                defaults={
+                    "replicas_desired": replicas,
+                    "service_name": f"{name}-service" if service_ports else None,
+                },
+            )
+        except Exception as e:
+            print(f"error creating deployment record in db: {str(e)}")
         return redirect('deployment_detail', namespace=namespace, deployment_name=f"{name}-deployment")
 
     return render(request, 'deploy.html')
 
 @login_required
 def deployment_detail(request, namespace, deployment_name):
+    k3.configure()
     try:
         # get the deployment
         deployment = k3.kube_app_api.read_namespaced_deployment(name=deployment_name, namespace=namespace)
@@ -239,16 +249,18 @@ def deployment_detail(request, namespace, deployment_name):
 
         service_ports = []
         try:
-            db_deployment = Deployment.objects.get(name=deployment_name)
-            try:
-                service = k3.kube_core_api.read_namespaced_service(name=f"{db_deployment.service_name}", namespace=namespace)
-                print(f"service ports: {service.spec.ports}")
-                service_ports = [{"name": p.name, "port": p.port, "target_port": p.target_port} for p in service.spec.ports] if service and service.spec else []
-            except ApiException as e:
-                print("error fetching service for deployment: " + str(e))
-                service_ports = []
-        except Deployment.DoesNotExist:
-            pass
+            services = k3.kube_core_api.list_namespaced_service(namespace=namespace).items
+            matching_service_name = service_for_deployment(deployment, services)
+            if matching_service_name:
+                service = k3.kube_core_api.read_namespaced_service(
+                    name=matching_service_name, namespace=namespace
+                )
+                service_ports = [
+                    {"name": p.name, "port": p.port, "target_port": p.target_port}
+                    for p in (service.spec.ports or [])
+                ] if service and service.spec else []
+        except ApiException as e:
+            print("error fetching service for deployment: " + str(e))
 
         # match deployments to their underlying runtime replicas
         # probably not a great way to do it bc u naming stuff could be messed up
@@ -286,6 +298,7 @@ def deployment_detail(request, namespace, deployment_name):
 
 @xframe_options_exempt
 def pod_logs(request, namespace, pod_name):
+    k3.configure()
     def log_generator():
         try:
             log_stream = k3.kube_core_api.read_namespaced_pod_log(
@@ -304,15 +317,21 @@ def pod_logs(request, namespace, pod_name):
     return StreamingHttpResponse(log_generator(), content_type="text/plain")
 
 def stop_deployment(request, namespace, deployment_name):
+    k3.configure()
     try:
         # see if deployment exists in db. if it doesn't, create it to store the replicas desired value as the current one
         try:
-            Deployment.objects.get(name=deployment_name)
+            Deployment.objects.get(namespace=namespace, name=deployment_name)
         except Deployment.DoesNotExist:
             # fetch the deployment to get the current replicas desired value
             deployment = k3.kube_app_api.read_namespaced_deployment(name=deployment_name, namespace=namespace)
             current_replicas = deployment.spec.replicas or 0
-            Deployment.objects.create(name=deployment_name, replicas_desired=current_replicas, service_name=None) # service name must be None bc we don't know it and it may not exist
+            Deployment.objects.create(
+                namespace=namespace,
+                name=deployment_name,
+                replicas_desired=current_replicas or 1,
+                service_name=None,
+            )
 
         # scale down the deployment to 0 replicas
         body = client.V1Scale(
@@ -324,10 +343,13 @@ def stop_deployment(request, namespace, deployment_name):
         return HttpResponse(f"error stopping deployment: {str(e)}", status=503)
 
 def start_deployment(request, namespace, deployment_name):
+    k3.configure()
     desired_replicas = 1 # default to 1 if we can't find the record in db
     try:
         # fetch the deployment record from db to get the desired replicas value
-        deployment_record = Deployment.objects.get(name=deployment_name)
+        deployment_record = Deployment.objects.get(
+            namespace=namespace, name=deployment_name
+        )
         desired_replicas = deployment_record.replicas_desired
     except:
         pass
@@ -343,19 +365,36 @@ def start_deployment(request, namespace, deployment_name):
         return HttpResponse(f"error starting deployment: {str(e)}", status=503)
 
 def delete_deployment(request, namespace, deployment_name):
+    k3.configure()
     deployment = None
+    service_name = None
     try:
-        deployment = Deployment.objects.get(name=deployment_name)
+        deployment = Deployment.objects.get(
+            namespace=namespace, name=deployment_name
+        )
+        service_name = deployment.service_name
     except Deployment.DoesNotExist:
         pass
 
     try:
+        # Resolve the associated Service from its selector as well, so deletion
+        # still works when this deployment has not yet been recorded in the DB.
+        kube_deployment = k3.kube_app_api.read_namespaced_deployment(
+            name=deployment_name, namespace=namespace
+        )
+        matching_service = service_for_deployment(
+            kube_deployment,
+            k3.kube_core_api.list_namespaced_service(namespace=namespace).items,
+        )
+        if matching_service:
+            service_name = matching_service
+
         # delete the deployment
         k3.kube_app_api.delete_namespaced_deployment(name=deployment_name, namespace=namespace)
         
-        if deployment and deployment.service_name:
+        if service_name:
             try:
-                k3.kube_core_api.delete_namespaced_service(name=f"{deployment.service_name}", namespace=namespace)
+                k3.kube_core_api.delete_namespaced_service(name=service_name, namespace=namespace)
             except ApiException as e:
                 print(f"error deleting service for deployment: {str(e)}")
         

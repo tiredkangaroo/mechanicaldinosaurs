@@ -25,6 +25,7 @@
 
 from .models import AuditLog
 from django.contrib.auth.models import User
+from django.urls import resolve, Resolver404
 import json
 
 # this is basically just a request logger :sob:
@@ -33,15 +34,17 @@ class AuditLoggerMiddleware:
         self.get_response = get_response 
 
     def __call__(self, request):
-        print(str(request.headers))
-        detail = json.dumps({
-            "headers": str(request.headers),
-            "body": request.body.decode("utf-8")
-        })
+        # Do not log headers or request bodies: they can contain session
+        # cookies, passwords, API tokens, and other credentials.
+        try:
+            route = resolve(request.path_info).route
+        except Resolver404:
+            route = "<unmatched>"
+        detail = json.dumps({"method": request.method, "route": route})
         u = request.user
         if not isinstance(u, User):
             u = None
         ipaddr = request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip() or request.META.get('REMOTE_ADDR')
-        new_log = AuditLog(action=f"{request.method} {request.path}", detail=detail, ipaddr=ipaddr, user=u)
+        new_log = AuditLog(action=f"{request.method} {route}", detail=detail, ipaddr=ipaddr, user=u)
         new_log.save()
         return self.get_response(request)

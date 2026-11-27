@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kubernetes settings</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'root.css' %}" />
+  </head>
+  <body style="width: min(760px, 92%); margin: auto; padding: 24px 0">
+    <p><a href="{% url 'index' %}">← back to console</a></p>
+    <h1>configure the control node endpoint</h1>
+    {% if error_message %}
+    <p role="alert" style="color: #a22">{{ error_message }}</p>
+    {% endif %}
+    {% if success_message %}
+    <p role="status" style="color: #176b32">{{ success_message }}</p>
+    {% endif %}
+    {% if credentials_configured %}
+    <p>there are saved credentials.</p>
+    {% else %}
+    <p>the are no credentials in use right now.</p>
+    {% endif %}
+    <br/>
+    {% if not encryption_key_configured %}
+    <p role="alert" style="color: #a22">
+        <code>KUBERNETES_CREDENTIALS_ENCRYPTION_KEY</code> is not set in the console env.
+    </p>
+    {% endif %}
+
+    <form method="post" style="display: flex; flex-direction: column; gap: 14px">
+      {% csrf_token %}
+      <label>
+          Control Node URL
+        <input
+          type="url"
+          name="api_server"
+          value="{{ api_server }}"
+          placeholder="https://pineapple.kangaroos.dev:6443"
+          required
+          style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
+        />
+      </label>
+
+      <label>
+        Bearer token
+        <textarea
+          name="token"
+          rows="3"
+          autocomplete="new-password"
+          placeholder="Leave blank to keep the saved token"
+          style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
+        ></textarea>
+      </label>
+
+      <label>
+        CA certificate (PEM)
+        <textarea
+          name="ca_cert"
+          rows="6"
+          placeholder="-----BEGIN CERTIFICATE----- (optional when system-trusted)"
+          style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
+        ></textarea>
+      </label>
+
+      <details>
+        <summary>Use client certificate authentication instead</summary>
+        <p>Provide both the client certificate and its private key.</p>
+        <label>
+          Client certificate (PEM)
+          <textarea
+            name="client_cert"
+            rows="6"
+            autocomplete="off"
+            style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
+          ></textarea>
+        </label>
+        <label>
+          Client private key (PEM)
+          <textarea
+            name="client_key"
+            rows="6"
+            autocomplete="new-password"
+            style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
+          ></textarea>
+        </label>
+      </details>
+
+      <label>
+        <input type="checkbox" name="clear_saved_credentials" />
+        clear saved ui credentials (environment creds will be used if they exist)
+      </label>
+      <div style="display: flex; gap: 10px">
+        <button type="submit" name="action" value="test">test connection</button>
+        <button type="submit" name="action" value="save">save settings</button>
+      </div>
+    </form>
+
+    </body>
+</html>

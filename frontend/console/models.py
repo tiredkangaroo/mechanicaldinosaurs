@@ -26,11 +26,31 @@ class ProxySession(models.Model):
 # this is NOT the source of truth for deployments; this just holds info that would not persist bc they're modified underlying (the replicas desired, when you stop it) and the service name (which needs a concrete way of referencing it)
 class Deployment(models.Model):
     name = models.CharField(max_length=256)
+    namespace = models.CharField(max_length=256, default="default")
     replicas_desired = models.IntegerField()
     service_name = models.CharField(max_length=256, null=True)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["namespace", "name"],
+                name="unique_deployment_per_namespace",
+            )
+        ]
+
     def __str__(self):
         return f"{self.name} in {self.namespace}"
+
+
+class KubernetesClusterSettings(models.Model):
+    """Single control-plane connection configured by a site administrator."""
+    api_server = models.URLField(max_length=512)
+    encrypted_credentials = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Kubernetes control plane at {self.api_server}"
+
 
 # going with json bc easier
 class Automation(models.Model):

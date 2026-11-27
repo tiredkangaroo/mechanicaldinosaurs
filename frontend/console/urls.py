@@ -7,12 +7,14 @@ from . import k3_views
 from . import automation_views
 from . import tunnels_views
 from . import shell_views
+from . import kubernetes_views
 
 urlpatterns = [
     path('', views.index, name='index'),
     
     path('login/', auth_views.login_view, name='login'),
     path('logout/', auth_views.logout_view, name='logout'),
+    path('settings/kubernetes/', kubernetes_views.kubernetes_settings, name='kubernetes_settings'),
 
     path('machines/', machine_views.machines, name='machines'),
     path('machine/add/', machine_views.add_machine, name='add_machine'),

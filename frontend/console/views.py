@@ -1,6 +1,7 @@
 from django.shortcuts import render, HttpResponse, redirect, reverse
 from django.http import StreamingHttpResponse
 from .models import Machine, Automation, AuditLog
+from .deployment_sync import sync_deployment_records
 import requests, math, uuid, socket, urllib3
 from dateutil import parser 
 from django.contrib.auth.decorators import login_required
@@ -25,6 +26,7 @@ automation_engine_secret = environ.get("AUTOMATION_ENGINE_SECRET")
 
 @login_required
 def index(request):
+    k3.configure()
     machines = Machine.objects.all()
     vms = []
     containers = []
@@ -45,8 +47,18 @@ def index(request):
 
     print("getting deployments for all namespaces") 
     deployments_by_namespace = {}
+    deployment_sync_error = None
     try:
         deployments_list = k3.kube_app_api.list_deployment_for_all_namespaces(watch=False, _request_timeout=1)
+        try:
+            services_list = k3.kube_core_api.list_service_for_all_namespaces(watch=False, _request_timeout=1)
+            sync_deployment_records(deployments_list.items, services_list.items)
+        except (ApiException, urllib3.exceptions.MaxRetryError) as e:
+            print(f"error fetching services from cluster: {str(e)}")
+            deployment_sync_error = (
+                "Kubernetes deployments were fetched, but Services could not be "
+                "loaded; deployment records were not synced."
+            )
         
         for deploy in deployments_list.items:
             # get desired and ready replicas (wow kaboom kablow)
@@ -87,8 +99,16 @@ def index(request):
             })
     except ApiException as e:
         print(f"error fetching deployments from cluster: {str(e)}")
+        deployment_sync_error = (
+            "Could not connect to Kubernetes. Check the console's "
+            "frontend/k3s-config.yaml and cluster access."
+        )
     except urllib3.exceptions.MaxRetryError as e:
         print(f"max retry error: {str(e)}")
+        deployment_sync_error = (
+            "Could not connect to Kubernetes. Check the console's "
+            "frontend/k3s-config.yaml and cluster access."
+        )
 
     # sort by status (crititcal > scaling > healthy) and then by created at for each namespace
     for namespace, deploys in deployments_by_namespace.items():
@@ -124,4 +144,4 @@ def index(request):
         if automation["action"]["type"] == "slack":
             automation["action"]["name"] = mark_safe(f"<b>send slack message to </b><code>{automation['action']['slack']['conversation_id']}</code>")
 
-    return render(request, 'index.html', {'machines': machines, 'vms': vms, 'deployments_by_ns': deployments_by_namespace, 'automations': automations})
+    return render(request, 'index.html', {'machines': machines, 'vms': vms, 'deployments_by_ns': deployments_by_namespace, 'deployment_sync_error': deployment_sync_error, 'automations': automations})

@@ -1,4 +1,7 @@
 *.sqlite3
+*.dump
+.venv/
+__pycache__/
 proxy/server.crt
 proxy/server.key
 dev-test-proxy/server.crt

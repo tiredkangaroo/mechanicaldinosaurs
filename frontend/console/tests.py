@@ -1,18 +1,43 @@
 from unittest.mock import patch
+from types import SimpleNamespace
+import os
 
+from cryptography.fernet import Fernet
+from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import Deployment
+from .models import Deployment, KubernetesClusterSettings
+from .deployment_sync import sync_deployment_records
+from .credential_crypto import decrypt_credentials
+from . import k3
 
 
 class DeleteDeploymentTests(TestCase):
+    @patch("console.k3_views.k3.configure")
+    @patch(
+        "console.k3_views.k3.kube_core_api.list_namespaced_service",
+        return_value=SimpleNamespace(items=[]),
+    )
+    @patch("console.k3_views.k3.kube_app_api.read_namespaced_deployment")
     @patch("console.k3_views.k3.kube_app_api.delete_namespaced_deployment")
-    def test_delete_removes_deployment_record(self, delete_namespaced_deployment):
+    def test_delete_removes_deployment_record(
+        self,
+        delete_namespaced_deployment,
+        read_namespaced_deployment,
+        list_namespaced_service,
+        configure,
+    ):
         Deployment.objects.create(
             name="example-deployment",
             replicas_desired=1,
             service_name=None,
+        )
+        read_namespaced_deployment.return_value = SimpleNamespace(
+            metadata=SimpleNamespace(namespace="default"),
+            spec=SimpleNamespace(
+                template=SimpleNamespace(metadata=SimpleNamespace(labels={}))
+            ),
         )
 
         response = self.client.get(
@@ -26,4 +51,111 @@ class DeleteDeploymentTests(TestCase):
         self.assertFalse(Deployment.objects.filter(name="example-deployment").exists())
         delete_namespaced_deployment.assert_called_once_with(
             name="example-deployment", namespace="default"
+        )
+
+
+class DeploymentSyncTests(TestCase):
+    def test_sync_discovers_services_by_selector_and_keeps_saved_replicas_when_stopped(self):
+        def deployment(name, namespace, replicas, labels):
+            return SimpleNamespace(
+                metadata=SimpleNamespace(name=name, namespace=namespace),
+                spec=SimpleNamespace(
+                    replicas=replicas,
+                    template=SimpleNamespace(
+                        metadata=SimpleNamespace(labels=labels)
+                    ),
+                ),
+            )
+
+        service = SimpleNamespace(
+            metadata=SimpleNamespace(name="api", namespace="production"),
+            spec=SimpleNamespace(selector={"app": "api"}),
+        )
+        active = deployment("api", "production", 3, {"app": "api"})
+        stopped = deployment("worker", "production", 0, {"app": "worker"})
+
+        sync_deployment_records([active, stopped], [service])
+
+        active_record = Deployment.objects.get(name="api", namespace="production")
+        stopped_record = Deployment.objects.get(name="worker", namespace="production")
+        self.assertEqual(active_record.service_name, "api")
+        self.assertEqual(active_record.replicas_desired, 3)
+        self.assertIsNone(stopped_record.service_name)
+        self.assertEqual(stopped_record.replicas_desired, 1)
+        self.assertEqual(str(active_record), "api in production")
+
+        stopped_record.replicas_desired = 4
+        stopped_record.save()
+        sync_deployment_records(
+            [deployment("worker", "production", 0, {"app": "worker"})], []
+        )
+        stopped_record.refresh_from_db()
+        self.assertEqual(stopped_record.replicas_desired, 4)
+        self.assertFalse(Deployment.objects.filter(name="api").exists())
+
+
+class KubernetesSettingsTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="cluster-admin",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(self.user)
+
+    @patch("console.kubernetes_views.k3.configure")
+    def test_settings_save_encrypts_credentials_and_does_not_render_them(self, configure):
+        key = Fernet.generate_key().decode("ascii")
+        with patch.dict(os.environ, {"KUBERNETES_CREDENTIALS_ENCRYPTION_KEY": key}):
+            response = self.client.post(
+                reverse("kubernetes_settings"),
+                {
+                    "action": "save",
+                    "api_server": "https://pineapple.example.net:6443",
+                    "token": "sensitive-cluster-token",
+                    "ca_cert": "-----BEGIN CERTIFICATE-----\nexample",
+                },
+            )
+            saved = KubernetesClusterSettings.objects.get(pk=1)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("sensitive-cluster-token", saved.encrypted_credentials)
+            self.assertEqual(
+                decrypt_credentials(saved.encrypted_credentials),
+                {
+                    "token": "sensitive-cluster-token",
+                    "ca_cert": "-----BEGIN CERTIFICATE-----\nexample",
+                },
+            )
+            self.assertNotContains(response, "sensitive-cluster-token")
+            configure.assert_called_once_with(force=True)
+
+    @patch("console.kubernetes_views.k3.test_connection", return_value=2)
+    def test_connection_test_does_not_save_credentials(self, test_connection):
+        response = self.client.post(
+            reverse("kubernetes_settings"),
+            {
+                "action": "test",
+                "api_server": "https://pineapple.example.net:6443",
+                "token": "temporary-token",
+            },
+        )
+
+        self.assertContains(response, "Found 2 Kubernetes deployments.")
+        self.assertFalse(KubernetesClusterSettings.objects.exists())
+        test_connection.assert_called_once_with(
+            "https://pineapple.example.net:6443",
+            {"token": "temporary-token"},
+        )
+
+    def test_bearer_token_is_sent_with_scheme_using_kubernetes_client_v36(self):
+        core_api, _ = k3._client_pair(
+            "https://pineapple.example.net:6443",
+            {"token": "test-token"},
+        )
+
+        auth_settings = core_api.api_client.configuration.auth_settings()
+        self.assertEqual(
+            auth_settings["BearerToken"]["value"],
+            "Bearer test-token",
         )
