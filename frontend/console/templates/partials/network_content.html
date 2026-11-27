@@ -37,22 +37,56 @@
           {% if details.ingress_rules %}
             {% for route in details.ingress_rules %}
             <div class="route-public-entry">
-              {% if route.ingress_rule.hostname %}
-                {% if route.ingress_type == "https" or route.ingress_type == "http" %}
-                <a class="route-host" href="{{ route.ingress_type }}://{{ route.ingress_rule.hostname }}" target="_blank" rel="noopener noreferrer">
-                  {{ route.ingress_type }}://{{ route.ingress_rule.hostname }}
-                </a>
+              <div class="route-public-content">
+                {% if route.ingress_rule.hostname %}
+                  {% if route.ingress_type == "https" or route.ingress_type == "http" %}
+                  <a class="route-host" href="https://{{ route.ingress_rule.hostname }}" target="_blank" rel="noopener noreferrer">
+                    https://{{ route.ingress_rule.hostname }}
+                  </a>
+                  {% else %}
+                  <code class="route-host">{{ route.ingress_type }}://{{ route.ingress_rule.hostname }}</code>
+                  {% endif %}
+                  <span class="route-private">on <a href="{% url 'machine_detail' machine_name %}">{{ machine_name }}</a></span>
+                  {% if route.ingress_rule.path %}<span class="route-private">Path match: <code>{{ route.ingress_rule.path }}</code></span>{% endif %}
                 {% else %}
-                <code class="route-host">{{ route.ingress_type }}://{{ route.ingress_rule.hostname }}</code>
+                <span class="route-private"><span class="badge badge-tunnel">Routed</span> Hostname unavailable</span>
                 {% endif %}
-                {% if route.ingress_rule.path %}<span class="route-private">Path: <code>{{ route.ingress_rule.path }}</code></span>{% endif %}
-              {% else %}
-              <span class="route-private"><span class="badge badge-tunnel">Routed</span> Hostname unavailable</span>
+              </div>
+              {% if route.ingress_rule.hostname and route.tunnel_id %}
+              <form method="POST" action="{% url 'delete_machine_public_route' %}" class="route-remove-form" onsubmit="return confirm('Remove this public route?')">
+                {% csrf_token %}
+                <input type="hidden" name="machine_name" value="{{ machine_name }}" />
+                <input type="hidden" name="tunnel_id" value="{{ route.tunnel_id }}" />
+                <input type="hidden" name="hostname" value="{{ route.ingress_rule.hostname }}" />
+                <input type="hidden" name="service_url" value="{{ route.ingress_rule.service }}" />
+                <input type="hidden" name="service_port" value="{{ port }}" />
+                <input type="hidden" name="path" value="{{ route.ingress_rule.path|default:'' }}" />
+                <button class="route-remove-button" type="submit" title="Remove public route" aria-label="Remove public route for {{ route.ingress_rule.hostname }}">
+                  <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2.5 4h11M6 4V2.5h4V4m2.5 0-.6 9H4.1l-.6-9m3 2.5v4.5m3-4.5v4.5" />
+                  </svg>
+                </button>
+              </form>
               {% endif %}
             </div>
             {% endfor %}
           {% else %}
           <span class="route-private">Internal only</span>
+          {% endif %}
+        </div>
+        <div class="route-actions">
+          {% if machine_tunnels|get_item:machine_name %}
+          <button
+            class="route-add-button"
+            type="button"
+            aria-label="Add public route on {{ machine_name }} port {{ port }}"
+            title="Add public route"
+            data-add-public-route
+            data-machine="{{ machine_name }}"
+            data-port="{{ port }}"
+            data-service-name="{{ details.k3_service_name|default:'' }}"
+            data-namespace="{{ details.k3_namespace|default:'' }}"
+          >+</button>
           {% endif %}
         </div>
       </article>

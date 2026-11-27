@@ -69,6 +69,9 @@ urlpatterns = [
 
     path('tunnels/', tunnels_views.tunnels, name='tunnels'),
     path('tunnels/data/', tunnels_views.tunnels_data, name='tunnels_data'),
+    path('tunnels/public-route-options/', tunnels_views.tunnels_public_route_options, name='tunnels_public_route_options'),
+    path('tunnels/public-routes/create/', tunnels_views.create_machine_public_route, name='create_machine_public_route'),
+    path('tunnels/public-routes/delete/', tunnels_views.delete_machine_public_route, name='delete_machine_public_route'),
     path('machine/<str:machine_name>/tunnels/add-tunnel/', tunnels_views.add_tunnel, name='add_tunnel'),
     path('machine/<str:machine_name>/tunnels/<str:tunnel_id>/remove', tunnels_views.remove_tunnel, name='remove_tunnel'),
     path(

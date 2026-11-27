@@ -18,7 +18,7 @@ from .models import (
 )
 from .deployment_sync import sync_deployment_records
 from .credential_crypto import decrypt_credentials
-from .tunnels_views import public_routes_for_deployment
+from .tunnels_views import _route_origin_for_port, public_routes_for_deployment
 from . import k3
 
 
@@ -174,6 +174,188 @@ class DeploymentPublicRouteTests(TestCase):
             }],
             "zones": [{"id": "zone-1", "name": "example.com"}],
         })
+
+    def test_deployment_origin_uses_the_selected_supported_protocol(self):
+        service = SimpleNamespace(
+            metadata=SimpleNamespace(name="api-service"),
+            spec=SimpleNamespace(
+                cluster_ip="10.43.0.10",
+                ports=[SimpleNamespace(port=8080, node_port=30080)],
+            ),
+        )
+        with (
+            patch("console.tunnels_views.k3.configure"),
+            patch(
+                "console.tunnels_views.k3.kube_app_api.read_namespaced_deployment",
+                return_value=SimpleNamespace(),
+            ),
+            patch(
+                "console.tunnels_views.k3.kube_core_api.list_namespaced_service",
+                return_value=SimpleNamespace(items=[service]),
+            ),
+            patch(
+                "console.tunnels_views.service_for_deployment",
+                return_value="api-service",
+            ),
+        ):
+            for protocol in ("http", "https", "tcp", "ssh", "rdp", "smb"):
+                with self.subTest(protocol=protocol):
+                    self.assertEqual(
+                        _route_origin_for_port(
+                            "production", "api", "8080", protocol
+                        ),
+                        f"{protocol}://10.43.0.10:8080",
+                    )
+
+    @patch(
+        "console.tunnels_views._network_data_context",
+        return_value={
+            "machine_exposed_port_services": {
+                "k3s": {
+                    8080: {
+                        "name": "api",
+                        "k3_service_name": None,
+                        "k3_namespace": None,
+                        "ingress_rules": [],
+                    }
+                }
+            }
+        },
+    )
+    @patch(
+        "console.tunnels_views._cloudflare_tunnels_and_zones",
+        return_value=(
+            {},
+            "https://api.cloudflare.com/client/v4",
+            [{"id": "tunnel-1", "name": "production"}],
+            [{"id": "zone-1", "name": "example.com"}],
+        ),
+    )
+    @patch(
+        "console.tunnels_views.get_cloudflare_credentials",
+        return_value={"account_id": "account-1", "api_token": "test-token"},
+    )
+    @patch("console.tunnels_views._cloudflare_api_request")
+    def test_network_page_can_add_a_route_for_a_registered_machine_port(
+        self, cloudflare_api, credentials, resources, network_context
+    ):
+        def api_response(method, url, headers, **kwargs):
+            if method == "GET" and url.endswith("/configurations"):
+                return {
+                    "success": True,
+                    "result": {"config": {"ingress": [{"service": "http_status:404"}]}},
+                }
+            if method == "GET" and url.endswith("/dns_records"):
+                return {"success": True, "result": []}
+            return {"success": True, "result": {}}
+
+        cloudflare_api.side_effect = api_response
+        response = self.client.post(
+            reverse("create_machine_public_route"),
+            {
+                "machine_name": "k3s",
+                "tunnel_id": "tunnel-1",
+                "zone_id": "zone-1",
+                "protocol": "https",
+                "subdomain": "api",
+                "service_port": "8080",
+                "service_name": "",
+                "namespace": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        config_update = next(
+            call for call in cloudflare_api.call_args_list
+            if call.args[0] == "PUT"
+        )
+        self.assertEqual(
+            config_update.kwargs["body"]["config"]["ingress"][0]["service"],
+            "https://localhost:8080",
+        )
+
+    @patch(
+        "console.tunnels_views._network_data_context",
+        return_value={
+            "machine_exposed_port_services": {
+                "k3s": {
+                    8080: {
+                        "ingress_rules": [{
+                            "tunnel_id": "tunnel-1",
+                            "ingress_rule": {
+                                "hostname": "api.example.com",
+                                "service": "http://localhost:8080",
+                            },
+                        }],
+                    }
+                }
+            }
+        },
+    )
+    @patch(
+        "console.tunnels_views._cloudflare_tunnels_and_zones",
+        return_value=(
+            {},
+            "https://api.cloudflare.com/client/v4",
+            [{"id": "tunnel-1", "name": "production"}],
+            [{"id": "zone-1", "name": "example.com"}],
+        ),
+    )
+    @patch(
+        "console.tunnels_views.get_cloudflare_credentials",
+        return_value={"account_id": "account-1", "api_token": "test-token"},
+    )
+    @patch("console.tunnels_views._cloudflare_api_request")
+    def test_network_page_can_delete_a_public_route(
+        self, cloudflare_api, credentials, resources, network_context
+    ):
+        def api_response(method, url, headers, **kwargs):
+            if method == "GET" and url.endswith("/configurations"):
+                return {
+                    "success": True,
+                    "result": {
+                        "config": {
+                            "ingress": [
+                                {
+                                    "hostname": "api.example.com",
+                                    "service": "http://localhost:8080",
+                                },
+                                {"service": "http_status:404"},
+                            ]
+                        }
+                    },
+                }
+            if method == "GET" and url.endswith("/dns_records"):
+                return {
+                    "success": True,
+                    "result": [{
+                        "id": "dns-1",
+                        "name": "api.example.com",
+                        "type": "CNAME",
+                        "content": "tunnel-1.cfargotunnel.com",
+                    }],
+                }
+            return {"success": True, "result": {}}
+
+        cloudflare_api.side_effect = api_response
+        response = self.client.post(
+            reverse("delete_machine_public_route"),
+            {
+                "machine_name": "k3s",
+                "tunnel_id": "tunnel-1",
+                "hostname": "api.example.com",
+                "service_url": "http://localhost:8080",
+                "service_port": "8080",
+                "path": "",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(any(
+            call.args[0] == "DELETE"
+            and call.args[1].endswith("/dns_records/dns-1")
+            for call in cloudflare_api.call_args_list
+        ))
 
     @patch(
         "console.tunnels_views._route_origin_for_port",

@@ -320,7 +320,7 @@ iframe { border: 1px solid var(--app-line) !important; border-radius: 8px; backg
 .network-machine-heading { min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--app-line); padding: 12px 18px; }
 .network-machine-heading h2 { margin: 0; font-size: 17px; }
 .network-machine-heading > span { color: var(--app-muted); font-size: 12px; }
-.route-row { display: grid; grid-template-columns: 112px minmax(190px, 1fr) minmax(240px, 1.1fr); align-items: center; gap: 22px; border-bottom: 1px solid var(--app-line); padding: 15px 18px; }
+.route-row { display: grid; grid-template-columns: 112px minmax(190px, 1fr) minmax(240px, 1.1fr) 34px; align-items: center; gap: 22px; border-bottom: 1px solid var(--app-line); padding: 15px 18px; }
 .route-row:last-child { border-bottom: 0; }
 .route-row.is-highlighted { background: color-mix(in srgb, #efd98c 20%, var(--app-surface)); }
 .route-port-cell, .route-service, .route-ingress { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
@@ -331,6 +331,15 @@ iframe { border: 1px solid var(--app-line) !important; border-radius: 8px; backg
 .route-context { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--app-muted); font-size: 12px; }
 .route-host { max-width: 100%; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
 .route-ingress code.route-host { padding: 3px 6px; }
+.route-public-entry { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; }
+.route-public-entry + .route-public-entry { margin-top: 8px; border-top: 1px solid var(--app-line); padding-top: 8px; }
+.route-public-content { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.route-remove-form { margin: 0; }
+.route-remove-button { display: grid; place-items: center; width: 20px; height: 20px; min-height: 20px; padding: 0; border: 0 !important; border-radius: 0; background: transparent !important; color: var(--app-danger); transform: none; box-shadow: none; }
+.route-remove-button:hover { border: 0 !important; background: transparent !important; color: var(--app-danger); transform: none; }
+.route-actions { display: flex; justify-content: flex-end; align-items: flex-start; }
+.route-add-button { width: 34px; height: 34px; min-height: 34px; padding: 0; border: 1px solid var(--app-line); border-radius: 50%; background: var(--app-surface); color: var(--app-ink); font-size: 20px; line-height: 1; }
+.route-add-button:hover { border-color: var(--app-accent); background: var(--app-surface-soft); color: var(--app-ink); }
 .login-page { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
 .login-shell { width: min(390px, 100%); }
 .login-brand { margin-bottom: 18px; }
@@ -512,6 +521,7 @@ html[data-theme-style="neobrutalism"] .appearance-button {
     .list-row { align-items: flex-start; }
     .theme-colors { grid-template-columns: repeat(2, 1fr); }
     .network-machine-heading { padding: 11px 13px; }
-    .route-row { grid-template-columns: 74px minmax(0, 1fr); gap: 10px 14px; padding: 13px; }
+    .route-row { grid-template-columns: 74px minmax(0, 1fr) 34px; gap: 10px 14px; padding: 13px; }
     .route-ingress { grid-column: 2; }
+    .route-actions { grid-column: 1; grid-row: 2; justify-content: center; }
 }

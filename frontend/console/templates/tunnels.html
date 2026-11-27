@@ -7,14 +7,33 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Machine Exposed Ports & Tunnels</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-12" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-13" />
     <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-2" defer></script>
+    <style>
+      .network-page-message { margin: 0 0 18px; }
+      .network-route-form { display: grid; gap: 16px; margin-top: 18px; }
+      .network-hostname-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.2fr);
+        align-items: end;
+        gap: 10px;
+      }
+      .network-hostname-separator { padding-bottom: 10px; color: var(--app-muted); }
+      .network-host-preview { margin: -8px 0 0; color: var(--app-muted); font-size: 13px; }
+      @media (max-width: 480px) {
+        .network-hostname-row { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+        .network-hostname-separator { display: none; }
+      }
+    </style>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
     <main class="page-wrap" data-async-page data-cache="off" data-endpoint="{{ data_url }}?highlight={{ highlight|urlencode }}">
       <header class="page-heading"><div><h1>Network exposure</h1><p>Ports, services, and public routes.</p></div></header>
+      {% for message in messages %}
+      <div class="network-page-message {% if message.tags == 'error' %}error-flash{% else %}notice-success{% endif %}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">{{ message }}</div>
+      {% endfor %}
       <div data-fragment="content" aria-live="polite">
         <div class="network-skeleton" aria-label="Loading network routes">
           {% for placeholder in "123" %}
@@ -37,5 +56,134 @@
         </div>
       </div>
     </main>
+    <dialog class="theme-dialog" id="network-public-route-dialog" aria-labelledby="network-route-title">
+      <form method="dialog" class="dialog-close-form">
+        <button class="icon-button" aria-label="Close">×</button>
+      </form>
+      <h2 id="network-route-title">Create public route</h2>
+      <p class="list-row-meta">Machine: <strong id="network-route-machine-label"></strong></p>
+      <div id="network-route-error" class="error-flash hidden" role="alert"></div>
+      <form method="POST" action="{{ public_route_create_url }}" id="network-route-form" class="network-route-form">
+        {% csrf_token %}
+        <input type="hidden" name="machine_name" id="network-route-machine" />
+        <input type="hidden" name="service_port" id="network-route-port" />
+        <input type="hidden" name="service_name" id="network-route-service" />
+        <input type="hidden" name="namespace" id="network-route-namespace" />
+        <div class="form-group">
+          <label for="network-route-tunnel">Cloudflare tunnel</label>
+          <select name="tunnel_id" id="network-route-tunnel" required>
+            <option value="">Loading tunnels…</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="network-route-protocol">Protocol</label>
+          <select name="protocol" id="network-route-protocol" required>
+            <option value="http">HTTP</option>
+            <option value="https">HTTPS</option>
+            <option value="tcp">TCP</option>
+            <option value="ssh">SSH</option>
+            <option value="rdp">RDP</option>
+            <option value="smb">SMB</option>
+          </select>
+        </div>
+        <div class="network-hostname-row">
+          <div class="form-group">
+            <label for="network-route-subdomain">Subdomain</label>
+            <input id="network-route-subdomain" name="subdomain" required maxlength="63" pattern="[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?" placeholder="app" />
+          </div>
+          <span class="network-hostname-separator">.</span>
+          <div class="form-group">
+            <label for="network-route-domain">Domain</label>
+            <select name="zone_id" id="network-route-domain" required>
+              <option value="">Loading domains…</option>
+            </select>
+          </div>
+        </div>
+        <p class="network-host-preview" aria-live="polite"><code id="network-route-hostname-preview">Select a domain</code></p>
+        <div class="form-group">
+          <label for="network-route-path">Path prefix <span class="list-row-meta">(optional)</span></label>
+          <input id="network-route-path" name="path" placeholder="/api" />
+        </div>
+        <div class="theme-dialog-footer">
+          <button class="button button-secondary" type="button" onclick="document.getElementById('network-public-route-dialog').close()">Cancel</button>
+          <button class="button button-primary" type="submit">Create route</button>
+        </div>
+      </form>
+    </dialog>
+    <script>
+      document.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-add-public-route]");
+        if (button) openNetworkPublicRouteDialog(button);
+      });
+
+      async function openNetworkPublicRouteDialog(button) {
+        const dialog = document.getElementById("network-public-route-dialog");
+        const machineName = button.dataset.machine;
+        const tunnelSelect = document.getElementById("network-route-tunnel");
+        const domainSelect = document.getElementById("network-route-domain");
+        const errorBox = document.getElementById("network-route-error");
+        document.getElementById("network-route-machine").value = machineName;
+        document.getElementById("network-route-machine-label").textContent = machineName;
+        document.getElementById("network-route-port").value = button.dataset.port;
+        document.getElementById("network-route-service").value = button.dataset.serviceName || "";
+        document.getElementById("network-route-namespace").value = button.dataset.namespace || "";
+        tunnelSelect.replaceChildren(new Option("Loading tunnels…", ""));
+        domainSelect.replaceChildren(new Option("Loading domains…", ""));
+        errorBox.classList.add("hidden");
+        dialog.showModal();
+
+        try {
+          const optionsUrl = new URL("{{ public_route_options_url }}", window.location.origin);
+          optionsUrl.searchParams.set("machine_name", machineName);
+          const response = await fetch(optionsUrl, {
+            headers: { "Accept": "application/json" },
+            credentials: "same-origin",
+          });
+          const options = await response.json();
+          if (!response.ok) {
+            throw new Error(options.error || "Could not load Cloudflare route options.");
+          }
+          const machine = options.machines.find((item) => item.name === machineName);
+          tunnelSelect.replaceChildren(new Option("Select a tunnel", ""));
+          (machine?.tunnels || []).forEach((tunnel) => {
+            tunnelSelect.add(new Option(`${tunnel.name} (${tunnel.id})`, tunnel.id));
+          });
+          domainSelect.replaceChildren(new Option("Select a domain", ""));
+          options.zones.forEach((zone) => domainSelect.add(new Option(zone.name, zone.id)));
+          domainSelect.onchange = updateNetworkRouteHostnamePreview;
+          document.getElementById("network-route-subdomain").oninput =
+            updateNetworkRouteHostnamePreview;
+          document.getElementById("network-route-protocol").onchange =
+            updateNetworkRoutePathAvailability;
+          updateNetworkRouteHostnamePreview();
+          updateNetworkRoutePathAvailability();
+          if (!machine?.tunnels?.length) {
+            throw new Error("This machine has no active associated Cloudflare tunnels.");
+          }
+          if (!options.zones.length) {
+            throw new Error("No Cloudflare domains are available on this account.");
+          }
+        } catch (error) {
+          errorBox.textContent = error.message;
+          errorBox.classList.remove("hidden");
+        }
+      }
+
+      function updateNetworkRouteHostnamePreview() {
+        const subdomain = document.getElementById("network-route-subdomain").value.trim();
+        const domainSelect = document.getElementById("network-route-domain");
+        const domain = domainSelect.selectedOptions[0]?.textContent;
+        document.getElementById("network-route-hostname-preview").textContent =
+          domainSelect.value ? (subdomain ? `${subdomain}.${domain}` : domain) : "Select a domain";
+      }
+
+      function updateNetworkRoutePathAvailability() {
+        const protocol = document.getElementById("network-route-protocol").value;
+        const pathInput = document.getElementById("network-route-path");
+        const pathSupported = protocol === "http" || protocol === "https";
+        pathInput.disabled = !pathSupported;
+        if (!pathSupported) pathInput.value = "";
+      }
+    </script>
   </body>
 </html>
