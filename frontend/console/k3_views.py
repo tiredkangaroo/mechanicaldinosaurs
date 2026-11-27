@@ -256,6 +256,7 @@ def deployment_detail(request, namespace, deployment_name):
         # pull the service if it exists
 
         service_ports = []
+        service_cluster_ip = None
         try:
             services = k3.kube_core_api.list_namespaced_service(namespace=namespace).items
             matching_service_name = service_for_deployment(deployment, services)
@@ -263,6 +264,8 @@ def deployment_detail(request, namespace, deployment_name):
                 service = k3.kube_core_api.read_namespaced_service(
                     name=matching_service_name, namespace=namespace
                 )
+                if service and service.spec:
+                    service_cluster_ip = service.spec.cluster_ip
                 service_ports = [
                     {"name": p.name, "port": p.port, "target_port": p.target_port}
                     for p in (service.spec.ports or [])
@@ -302,6 +305,7 @@ def deployment_detail(request, namespace, deployment_name):
             "deployment": deploy_data,
             "containers": containers,
             "service_ports": service_ports,
+            "service_cluster_ip": service_cluster_ip,
             "ports_text": ports_text,
             "pods": pod_list_ctx
         }

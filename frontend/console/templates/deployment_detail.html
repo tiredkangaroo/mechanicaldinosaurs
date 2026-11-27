@@ -51,6 +51,7 @@
             <dt>Created</dt><dd>{{ deployment.created_at }}</dd>
             <dt>Ready replicas</dt><dd>{{ deployment.replicas_ready }} / {{ deployment.replicas_desired }}</dd>
             <dt>Strategy</dt><dd>{{ deployment.strategy }}</dd>
+            <dt>ClusterIP</dt><dd><code>{{ service_cluster_ip|default:"Unavailable" }}</code></dd>
           </dl>
           <fieldset class="deployment-editable hidden">
             <legend>Scaling and rollout</legend>
