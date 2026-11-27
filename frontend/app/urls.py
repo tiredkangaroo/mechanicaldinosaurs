@@ -21,3 +21,6 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('', include('console.urls')),
 ]
+
+handler404 = 'console.errors.page_not_found'
+handler500 = 'console.errors.server_error'

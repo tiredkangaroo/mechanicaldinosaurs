@@ -78,6 +78,40 @@
         font-size: 20px;
         line-height: 1;
     }
+    .deployment-health-check-editor {
+        margin: 20px 0 0;
+        padding: 24px;
+        border: 1px solid var(--app-line);
+        border-radius: 9px;
+    }
+    .deployment-health-check-editor legend {
+        padding: 0 8px;
+        color: var(--app-muted);
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .observability-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+    }
+    .observability-stat {
+        min-width: 0;
+        border: 1px solid var(--app-line);
+        border-radius: 9px;
+        padding: 14px;
+        background: var(--app-surface);
+    }
+    .observability-stat h3 { margin: 0 0 8px; }
+    .observability-value { margin: 0; font-size: 21px; font-weight: 700; }
+    .observability-meta { min-height: 20px; margin: 2px 0 8px; color: var(--app-muted); font-size: 12px; }
+    .observability-chart { display: block; width: 100%; height: 150px; }
+    .observability-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; color: var(--app-muted); font-size: 11px; }
+    .observability-legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .observability-key { width: 14px; height: 0; border-top: 2px solid var(--app-accent-strong); }
+    .observability-key-request { border-top: 1px dashed #83958e; }
+    .observability-key-limit { border-top: 1px dashed #ad5f56; }
+    .observability-note { margin: 8px 0 0; color: var(--app-muted); font-size: 12px; }
     .public-route-form {
         display: grid;
         gap: 16px;
@@ -106,6 +140,9 @@
         .public-route-hostname-separator {
             display: none;
         }
+        .observability-grid {
+            grid-template-columns: minmax(0, 1fr);
+        }
     }
     </style>
   </head>
@@ -122,16 +159,16 @@
           {% else %}
           <form method="POST" action="{% url 'stop_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-secondary">Stop</button></form>
           {% endif %}
-          {% if containers %}
           <button
             id="deployment-edit-button"
             class="button-secondary"
             type="button"
             onclick="toggleDeploymentEditor()"
           >Edit</button>
+          {% if containers %}
           <button id="deployment-save-button" class="hidden" type="submit" form="deployment-update-form">{% if deployment.replicas_running > 0 %}Save &amp; Restart{% else %}Save{% endif %}</button>
-          <button id="deployment-cancel-button" class="button-secondary hidden" type="button" onclick="toggleDeploymentEditor()">Cancel</button>
           {% endif %}
+          <button id="deployment-cancel-button" class="button-secondary hidden" type="button" onclick="toggleDeploymentEditor()">Cancel</button>
           <form method="POST" action="{% url 'delete_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-dangerous">Delete</button></form>
         </div>
       </header>
@@ -167,6 +204,34 @@
                 </select>
               </div>
             </div>
+          </fieldset>
+          <div class="page-section deployment-readonly">
+            <h3>HTTP health check</h3>
+            {% if deployment.health_check_url %}
+            <p><code>{{ deployment.health_check_url }}</code></p>
+            <p class="list-row-meta">
+              Result:
+              {% if deployment.health_check_healthy %}
+              Healthy · latest request returned a 2xx response
+              {% else %}
+              Unhealthy · latest request failed or returned a non-2xx response
+              {% endif %}
+            </p>
+            {% else %}
+            <p class="list-row-meta">Not configured</p>
+            {% endif %}
+          </div>
+          <fieldset class="deployment-editable hidden deployment-health-check-editor">
+            <legend>HTTP health check</legend>
+            <form method="POST" action="{% url 'update_deployment_health_check' deployment.namespace deployment.name %}">
+              {% csrf_token %}
+              <div class="form-group">
+                <label for="deployment-health-check-url">Health-check URL</label>
+                <input id="deployment-health-check-url" name="health_check_url" type="url" maxlength="512" value="{{ deployment.health_check_url }}" placeholder="https://example.com/health" />
+                <span class="help-text">Leave blank to disable. The check sends a GET request; any 2xx response is healthy.</span>
+              </div>
+              <button type="submit">Save health check</button>
+            </form>
           </fieldset>
         </div>
         {% if service_ports or containers %}
@@ -250,6 +315,38 @@
           </div>
         </div>
         {% endif %}
+      </section>
+
+      <section class="panel page-section" aria-labelledby="resource-usage-heading">
+        <div class="page-section-heading">
+          <h2 id="resource-usage-heading">Resource usage</h2>
+          <span class="list-row-meta" id="metrics-updated">Waiting for Kubernetes metrics…</span>
+        </div>
+        <p class="observability-note" id="metrics-message" role="status"></p>
+        <div class="observability-grid">
+          <article class="observability-stat">
+            <h3>CPU</h3>
+            <p class="observability-value" id="cpu-current">—</p>
+            <p class="observability-meta" id="cpu-capacity">Requests and limits unavailable</p>
+            <canvas class="observability-chart" id="cpu-chart" role="img" aria-label="Recent CPU usage graph with time and millicore axes"></canvas>
+            <div class="observability-legend" aria-label="CPU graph legend">
+              <span><i class="observability-key"></i>Usage</span>
+              <span><i class="observability-key observability-key-request"></i>Request</span>
+              <span><i class="observability-key observability-key-limit"></i>Limit</span>
+            </div>
+          </article>
+          <article class="observability-stat">
+            <h3>Memory</h3>
+            <p class="observability-value" id="memory-current">—</p>
+            <p class="observability-meta" id="memory-capacity">Requests and limits unavailable</p>
+            <canvas class="observability-chart" id="memory-chart" role="img" aria-label="Recent memory usage graph with time and capacity axes"></canvas>
+            <div class="observability-legend" aria-label="Memory graph legend">
+              <span><i class="observability-key"></i>Usage</span>
+              <span><i class="observability-key observability-key-request"></i>Request</span>
+              <span><i class="observability-key observability-key-limit"></i>Limit</span>
+            </div>
+          </article>
+        </div>
       </section>
 
       {% if deployment.labels %}
@@ -438,9 +535,11 @@
         const editButton = document.getElementById("deployment-edit-button");
         const saveButton = document.getElementById("deployment-save-button");
         const cancelButton = document.getElementById("deployment-cancel-button");
-        const editing = saveButton.classList.contains("hidden");
+        const editing = saveButton
+          ? saveButton.classList.contains("hidden")
+          : cancelButton.classList.contains("hidden");
         editButton.classList.toggle("hidden", editing);
-        saveButton.classList.toggle("hidden", !editing);
+        saveButton?.classList.toggle("hidden", !editing);
         cancelButton.classList.toggle("hidden", !editing);
         document.querySelectorAll(".deployment-readonly").forEach((element) => {
           element.classList.toggle("hidden", editing);
@@ -544,6 +643,182 @@
         pathInput.disabled = !pathSupported;
         if (!pathSupported) pathInput.value = "";
       }
+
+      const metricHistory = [];
+      const metricHistoryLimit = 60;
+      let metricsRequestPending = false;
+
+      function formatMillicores(value) {
+        return `${Number(value || 0).toLocaleString()} mCPU`;
+      }
+
+      function formatMemory(bytes) {
+        const mebibytes = Number(bytes || 0) / (1024 * 1024);
+        if (mebibytes >= 1024) return `${(mebibytes / 1024).toFixed(2)} GiB`;
+        return `${mebibytes.toFixed(mebibytes >= 100 ? 0 : 1)} MiB`;
+      }
+
+      async function refreshDeploymentMetrics() {
+        if (metricsRequestPending) return;
+        metricsRequestPending = true;
+        try {
+          const response = await fetch("{{ deployment_metrics_url }}", {
+            headers: { "Accept": "application/json" },
+            credentials: "same-origin",
+            cache: "no-store",
+          });
+          const snapshot = await response.json();
+          if (!response.ok || !snapshot.available) {
+            throw new Error(snapshot.error || "Kubernetes pod metrics are unavailable.");
+          }
+
+          metricHistory.push(snapshot);
+          if (metricHistory.length > metricHistoryLimit) metricHistory.shift();
+          document.getElementById("cpu-current").textContent =
+            formatMillicores(snapshot.cpu_millicores);
+          document.getElementById("memory-current").textContent =
+            formatMemory(snapshot.memory_bytes);
+          document.getElementById("cpu-capacity").textContent =
+            `Requests ${formatMillicores(snapshot.cpu_request_millicores)} · Limits ${snapshot.cpu_limit_millicores ? formatMillicores(snapshot.cpu_limit_millicores) : "not set"} · ${snapshot.pod_count} metric pod${snapshot.pod_count === 1 ? "" : "s"}`;
+          document.getElementById("memory-capacity").textContent =
+            `Requests ${formatMemory(snapshot.memory_request_bytes)} · Limits ${snapshot.memory_limit_bytes ? formatMemory(snapshot.memory_limit_bytes) : "not set"} · ${snapshot.pod_count} metric pod${snapshot.pod_count === 1 ? "" : "s"}`;
+          document.getElementById("metrics-updated").textContent =
+            `Updated ${new Date().toLocaleTimeString()}`;
+          document.getElementById("metrics-message").textContent =
+            "";
+          drawUsageChart("cpu-chart", "cpu_millicores", "cpu_request_millicores", "cpu_limit_millicores");
+          drawUsageChart("memory-chart", "memory_bytes", "memory_request_bytes", "memory_limit_bytes");
+        } catch (error) {
+          document.getElementById("metrics-message").textContent =
+            `Usage metrics unavailable: ${error.message}`;
+          document.getElementById("metrics-updated").textContent = "Not updated";
+        } finally {
+          metricsRequestPending = false;
+        }
+      }
+
+      function drawUsageChart(canvasId, usageKey, requestKey, limitKey) {
+        const canvas = document.getElementById(canvasId);
+        const bounds = canvas.getBoundingClientRect();
+        if (!bounds.width) return;
+        const pixelRatio = window.devicePixelRatio || 1;
+        canvas.width = Math.round(bounds.width * pixelRatio);
+        canvas.height = Math.round(bounds.height * pixelRatio);
+        const context = canvas.getContext("2d");
+        context.scale(pixelRatio, pixelRatio);
+        const width = bounds.width;
+        const height = bounds.height;
+        const padding = { top: 18, right: 9, bottom: 24, left: 50 };
+        const plotWidth = width - padding.left - padding.right;
+        const plotHeight = height - padding.top - padding.bottom;
+        const latest = metricHistory[metricHistory.length - 1] || {};
+        const points = metricHistory.map((item) => ({
+          value: Number(item[usageKey] || 0),
+          time: item.sampled_at ? new Date(item.sampled_at) : new Date(),
+        }));
+        const request = Number(latest[requestKey] || 0);
+        const limit = Number(latest[limitKey] || 0);
+        const rawMax = Math.max(1, ...points.map((point) => point.value), request, limit);
+        const magnitude = 10 ** Math.floor(Math.log10(rawMax));
+        const normalizedMax = rawMax / magnitude;
+        const niceFactor = normalizedMax <= 1 ? 1 : normalizedMax <= 2 ? 2 : normalizedMax <= 5 ? 5 : 10;
+        const maxValue = niceFactor * magnitude;
+        const xFor = (index) => padding.left + (
+          metricHistory.length < 2 ? plotWidth : (index / (metricHistory.length - 1)) * plotWidth
+        );
+        const yFor = (value) => padding.top + plotHeight - (value / maxValue) * plotHeight;
+        const memoryUnits = maxValue >= 1024 * 1024 * 1024 ? "GiB" : "MiB";
+        const memoryDivisor = memoryUnits === "GiB" ? 1024 * 1024 * 1024 : 1024 * 1024;
+        const formatAxisValue = (value) => usageKey === "memory_bytes"
+          ? `${(value / memoryDivisor).toFixed(maxValue < 10 * memoryDivisor ? 1 : 0)} ${memoryUnits}`
+          : Math.round(value).toLocaleString();
+        const muted = getComputedStyle(document.documentElement)
+          .getPropertyValue("--app-muted").trim() || "#707c78";
+        const lineColor = getComputedStyle(document.documentElement)
+          .getPropertyValue("--app-accent-strong").trim() || "#456c61";
+
+        context.clearRect(0, 0, width, height);
+        context.strokeStyle = getComputedStyle(document.documentElement)
+          .getPropertyValue("--app-line").trim() || "#e2e8e5";
+        context.lineWidth = 1;
+        context.font = "10px system-ui, sans-serif";
+        context.fillStyle = muted;
+        context.textAlign = "right";
+        context.textBaseline = "middle";
+        for (let line = 0; line <= 3; line += 1) {
+          const y = padding.top + (plotHeight / 3) * line;
+          context.beginPath();
+          context.moveTo(padding.left, y);
+          context.lineTo(width - padding.right, y);
+          context.stroke();
+          context.fillText(formatAxisValue(maxValue * (1 - line / 3)), padding.left - 7, y);
+        }
+        context.textAlign = "left";
+        context.textBaseline = "alphabetic";
+        context.fillText(usageKey === "memory_bytes" ? memoryUnits : "mCPU", padding.left, 11);
+
+        const drawThreshold = (value, color, dash) => {
+          if (!value) return;
+          context.beginPath();
+          context.setLineDash(dash);
+          context.strokeStyle = color;
+          context.lineWidth = 1;
+          context.moveTo(padding.left, yFor(value));
+          context.lineTo(width - padding.right, yFor(value));
+          context.stroke();
+          context.setLineDash([]);
+        };
+        drawThreshold(request, "#83958e", [4, 4]);
+        drawThreshold(limit, "#ad5f56", [3, 3]);
+
+        if (points.length) {
+          context.beginPath();
+          context.strokeStyle = lineColor;
+          context.lineWidth = 2;
+          context.lineJoin = "round";
+          points.forEach((point, index) => {
+            const x = xFor(index);
+            const y = yFor(point.value);
+            if (index === 0) context.moveTo(x, y);
+            else context.lineTo(x, y);
+          });
+          context.stroke();
+          points.forEach((point, index) => {
+            context.beginPath();
+            context.arc(xFor(index), yFor(point.value), 3, 0, Math.PI * 2);
+            context.fillStyle = lineColor;
+            context.fill();
+            context.strokeStyle = getComputedStyle(document.documentElement)
+              .getPropertyValue("--app-surface").trim() || "#fff";
+            context.lineWidth = 1.5;
+            context.stroke();
+          });
+        } else {
+          context.textAlign = "center";
+          context.fillStyle = muted;
+          context.fillText("Waiting for first sample…", padding.left + plotWidth / 2, padding.top + plotHeight / 2);
+        }
+
+        if (points.length) {
+          const timeLabel = (date) => Number.isNaN(date.getTime())
+            ? "—"
+            : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+          context.font = "10px system-ui, sans-serif";
+          context.fillStyle = muted;
+          context.textBaseline = "alphabetic";
+          context.textAlign = "left";
+          context.fillText(timeLabel(points[0].time), padding.left, height - 5);
+          context.textAlign = "right";
+          context.fillText(timeLabel(points[points.length - 1].time), width - padding.right, height - 5);
+        }
+      }
+
+      refreshDeploymentMetrics();
+      window.setInterval(refreshDeploymentMetrics, 15000);
+      window.addEventListener("resize", () => {
+        drawUsageChart("cpu-chart", "cpu_millicores", "cpu_request_millicores", "cpu_limit_millicores");
+        drawUsageChart("memory-chart", "memory_bytes", "memory_request_bytes", "memory_limit_bytes");
+      });
 
       const pageUrl = new URL(window.location.href);
       if (pageUrl.searchParams.get("refresh") === "1") {

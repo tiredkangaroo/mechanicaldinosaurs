@@ -30,6 +30,7 @@ class Deployment(models.Model):
     namespace = models.CharField(max_length=256, default="default")
     replicas_desired = models.IntegerField()
     service_name = models.CharField(max_length=256, null=True)
+    health_check_url = models.URLField(max_length=512, blank=True)
 
     class Meta:
         constraints = [
@@ -61,6 +62,17 @@ class CloudflareAccountSettings(models.Model):
 
     def __str__(self):
         return f"Cloudflare account {self.account_id}"
+
+
+class EmailSettings(models.Model):
+    """Single Resend account and sender configuration for automation emails."""
+    email_address = models.EmailField(max_length=254)
+    domain = models.CharField(max_length=253)
+    encrypted_credentials = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Automation email from {self.email_address}"
 
 
 class APIKey(models.Model):

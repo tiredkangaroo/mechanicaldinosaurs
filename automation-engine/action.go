@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -13,8 +14,6 @@ import (
 	"github.com/resend/resend-go/v2"
 )
 
-var resendClient = resend.NewClient(os.Getenv("RESEND_API_KEY"))
-var emailDomain = os.Getenv("EMAIL_DOMAIN")
 var slackBotToken = os.Getenv("SLACK_BOT_TOKEN")
 
 type Action interface {
@@ -38,13 +37,20 @@ func (e *EmailAction) Name() string {
 }
 
 func (e *EmailAction) Do(ctx Context) error {
+	client, from, err := loadEmailSettings(context.Background(), pool)
+	if err != nil {
+		return fmt.Errorf("load email settings: %w", err)
+	}
+	if client == nil || from == "" {
+		return fmt.Errorf("email is not configured in console settings")
+	}
 	params := &resend.SendEmailRequest{
-		From:    "Infrastructure Automation Engine <infrastructure@" + emailDomain + ">",
+		From:    "Infrastructure Automation Engine <" + from + ">",
 		To:      []string{e.To},
 		Subject: e.Subject,
 		Text:    renderTemplate(e.Body, ctx),
 	}
-	_, err := resendClient.Emails.Send(params)
+	_, err = client.Emails.Send(params)
 	if err != nil {
 		return fmt.Errorf("send email: %v", err)
 	} else {

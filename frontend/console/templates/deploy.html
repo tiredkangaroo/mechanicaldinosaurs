@@ -48,6 +48,15 @@
           <input type="number" id="replicas" name="replicas" value="1" min="1" required />
         </div>
 
+        <fieldset>
+          <legend>HTTP health check <span class="list-row-meta">(optional)</span></legend>
+          <div class="form-group">
+            <label for="health_check_url">Health-check URL</label>
+            <input type="url" id="health_check_url" name="health_check_url" maxlength="512" placeholder="https://example.com/health" />
+            <span class="help-text">A GET request is made when deployment status is checked. Any 2xx response is healthy; redirects and other responses are unhealthy.</span>
+          </div>
+        </fieldset>
+
         <!-- Compute Resource Strategy -->
         <fieldset>
           <legend>Resources</legend>

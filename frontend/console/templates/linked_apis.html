@@ -5,8 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Settings</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-19" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <script src="{% static 'email-test-dialog.js' %}?v=20261127-1" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -24,6 +25,8 @@
               {% if active_tab == 'kubernetes' %}aria-current="page"{% endif %}>Kubernetes</a>
             <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=cloudflare"
               {% if active_tab == 'cloudflare' %}aria-current="page"{% endif %}>Cloudflare</a>
+            <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=email"
+              {% if active_tab == 'email' %}aria-current="page"{% endif %}>Email</a>
             <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=api_keys"
               {% if active_tab == 'api_keys' %}aria-current="page"{% endif %}>API keys</a>
           </nav>
@@ -108,6 +111,60 @@
             <button class="button-secondary" type="submit" name="action" value="test">Test connection</button>
             <button type="submit" name="action" value="save">Save</button>
           </div>
+        </form>
+      </section>
+
+      {% elif active_tab == 'email' %}
+      <section class="panel settings-section" id="email">
+        {% if email_error_message and not email_test_requested %}<div class="error-flash" role="alert">{{ email_error_message }}</div>{% endif %}
+        {% if email_success_message %}<div class="notice-success" role="status">{{ email_success_message }}</div>{% endif %}
+        {% if email_encryption_error and not email_test_requested %}<div class="error-flash" role="alert">{{ email_encryption_error }}</div>{% endif %}
+        <div class="settings-panel-heading">
+          <div><h2>Email</h2><p>Configure Resend for automation email notifications.</p></div>
+          {% if email_credentials_configured %}<span class="status-pill status-running"><i></i>Credentials saved</span>
+          {% else %}<span class="status-pill status-stopped"><i></i>Not connected</span>{% endif %}
+        </div>
+        {% if not encryption_key_configured %}
+        <div class="notice-error api-warning"><code>CONSOLE_CREDENTIALS_ENCRYPTION_KEY</code> must be configured before saving the Resend API key.</div>
+        {% endif %}
+        <form class="form-card linked-api-form" method="post" action="{% url 'email_settings' %}">
+          {% csrf_token %}
+          <label class="form-group" for="email_address">From email address
+            <input type="email" id="email_address" name="email_address" value="{{ email_address }}"
+              placeholder="infrastructure@example.com" autocomplete="email" required />
+            <small>Use an address on the verified sending domain below.</small>
+          </label>
+          <label class="form-group" for="email_domain">Verified sending domain
+            <input type="text" id="email_domain" name="domain" value="{{ email_domain }}"
+              placeholder="example.com" autocomplete="off" required />
+          </label>
+          <label class="form-group" for="resend_api_key">Resend API key
+            <input type="password" id="resend_api_key" name="api_key" autocomplete="new-password"
+              placeholder="Leave blank to keep the saved API key" />
+          </label>
+          <label class="checkbox-group"><input type="checkbox" name="clear_saved_credentials" />
+            Clear the saved Resend API key
+          </label>
+          <div class="form-actions">
+            <button class="button-secondary" type="button" id="open-email-test-dialog">Send test email</button>
+            <button type="submit" name="action" value="save">Save email settings</button>
+          </div>
+          <dialog class="theme-dialog email-test-dialog" id="email-test-dialog"
+            aria-labelledby="email-test-dialog-title"
+            data-reopen="{% if email_test_requested %}true{% else %}false{% endif %}">
+            <p class="eyebrow">EMAIL CONFIGURATION</p>
+            <h2 id="email-test-dialog-title">Send a test email</h2>
+            <p class="dialog-intro">Enter the address that should receive the test message.</p>
+            {% if email_test_error_message %}<div class="error-flash" role="alert">{{ email_test_error_message }}</div>{% endif %}
+            <label class="form-group" for="test_email">Recipient email
+              <input type="email" id="test_email" name="test_email" value="{{ test_email }}"
+                placeholder="you@example.com" autocomplete="email" />
+            </label>
+            <div class="theme-dialog-footer">
+              <button class="button-secondary" type="button" id="cancel-email-test-dialog">Cancel</button>
+              <button type="submit" name="action" value="test">Send test email</button>
+            </div>
+          </dialog>
         </form>
       </section>
 

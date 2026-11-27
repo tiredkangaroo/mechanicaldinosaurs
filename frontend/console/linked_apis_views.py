@@ -7,7 +7,7 @@ from .linked_api_context import linked_api_context
 @login_required
 def settings_page(request):
     active_tab = request.GET.get("tab", "kubernetes")
-    if active_tab not in {"kubernetes", "cloudflare", "api_keys"}:
+    if active_tab not in {"kubernetes", "cloudflare", "email", "api_keys"}:
         active_tab = "kubernetes"
     return render(
         request,
@@ -19,7 +19,7 @@ def settings_page(request):
 @login_required
 def linked_apis(request):
     active_tab = request.GET.get("tab", "kubernetes")
-    if active_tab not in {"kubernetes", "cloudflare", "api_keys"}:
+    if active_tab not in {"kubernetes", "cloudflare", "email", "api_keys"}:
         active_tab = "kubernetes"
     return render(
         request,

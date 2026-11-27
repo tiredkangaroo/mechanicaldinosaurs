@@ -376,6 +376,7 @@ iframe { border: 1px solid var(--app-line) !important; border-radius: 8px; backg
 .icon-button { width: 32px; min-height: 32px; display: inline-grid; place-items: center; border: 1px solid var(--app-line); border-radius: 7px; padding: 0; background: var(--app-surface); color: var(--app-muted); font-size: 20px; }
 .icon-button:hover { background: var(--app-surface-soft); color: var(--app-ink); }
 .theme-dialog { width: min(460px, calc(100vw - 28px)); }
+.email-test-dialog { inset: 32px 0 auto; margin: 0 auto; }
 .dialog-close-form { position: absolute; top: 16px; right: 16px; }
 .theme-dialog > .eyebrow { margin: 0 0 2px; color: var(--app-muted); font-size: 11px; }
 .theme-dialog h2 { margin: 0; font-size: 21px; }

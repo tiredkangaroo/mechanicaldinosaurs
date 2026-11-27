@@ -3,8 +3,12 @@ from django.http import JsonResponse
 from django.template.loader import render_to_string
 from django.views.decorators.cache import never_cache
 from django.http import StreamingHttpResponse
-from .models import Machine, Automation, AuditLog
-from .deployment_sync import sync_deployment_records
+from .models import Machine, Automation, AuditLog, Deployment
+from .deployment_sync import (
+    check_http_health,
+    deployment_status,
+    sync_deployment_records,
+)
 import requests, math, uuid, socket, urllib3
 from dateutil import parser 
 from django.contrib.auth.decorators import login_required
@@ -97,26 +101,49 @@ def _dashboard_deployments():
                 "loaded; deployment records were not synced."
             )
 
+        deployment_records = {
+            (record.namespace, record.name): record
+            for record in Deployment.objects.all()
+        }
+        enabled_checks = {
+            (deploy.metadata.namespace, deploy.metadata.name): record.health_check_url
+            for deploy in deployments_list.items
+            if (
+                (record := deployment_records.get(
+                    (deploy.metadata.namespace, deploy.metadata.name)
+                ))
+                and record.health_check_url
+            )
+        }
+        health_results = {}
+        if enabled_checks:
+            with ThreadPoolExecutor(
+                max_workers=min(8, len(enabled_checks))
+            ) as health_executor:
+                health_futures = {
+                    health_executor.submit(check_http_health, url): key
+                    for key, url in enabled_checks.items()
+                }
+                for future in as_completed(health_futures):
+                    health_results[health_futures[future]] = future.result()
+
         for deploy in deployments_list.items:
             desired = deploy.spec.replicas or 0
             ready = deploy.status.ready_replicas or 0
-            if ready == desired:
-                status = "Stopped" if ready == 0 else "Healthy"
-            elif ready == 0:
-                status = "Critical"
-            elif ready < desired:
-                status = "Scaling Up"
-            elif desired > 0:
-                status = "Scaling Down"
-            elif ready > 0:
-                status = "Stopping"
-            else:
-                status = "Unknown"
-
+            current = deploy.status.replicas or 0
             namespace = deploy.metadata.namespace
+            deployment_name = deploy.metadata.name
+            status = deployment_status(
+                desired,
+                ready,
+                current,
+                health_check_healthy=health_results.get(
+                    (namespace, deployment_name)
+                ),
+            )
             deployments_by_namespace.setdefault(namespace, []).append({
-                "name": deploy.metadata.name,
-                "display_name": deploy.metadata.name.replace("-deployment", ""),
+                "name": deployment_name,
+                "display_name": deployment_name.replace("-deployment", ""),
                 "namespace": namespace,
                 "replicas_desired": desired,
                 "replicas_ready": ready,

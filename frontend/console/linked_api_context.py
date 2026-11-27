@@ -6,7 +6,12 @@ from .credential_crypto import (
     decrypt_credentials,
     encryption_key_configured,
 )
-from .models import APIKey, CloudflareAccountSettings, KubernetesClusterSettings
+from .models import (
+    APIKey,
+    CloudflareAccountSettings,
+    EmailSettings,
+    KubernetesClusterSettings,
+)
 
 
 def linked_api_context(active_tab="kubernetes", user=None, **overrides):
@@ -27,6 +32,12 @@ def linked_api_context(active_tab="kubernetes", user=None, **overrides):
         "kube_success_message": "",
         "cf_error_message": "",
         "cf_success_message": "",
+        "email_address": "",
+        "email_domain": "",
+        "email_credentials_configured": False,
+        "email_encryption_error": "",
+        "email_error_message": "",
+        "email_success_message": "",
     }
 
     try:
@@ -55,6 +66,20 @@ def linked_api_context(active_tab="kubernetes", user=None, **overrides):
             )
         except CredentialEncryptionError as error:
             context["cf_encryption_error"] = str(error)
+
+    try:
+        email = EmailSettings.objects.filter(pk=1).first()
+    except Exception:
+        email = None
+    if email:
+        context["email_address"] = email.email_address
+        context["email_domain"] = email.domain
+        try:
+            context["email_credentials_configured"] = bool(
+                decrypt_credentials(email.encrypted_credentials).get("api_key")
+            )
+        except CredentialEncryptionError as error:
+            context["email_encryption_error"] = str(error)
 
     context.update(overrides)
     return context

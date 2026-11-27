@@ -9,6 +9,7 @@ from . import tunnels_views
 from . import shell_views
 from . import kubernetes_views
 from . import cloudflare_views
+from . import email_views
 from . import linked_apis_views
 from . import api_key_views
 from . import api_views
@@ -22,6 +23,7 @@ urlpatterns = [
     path('settings/', linked_apis_views.settings_page, name='console_settings'),
     path('settings/kubernetes/', kubernetes_views.kubernetes_settings, name='kubernetes_settings'),
     path('settings/cloudflare/', cloudflare_views.cloudflare_settings, name='cloudflare_settings'),
+    path('settings/email/', email_views.email_settings, name='email_settings'),
     path('settings/apis/', linked_apis_views.linked_apis, name='linked_apis'),
     path('settings/api-keys/', api_key_views.api_keys, name='api_keys'),
     path('settings/api-keys/create/', api_key_views.create_api_key, name='create_api_key'),
@@ -54,7 +56,17 @@ urlpatterns = [
 
     path('k3/deploy/', k3_views.deploy, name='deploy'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/', k3_views.deployment_detail, name='deployment_detail'),
+    path(
+        'k3/deployments/<str:namespace>/<str:deployment_name>/metrics/',
+        k3_views.deployment_metrics,
+        name='deployment_metrics',
+    ),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/update', k3_views.update_deployment, name='update_deployment'),
+    path(
+        'k3/deployments/<str:namespace>/<str:deployment_name>/health-check/',
+        k3_views.update_deployment_health_check,
+        name='update_deployment_health_check',
+    ),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/start', k3_views.start_deployment, name='start_deployment'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/stop', k3_views.stop_deployment, name='stop_deployment'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/delete', k3_views.delete_deployment, name='delete_deployment'), 

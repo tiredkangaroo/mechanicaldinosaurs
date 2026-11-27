@@ -2,9 +2,11 @@ from unittest.mock import patch
 from types import SimpleNamespace
 import os
 import hashlib
+import requests
 
 from cryptography.fernet import Fernet
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 from kubernetes import client
@@ -13,13 +15,165 @@ from .models import (
     APIKey,
     CloudflareAccountSettings,
     Deployment,
+    EmailSettings,
     KubernetesClusterSettings,
     Machine,
 )
-from .deployment_sync import sync_deployment_records
+from .deployment_sync import deployment_status, sync_deployment_records
+from .deployment_sync import check_http_health, validate_health_check_url
 from .credential_crypto import decrypt_credentials
 from .tunnels_views import _route_origin_for_port, public_routes_for_deployment
+from .deployment_observability import deployment_resource_snapshot
+from .views import _dashboard_deployments
 from . import k3
+
+
+class DeploymentStatusTests(TestCase):
+    def test_reports_stopping_when_replicas_are_being_removed(self):
+        self.assertEqual(deployment_status(0, 0, 2), "Stopping")
+
+    def test_reports_stopped_when_no_replicas_remain(self):
+        self.assertEqual(deployment_status(0, 0, 0), "Stopped")
+
+    def test_reports_scaling_down_when_current_replicas_exceed_target(self):
+        self.assertEqual(deployment_status(2, 0, 3), "Scaling Down")
+
+    def test_reports_scaling_down_until_excess_replicas_are_removed(self):
+        self.assertEqual(deployment_status(2, 2, 3), "Scaling Down")
+
+    def test_reports_critical_when_replicas_are_not_ready_without_scale_down(self):
+        self.assertEqual(deployment_status(2, 0, 2), "Critical")
+
+    def test_unhealthy_http_check_overrides_normal_replica_status(self):
+        self.assertEqual(
+            deployment_status(2, 2, 2, health_check_healthy=False),
+            "Critical",
+        )
+
+    def test_unhealthy_http_check_overrides_scaling_status(self):
+        self.assertEqual(
+            deployment_status(3, 2, 2, health_check_healthy=False),
+            "Critical",
+        )
+
+    def test_stopped_deployments_remain_stopped_when_check_fails(self):
+        self.assertEqual(
+            deployment_status(0, 0, 0, health_check_healthy=False),
+            "Stopped",
+        )
+
+    def test_http_health_check_accepts_2xx_responses(self):
+        response = SimpleNamespace(status_code=204, close=lambda: None)
+        with patch("console.deployment_sync.requests.get", return_value=response) as get:
+            self.assertTrue(check_http_health("https://app.example/health"))
+        get.assert_called_once_with(
+            "https://app.example/health",
+            timeout=(1, 2),
+            allow_redirects=False,
+            stream=True,
+        )
+
+    def test_http_health_check_rejects_non_2xx_responses(self):
+        response = SimpleNamespace(status_code=503, close=lambda: None)
+        with patch("console.deployment_sync.requests.get", return_value=response):
+            self.assertFalse(check_http_health("https://app.example/health"))
+
+    def test_http_health_check_handles_request_errors_and_disabled_checks(self):
+        with patch(
+            "console.deployment_sync.requests.get",
+            side_effect=requests.RequestException("connection failed"),
+        ):
+            self.assertFalse(check_http_health("https://app.example/health"))
+        self.assertIsNone(check_http_health(""))
+
+    def test_health_check_url_only_allows_http_s_and_no_credentials(self):
+        self.assertEqual(
+            validate_health_check_url("  https://app.example/health  "),
+            "https://app.example/health",
+        )
+        for url in (
+            "file:///etc/passwd",
+            "https://user:password@app.example/health",
+            "https://app.example/health#fragment",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValidationError):
+                validate_health_check_url(url)
+
+
+class DeploymentHealthCheckViewTests(TestCase):
+    def setUp(self):
+        self.client.force_login(
+            User.objects.create_user(username="health-admin", password="test-password")
+        )
+
+    def test_saves_and_clears_a_deployment_health_check(self):
+        url = reverse(
+            "update_deployment_health_check",
+            kwargs={"namespace": "production", "deployment_name": "api"},
+        )
+        response = self.client.post(
+            url, {"health_check_url": "https://api.example/health"}
+        )
+        self.assertEqual(response.status_code, 302)
+        record = Deployment.objects.get(namespace="production", name="api")
+        self.assertEqual(record.health_check_url, "https://api.example/health")
+
+        response = self.client.post(url, {"health_check_url": ""})
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.health_check_url, "")
+
+    def test_rejects_invalid_health_check_url(self):
+        response = self.client.post(
+            reverse(
+                "update_deployment_health_check",
+                kwargs={"namespace": "production", "deployment_name": "api"},
+            ),
+            {"health_check_url": "file:///etc/passwd"},
+        )
+        self.assertEqual(response.status_code, 400)
+
+    @patch("console.views.check_http_health", return_value=False)
+    @patch("console.views.k3.configure")
+    @patch(
+        "console.views.k3.kube_core_api.list_service_for_all_namespaces",
+        return_value=SimpleNamespace(items=[]),
+    )
+    @patch("console.views.k3.kube_app_api.list_deployment_for_all_namespaces")
+    def test_dashboard_marks_unhealthy_deployment_critical(
+        self, deployments_api, services_api, configure, health_check
+    ):
+        Deployment.objects.create(
+            name="api",
+            namespace="production",
+            replicas_desired=2,
+            service_name=None,
+            health_check_url="https://api.example/health",
+        )
+        deployment = SimpleNamespace(
+            metadata=SimpleNamespace(
+                namespace="production",
+                name="api",
+                creation_timestamp=None,
+            ),
+            spec=SimpleNamespace(
+                replicas=2,
+                template=SimpleNamespace(
+                    metadata=SimpleNamespace(labels={"app": "api"}),
+                    spec=SimpleNamespace(
+                        containers=[SimpleNamespace(image="api:latest")]
+                    ),
+                ),
+            ),
+            status=SimpleNamespace(ready_replicas=2, replicas=2),
+        )
+        deployments_api.return_value = SimpleNamespace(items=[deployment])
+
+        deployments, error = _dashboard_deployments()
+
+        self.assertIsNone(error)
+        self.assertEqual(deployments["production"][0]["status"], "Critical")
+        health_check.assert_called_once_with("https://api.example/health")
 
 
 class DeploymentPublicRouteTests(TestCase):
@@ -754,6 +908,63 @@ class DeploymentSyncTests(TestCase):
         self.assertFalse(Deployment.objects.filter(name="api").exists())
 
 
+class DeploymentObservabilityTests(TestCase):
+    def test_resource_snapshot_sums_usage_and_container_requests(self):
+        container = SimpleNamespace(
+            name="api",
+            resources=SimpleNamespace(
+                requests={"cpu": "250m", "memory": "128Mi"},
+                limits={"cpu": "1", "memory": "512Mi"},
+            ),
+        )
+        deployment = SimpleNamespace(
+            spec=SimpleNamespace(
+                selector=SimpleNamespace(match_labels={"app": "api"}),
+                template=SimpleNamespace(
+                    spec=SimpleNamespace(containers=[container])
+                ),
+            )
+        )
+        metrics = {
+            "items": [{
+                "timestamp": "2026-11-27T10:00:00Z",
+                "containers": [{
+                    "name": "api",
+                    "usage": {"cpu": "100m", "memory": "64Mi"},
+                }],
+            }]
+        }
+        with (
+            patch("console.deployment_observability.k3.configure"),
+            patch(
+                "console.deployment_observability.k3.kube_app_api.read_namespaced_deployment",
+                return_value=deployment,
+            ),
+            patch(
+                "console.deployment_observability.k3.kube_core_api.api_client",
+                new=object(),
+                create=True,
+            ),
+            patch(
+                "console.deployment_observability.client.CustomObjectsApi"
+            ) as custom_api,
+        ):
+            custom_api.return_value.list_namespaced_custom_object.return_value = metrics
+
+            snapshot = deployment_resource_snapshot("production", "api")
+
+        self.assertEqual(snapshot, {
+            "available": True,
+            "sampled_at": "2026-11-27T10:00:00Z",
+            "pod_count": 1,
+            "cpu_millicores": 100,
+            "memory_bytes": 64 * 1024 * 1024,
+            "cpu_request_millicores": 250,
+            "memory_request_bytes": 128 * 1024 * 1024,
+            "cpu_limit_millicores": 1000,
+            "memory_limit_bytes": 512 * 1024 * 1024,
+        })
+
 class AsyncConsolePageTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -1021,6 +1232,90 @@ class CloudflareSettingsTests(TestCase):
         get.assert_called_once()
 
 
+class EmailSettingsTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="email-admin",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+
+    def test_test_recipient_is_in_a_closed_dialog_opened_by_the_button(self):
+        response = self.client.get(reverse("console_settings"), {"tab": "email"})
+
+        self.assertContains(response, '<dialog class="theme-dialog email-test-dialog"')
+        self.assertContains(response, 'id="open-email-test-dialog"')
+        self.assertContains(response, 'type="button" id="open-email-test-dialog"')
+        self.assertContains(response, 'id="test_email" name="test_email"')
+
+    def test_settings_save_encrypts_api_key_and_never_renders_it(self):
+        key = Fernet.generate_key().decode("ascii")
+        api_key = "re_sensitive-resend-key"
+        with patch.dict(os.environ, {"CONSOLE_CREDENTIALS_ENCRYPTION_KEY": key}):
+            response = self.client.post(
+                reverse("email_settings"),
+                {
+                    "email_address": "automation@example.com",
+                    "domain": "example.com",
+                    "api_key": api_key,
+                },
+            )
+            saved = EmailSettings.objects.get(pk=1)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(saved.email_address, "automation@example.com")
+            self.assertEqual(saved.domain, "example.com")
+            self.assertNotIn(api_key, saved.encrypted_credentials)
+            self.assertEqual(
+                decrypt_credentials(saved.encrypted_credentials),
+                {"api_key": api_key},
+            )
+            self.assertNotContains(response, api_key)
+            self.assertContains(response, "Email settings saved.")
+
+    def test_settings_reject_sender_address_outside_configured_domain(self):
+        response = self.client.post(
+            reverse("email_settings"),
+            {
+                "email_address": "automation@other.example",
+                "domain": "example.com",
+                "api_key": "temporary-key",
+            },
+        )
+
+        self.assertContains(response, "must use the configured sending domain")
+        self.assertFalse(EmailSettings.objects.exists())
+
+    @patch(
+        "console.email_views.requests.post",
+        return_value=SimpleNamespace(ok=True),
+    )
+    def test_test_action_sends_email_without_saving_settings(self, post):
+        response = self.client.post(
+            reverse("email_settings"),
+            {
+                "action": "test",
+                "email_address": "automation@example.com",
+                "domain": "example.com",
+                "api_key": "temporary-resend-key",
+                "test_email": "recipient@example.net",
+            },
+        )
+
+        self.assertContains(response, "Test email sent to recipient@example.net.")
+        self.assertFalse(EmailSettings.objects.exists())
+        post.assert_called_once()
+        self.assertEqual(post.call_args.args[0], "https://api.resend.com/emails")
+        self.assertEqual(
+            post.call_args.kwargs["headers"]["Authorization"],
+            "Bearer temporary-resend-key",
+        )
+        self.assertEqual(
+            post.call_args.kwargs["json"]["to"],
+            ["recipient@example.net"],
+        )
+
+
 class LinkedAPIsPageTests(TestCase):
     def test_settings_sidebar_renders_only_the_selected_section(self):
         user = User.objects.create_user(
@@ -1033,6 +1328,7 @@ class LinkedAPIsPageTests(TestCase):
         for selected, visible_section, hidden_sections in (
             ("kubernetes", "kubernetes", ("cloudflare", "api-keys")),
             ("cloudflare", "cloudflare", ("kubernetes", "api-keys")),
+            ("email", "email", ("kubernetes", "cloudflare", "api-keys")),
             ("api_keys", "api-keys", ("kubernetes", "cloudflare")),
         ):
             with self.subTest(selected=selected):
@@ -1095,6 +1391,7 @@ class APIKeyTests(TestCase):
         self.assertNotContains(response, 'id="cloudflare"')
         self.assertNotContains(response, 'id="api-keys"')
         self.assertContains(response, 'href="/settings/?tab=cloudflare"')
+        self.assertContains(response, 'href="/settings/?tab=email"')
         self.assertContains(response, 'href="/settings/?tab=api_keys"')
         self.assertNotContains(response, "Restart a deployment</h2>")
         self.assertContains(response, 'href="/settings/"')
@@ -1108,7 +1405,12 @@ class APIKeyTests(TestCase):
         self.assertNotContains(response, 'id="kubernetes"')
 
     def test_linked_api_settings_are_available_to_regular_users(self):
-        for route_name in ("linked_apis", "kubernetes_settings", "cloudflare_settings"):
+        for route_name in (
+            "linked_apis",
+            "kubernetes_settings",
+            "cloudflare_settings",
+            "email_settings",
+        ):
             with self.subTest(route_name=route_name):
                 response = self.client.get(reverse(route_name))
                 self.assertEqual(response.status_code, 200)

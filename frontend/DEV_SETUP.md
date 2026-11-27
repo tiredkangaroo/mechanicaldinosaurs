@@ -24,13 +24,17 @@ DEBUG=true SECRET_KEY=local-development-only .venv/bin/python manage.py createsu
 ```
 
 Start the UI with `./run-local.sh`, then visit <http://127.0.0.1:8000/>.
-Kubernetes and Cloudflare access can be configured by a staff user in the
-console settings; credentials are encrypted in the database. Set
-`CONSOLE_CREDENTIALS_ENCRYPTION_KEY` in the app environment first:
+Kubernetes, Cloudflare, and Resend email can be configured by a staff user in
+the console settings; credentials are encrypted in the database. Set the same
+`CONSOLE_CREDENTIALS_ENCRYPTION_KEY` for the console and automation engine:
 
 ```sh
 .venv/bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'
 ```
+
+Email notifications use the Resend API key, sender address, and verified
+sending domain saved under **Settings → Email**; they no longer use
+`RESEND_API_KEY` or `EMAIL_DOMAIN` environment variables.
 
 Alternatively, provide `KUBERNETES_API_URL`, `KUBERNETES_TOKEN`, and
 `KUBERNETES_CA_CERT_FILE` (or `KUBERNETES_CA_CERT`) in the environment. Client

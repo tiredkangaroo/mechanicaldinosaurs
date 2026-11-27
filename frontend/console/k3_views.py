@@ -1,12 +1,19 @@
 from django.shortcuts import render, HttpResponse, redirect, reverse
-from django.http import StreamingHttpResponse
+from django.http import JsonResponse, StreamingHttpResponse
 from .models import Machine, Deployment
-from .deployment_sync import service_for_deployment
+from .deployment_sync import (
+    check_http_health,
+    deployment_status,
+    service_for_deployment,
+    validate_health_check_url,
+)
 import requests, math, uuid, socket
 from dateutil import parser 
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import authenticate, login, logout
-from django.views.decorators.http import require_POST
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_GET, require_POST
+from django.core.exceptions import ValidationError
 from os import environ, path
 from urllib.parse import urlparse
 from kubernetes import client, config
@@ -16,6 +23,7 @@ import resend
 from django.views.decorators.clickjacking import xframe_options_exempt
 from . import k3
 from .tunnels_views import public_routes_for_deployment
+from .deployment_observability import deployment_resource_snapshot
 
 def deploy(request):
     k3.configure()
@@ -32,6 +40,12 @@ def deploy(request):
         replicas = int(request.POST.get('replicas', 1))
         namespace = request.POST.get('namespace', 'default')
         env_vars_raw = request.POST.get('env_vars') # format: k1=v1,k2=v2
+        try:
+            health_check_url = validate_health_check_url(
+                request.POST.get("health_check_url", "")
+            )
+        except ValidationError as error:
+            return HttpResponse("; ".join(error.messages), status=400)
 
         # we have to create a service alongside the deployment if there's any ports to expose
         expose_externally = request.POST.get('expose_externally') == 'true'
@@ -170,6 +184,7 @@ def deploy(request):
                 defaults={
                     "replicas_desired": replicas,
                     "service_name": f"{name}-service" if service_ports else None,
+                    "health_check_url": health_check_url,
                 },
             )
         except Exception as e:
@@ -191,17 +206,20 @@ def deployment_detail(request, namespace, deployment_name):
         updated_replicas = deployment.status.updated_replicas or 0
         available_replicas = deployment.status.available_replicas or 0
         running_replicas = deployment.status.replicas or 0
+        deployment_record = Deployment.objects.filter(
+            namespace=namespace, name=deployment_name
+        ).first()
+        health_check_url = (
+            deployment_record.health_check_url if deployment_record else ""
+        )
+        health_check_healthy = check_http_health(health_check_url)
 
-        status = "Unknown"
-        if ready_replicas == desired_replicas:
-            if ready_replicas == 0:
-                status = "Stopped"
-            else:   
-                status = "Healthy"
-        elif ready_replicas == 0: # oop
-            status = "Critical"
-        else:
-            status = "Scaling"
+        status = deployment_status(
+            desired_replicas,
+            ready_replicas,
+            running_replicas,
+            health_check_healthy=health_check_healthy,
+        )
         
         deploy_data = {
             "name": deployment.metadata.name,
@@ -215,6 +233,8 @@ def deployment_detail(request, namespace, deployment_name):
             "replicas_running": running_replicas,
             "labels": deployment.metadata.labels or {},
             "created_at": deployment.metadata.creation_timestamp,
+            "health_check_url": health_check_url,
+            "health_check_healthy": health_check_healthy,
         }
 
         # get containers (this is where we can pull out env vars, resource requests/limits, etc.)
@@ -359,12 +379,41 @@ def deployment_detail(request, namespace, deployment_name):
             ),
             "service_cluster_ip": service_cluster_ip,
             "ports_text": ports_text,
-            "pods": pod_list_ctx
+            "pods": pod_list_ctx,
+            "deployment_metrics_url": reverse(
+                "deployment_metrics",
+                kwargs={"namespace": namespace, "deployment_name": deployment_name},
+            ),
         }
         
         return render(request, 'deployment_detail.html', context)
     except ApiException as e:
         return HttpResponse(f"error fetching deployment details: {str(e)}", status=503)
+
+
+@login_required
+@never_cache
+@require_GET
+def deployment_metrics(request, namespace, deployment_name):
+    try:
+        return JsonResponse(
+            deployment_resource_snapshot(namespace, deployment_name)
+        )
+    except ApiException as error:
+        status = 404 if error.status == 404 else 503
+        return JsonResponse(
+            {"available": False, "error": "Could not load Kubernetes pod metrics."},
+            status=status,
+        )
+    except Exception as error:
+        # Metrics are optional (for example, metrics-server may not be installed).
+        return JsonResponse(
+            {
+                "available": False,
+                "error": "Kubernetes Metrics API is unavailable. Check that metrics-server is installed and accessible.",
+            },
+            status=503,
+        )
 
 
 @login_required
@@ -581,6 +630,30 @@ def update_deployment(request, namespace, deployment_name):
         return redirect(f"{detail_url}?refresh=1")
     except ApiException as error:
         return HttpResponse(f"error updating deployment: {str(error)}", status=503)
+
+
+@login_required
+@require_POST
+def update_deployment_health_check(request, namespace, deployment_name):
+    try:
+        health_check_url = validate_health_check_url(
+            request.POST.get("health_check_url", "")
+        )
+    except ValidationError as error:
+        return HttpResponse("; ".join(error.messages), status=400)
+
+    record, _ = Deployment.objects.get_or_create(
+        namespace=namespace,
+        name=deployment_name,
+        defaults={"replicas_desired": 1, "service_name": None},
+    )
+    record.health_check_url = health_check_url
+    record.save(update_fields=["health_check_url"])
+    return redirect(
+        "deployment_detail",
+        namespace=namespace,
+        deployment_name=deployment_name,
+    )
 
 
 @xframe_options_exempt
