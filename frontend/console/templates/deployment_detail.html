@@ -26,9 +26,23 @@
           {% else %}
           <form method="POST" action="{% url 'stop_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-secondary">Stop</button></form>
           {% endif %}
+          {% if containers %}
+          <button
+            id="deployment-edit-button"
+            class="button-secondary"
+            type="button"
+            onclick="toggleDeploymentEditor()"
+          >Edit</button>
+          <button id="deployment-save-button" class="hidden" type="submit" form="deployment-update-form">{% if deployment.replicas_running > 0 %}Save &amp; Restart{% else %}Save{% endif %}</button>
+          <button id="deployment-cancel-button" class="button-secondary hidden" type="button" onclick="toggleDeploymentEditor()">Cancel</button>
+          {% endif %}
           <form method="POST" action="{% url 'delete_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-dangerous">Delete</button></form>
         </div>
       </header>
+
+      {% if containers %}
+      <form id="deployment-update-form" method="POST" action="{% url 'update_deployment' deployment.namespace deployment.name %}">{% csrf_token %}</form>
+      {% endif %}
 
       <section class="page-grid">
         <div class="panel">
@@ -39,14 +53,23 @@
             <dt>Strategy</dt><dd>{{ deployment.strategy }}</dd>
           </dl>
         </div>
-        {% if service_ports %}
+        {% if service_ports or containers %}
         <div class="panel">
           <div class="page-section-heading">
             <h2>Exposed ports</h2><a href="{% url 'tunnels' %}?highlight={{ deployment.name }}">Network view</a>
           </div>
+          <div class="deployment-readonly">
           {% for port in service_ports %}
-          <div class="list-row"><span>Container port {{ port.target_port }}</span><span class="list-row-meta">Forwarded to {{ port.port }}</span></div>
+            <div class="list-row"><span>Container port {{ port.target_port }}</span><span class="list-row-meta">Forwarded to {{ port.port }}</span></div>
+          {% empty %}
+            <div class="list-row-meta">No exposed ports.</div>
           {% endfor %}
+          </div>
+          <div class="form-group deployment-editable hidden">
+            <label for="ports">Port mappings</label>
+            <input id="ports" form="deployment-update-form" name="ports" value="{{ ports_text }}" placeholder="e.g. 80:8080,443:8443" />
+            <span class="help-text">Comma-separated containerPort:servicePort mappings. Leave blank to remove the associated Service.</span>
+          </div>
         </div>
         {% endif %}
       </section>
@@ -78,15 +101,40 @@
           <p>{% if port.name %}<strong>{{ port.name }}: </strong>{% endif %}{{ port.container_port }}/{{ port.protocol }}</p>
           {% endfor %}
           {% endif %}
-          {% if container.resources.requests or container.resources.limits %}
-          {% if container.resources.requests %}
-          <h4>Resource requests</h4>
-          <dl class="detail-list">{% for k, v in container.resources.requests.items %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
-          {% endif %}
-          {% if container.resources.limits %}
-          <h4>Resource limits</h4>
-          <dl class="detail-list">{% for k, v in container.resources.limits.items %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
-          {% endif %}
+          {% if forloop.first %}
+          <h4>Resources</h4>
+          <dl class="detail-list deployment-readonly">
+            {% for k, v in container.resources.requests.items %}<dt>Request · {{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+            {% for k, v in container.resources.limits.items %}<dt>Limit · {{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+            {% if not container.resources.requests and not container.resources.limits %}<dt>Configured</dt><dd>None</dd>{% endif %}
+          </dl>
+          <fieldset class="deployment-editable hidden">
+            <legend>Resource requests and limits</legend>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="cpuResourceRequest">CPU request</label>
+                <input id="cpuResourceRequest" form="deployment-update-form" name="cpuResourceRequest" value="{{ container.resources.requests.cpu|default:'' }}" placeholder="e.g. 250m" />
+              </div>
+              <div class="form-group">
+                <label for="memoryResourceRequest">Memory request</label>
+                <input id="memoryResourceRequest" form="deployment-update-form" name="memoryResourceRequest" value="{{ container.resources.requests.memory|default:'' }}" placeholder="e.g. 256Mi" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="cpuResourceLimit">CPU limit</label>
+                <input id="cpuResourceLimit" form="deployment-update-form" name="cpuResourceLimit" value="{{ container.resources.limits.cpu|default:'' }}" placeholder="e.g. 500m" />
+              </div>
+              <div class="form-group">
+                <label for="memoryResourceLimit">Memory limit</label>
+                <input id="memoryResourceLimit" form="deployment-update-form" name="memoryResourceLimit" value="{{ container.resources.limits.memory|default:'' }}" placeholder="e.g. 512Mi" />
+              </div>
+            </div>
+          </fieldset>
+          {% elif container.resources.requests or container.resources.limits %}
+          <h4>Resources</h4>
+          {% if container.resources.requests %}<h5>Requests</h5><dl class="detail-list">{% for k, v in container.resources.requests.items %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
+          {% if container.resources.limits %}<h5>Limits</h5><dl class="detail-list">{% for k, v in container.resources.limits.items %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
           {% endif %}
           {% if container.volume_mounts %}
           <h4>Volume mounts</h4>
@@ -94,13 +142,22 @@
           <p><strong>{{ mount.mount_path }}</strong> · {{ mount.name }} · {{ mount.read_only|yesno:"Read only,Read/write" }}</p>
           {% endfor %}
           {% endif %}
-          <div class="container-env-heading">
-            <h4>Environment variables</h4>
-            {% if container.env %}<button class="button-secondary" type="button" onclick="toggleSection('env-{{ forloop.counter }}', this)">Show</button>{% else %}<span class="list-row-meta">None</span>{% endif %}
+          <div class="deployment-readonly">
+            <div class="container-env-heading">
+              <h4>Environment variables</h4>
+              {% if container.env %}<button class="button-secondary" type="button" onclick="toggleSection('env-{{ forloop.counter }}', this)">Show</button>{% else %}<span class="list-row-meta">None</span>{% endif %}
+            </div>
+            {% if container.env %}
+            <div id="env-{{ forloop.counter }}" class="hidden">
+              <table><tbody>{% for var, val in container.env.items %}<tr><th>{{ var }}</th><td><code>{{ val }}</code></td></tr>{% endfor %}</tbody></table>
+            </div>
+            {% endif %}
           </div>
-          {% if container.env %}
-          <div id="env-{{ forloop.counter }}" class="hidden">
-            <table><tbody>{% for var, val in container.env.items %}<tr><th>{{ var }}</th><td><code>{{ val }}</code></td></tr>{% endfor %}</tbody></table>
+          {% if forloop.first %}
+          <div class="form-group deployment-editable hidden">
+            <label for="env_vars">Environment variables</label>
+            <textarea id="env_vars" form="deployment-update-form" name="env_vars" rows="5" placeholder="e.g. ENV=production&#10;DEBUG=false">{{ container.env_text }}</textarea>
+            <span class="help-text">One key=value pair per line. Secret/ConfigMap sourced variables are preserved unless replaced by a literal value.</span>
           </div>
           {% endif %}
         </article>
@@ -137,6 +194,22 @@
       </section>
     </main>
     <script>
+      function toggleDeploymentEditor() {
+        const editButton = document.getElementById("deployment-edit-button");
+        const saveButton = document.getElementById("deployment-save-button");
+        const cancelButton = document.getElementById("deployment-cancel-button");
+        const editing = saveButton.classList.contains("hidden");
+        editButton.classList.toggle("hidden", editing);
+        saveButton.classList.toggle("hidden", !editing);
+        cancelButton.classList.toggle("hidden", !editing);
+        document.querySelectorAll(".deployment-readonly").forEach((element) => {
+          element.classList.toggle("hidden", editing);
+        });
+        document.querySelectorAll(".deployment-editable").forEach((element) => {
+          element.classList.toggle("hidden", !editing);
+        });
+      }
+
       function toggleSection(id, button) {
         const section = document.getElementById(id);
         const willShow = section.classList.contains("hidden");

@@ -1,7 +1,7 @@
 import requests
 
 from django.conf import settings
-from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 
 from .cloudflare_credentials import get_cloudflare_credentials
@@ -20,7 +20,7 @@ def _saved_settings():
         return None
 
 
-@staff_member_required
+@login_required
 def cloudflare_settings(request):
     record = _saved_settings()
     saved_credentials = {}
@@ -103,6 +103,7 @@ def cloudflare_settings(request):
         "linked_apis.html",
         linked_api_context(
             "cloudflare",
+            user=request.user,
             cf_account_id=account_id,
             cf_error_message=error_message or "",
             cf_success_message=success_message or "",

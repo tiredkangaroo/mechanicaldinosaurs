@@ -1,6 +1,6 @@
 import os
 
-from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 from kubernetes.client.rest import ApiException
 
@@ -32,7 +32,7 @@ def _current_credentials(record):
     return decrypt_credentials(record.encrypted_credentials)
 
 
-@staff_member_required
+@login_required
 def kubernetes_settings(request):
     record = _saved_settings()
     saved_credentials = {}
@@ -130,6 +130,7 @@ def kubernetes_settings(request):
         "linked_apis.html",
         linked_api_context(
             "kubernetes",
+            user=request.user,
             api_server=api_server,
             kube_error_message=error_message or "",
             kube_success_message=success_message or "",

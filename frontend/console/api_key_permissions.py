@@ -1,0 +1,4 @@
+RESTART_DEPLOYMENT_PERMISSION = "restart_deployment"
+API_KEY_PERMISSIONS = (
+    (RESTART_DEPLOYMENT_PERMISSION, "Restart a Deployment"),
+)

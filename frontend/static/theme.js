@@ -222,16 +222,23 @@
       sectionLinks.forEach((link) =>
         link.addEventListener("click", () => setActiveSection(link.hash.slice(1))),
       );
-      const syncActiveSection = () => {
+      const syncActiveSection = (updateHash = false) => {
+        let activeSection;
         if (window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 3) {
-          setActiveSection(sections[sections.length - 1].id);
-          return;
+          activeSection = sections[sections.length - 1];
+        } else {
+          const passed = sections.filter((section) => section.getBoundingClientRect().top <= 150);
+          activeSection = passed.at(-1) || sections[0];
         }
-        const passed = sections.filter((section) => section.getBoundingClientRect().top <= 150);
-        setActiveSection((passed.at(-1) || sections[0]).id);
+        setActiveSection(activeSection.id);
+        if (updateHash && window.location.hash !== `#${activeSection.id}`) {
+          const url = new URL(window.location.href);
+          url.hash = activeSection.id;
+          window.history.replaceState(window.history.state, "", url);
+        }
       };
-      window.addEventListener("scroll", syncActiveSection, { passive: true });
-      window.addEventListener("hashchange", syncActiveSection);
+      window.addEventListener("scroll", () => syncActiveSection(true), { passive: true });
+      window.addEventListener("hashchange", () => syncActiveSection());
       syncActiveSection();
     }
 

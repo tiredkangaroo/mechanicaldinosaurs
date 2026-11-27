@@ -1,6 +1,7 @@
 from unittest.mock import patch
 from types import SimpleNamespace
 import os
+import hashlib
 
 from cryptography.fernet import Fernet
 from django.contrib.auth.models import User
@@ -8,6 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from .models import (
+    APIKey,
     CloudflareAccountSettings,
     Deployment,
     KubernetesClusterSettings,
@@ -57,6 +59,102 @@ class DeleteDeploymentTests(TestCase):
         delete_namespaced_deployment.assert_called_once_with(
             name="example-deployment", namespace="default"
         )
+
+
+class UpdateDeploymentTests(TestCase):
+    def setUp(self):
+        self.client.force_login(
+            User.objects.create_user(username="deployment-editor", password="test-password")
+        )
+        self.url = reverse(
+            "update_deployment",
+            kwargs={"namespace": "default", "deployment_name": "example-deployment"},
+        )
+
+    @patch("console.k3_views.k3.configure")
+    @patch("console.k3_views.k3.kube_core_api.patch_namespaced_service")
+    @patch("console.k3_views.k3.kube_core_api.list_namespaced_service")
+    @patch("console.k3_views.k3.kube_app_api.patch_namespaced_deployment")
+    @patch("console.k3_views.k3.kube_app_api.read_namespaced_deployment")
+    def test_updates_container_and_matching_service(
+        self,
+        read_deployment,
+        patch_deployment,
+        list_services,
+        patch_service,
+        configure,
+    ):
+        read_deployment.return_value = SimpleNamespace(
+            metadata=SimpleNamespace(name="example-deployment", namespace="default"),
+            spec=SimpleNamespace(
+                replicas=2,
+                selector=SimpleNamespace(match_labels={"app": "example"}),
+                template=SimpleNamespace(
+                    metadata=SimpleNamespace(labels={"app": "example"}),
+                    spec=SimpleNamespace(
+                        containers=[
+                            SimpleNamespace(name="example-container", env=[])
+                        ]
+                    ),
+                ),
+            ),
+        )
+        service = SimpleNamespace(
+            metadata=SimpleNamespace(name="example-service", namespace="default"),
+            spec=SimpleNamespace(selector={"app": "example"}),
+        )
+        list_services.return_value = SimpleNamespace(items=[service])
+
+        response = self.client.post(
+            self.url,
+            {
+                "cpuResourceRequest": "250m",
+                "memoryResourceRequest": "256Mi",
+                "cpuResourceLimit": "500m",
+                "memoryResourceLimit": "512Mi",
+                "ports": "8080:80",
+                "env_vars": "ENV=production\nDEBUG=false",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        patch_deployment.assert_called_once()
+        deployment_body = patch_deployment.call_args.kwargs["body"]
+        container_patch = deployment_body["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(container_patch["resources"]["requests"]["cpu"], "250m")
+        self.assertEqual(container_patch["ports"], [
+            {"container_port": 8080, "protocol": "TCP"}
+        ])
+        self.assertEqual(container_patch["env"], [
+            {"name": "ENV", "value": "production"},
+            {"name": "DEBUG", "value": "false"},
+        ])
+        patch_service.assert_called_once_with(
+            name="example-service",
+            namespace="default",
+            body={
+                "spec": {
+                    "ports": [{
+                        "name": "port-8080",
+                        "port": 80,
+                        "target_port": 8080,
+                        "protocol": "TCP",
+                    }]
+                }
+            },
+            _content_type="application/merge-patch+json",
+        )
+        record = Deployment.objects.get(name="example-deployment")
+        self.assertEqual(record.replicas_desired, 2)
+        self.assertEqual(record.service_name, "example-service")
+
+    @patch("console.k3_views.k3.configure")
+    @patch("console.k3_views.k3.kube_app_api.read_namespaced_deployment")
+    def test_invalid_port_mapping_is_rejected(self, read_deployment, configure):
+        response = self.client.post(self.url, {"ports": "invalid"})
+
+        self.assertEqual(response.status_code, 400)
+        read_deployment.assert_called_once()
 
 
 class DeploymentSyncTests(TestCase):
@@ -367,7 +465,7 @@ class CloudflareSettingsTests(TestCase):
 
 
 class LinkedAPIsPageTests(TestCase):
-    def test_linked_apis_page_shows_both_integrations(self):
+    def test_settings_sidebar_renders_only_the_selected_section(self):
         user = User.objects.create_user(
             username="integrations-admin",
             password="test-password",
@@ -375,11 +473,21 @@ class LinkedAPIsPageTests(TestCase):
         )
         self.client.force_login(user)
 
-        response = self.client.get(reverse("linked_apis"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-api-tab="kubernetes"')
-        self.assertContains(response, 'data-api-tab="cloudflare"')
+        for selected, visible_section, hidden_sections in (
+            ("kubernetes", "kubernetes", ("cloudflare", "api-keys")),
+            ("cloudflare", "cloudflare", ("kubernetes", "api-keys")),
+            ("api_keys", "api-keys", ("kubernetes", "cloudflare")),
+        ):
+            with self.subTest(selected=selected):
+                response = self.client.get(
+                    reverse("console_settings"),
+                    {"tab": selected},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, f'id="{visible_section}"')
+                for section in hidden_sections:
+                    self.assertNotContains(response, f'id="{section}"')
+                self.assertContains(response, 'aria-label="Settings sections"')
 
 
 class DownloadISOPresetTests(TestCase):
@@ -411,3 +519,146 @@ class DownloadISOPresetTests(TestCase):
         self.assertContains(response, "TurnKey PostgreSQL 19.0.5 appliance · x86_64")
         self.assertContains(response, "Rocky Linux 9.6 · Minimal · x86_64")
         self.assertContains(response, "Arch Linux · Latest · x86_64")
+
+
+class APIKeyTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="api-key-user",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+
+    def test_settings_page_merges_api_keys_and_is_available_to_regular_users(self):
+        response = self.client.get(reverse("console_settings"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "<h1>Settings</h1>", html=True)
+        self.assertContains(response, 'id="kubernetes"')
+        self.assertNotContains(response, 'id="cloudflare"')
+        self.assertNotContains(response, 'id="api-keys"')
+        self.assertContains(response, 'href="/settings/?tab=cloudflare"')
+        self.assertContains(response, 'href="/settings/?tab=api_keys"')
+        self.assertNotContains(response, "Restart a deployment</h2>")
+        self.assertContains(response, 'href="/settings/"')
+
+    def test_settings_query_selects_a_sidebar_tab(self):
+        response = self.client.get(reverse("console_settings"), {"tab": "cloudflare"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["active_tab"], "cloudflare")
+        self.assertContains(response, 'id="cloudflare"')
+        self.assertNotContains(response, 'id="kubernetes"')
+
+    def test_linked_api_settings_are_available_to_regular_users(self):
+        for route_name in ("linked_apis", "kubernetes_settings", "cloudflare_settings"):
+            with self.subTest(route_name=route_name):
+                response = self.client.get(reverse(route_name))
+                self.assertEqual(response.status_code, 200)
+
+    def test_key_creation_shows_secret_once_and_persists_only_hash(self):
+        response = self.client.post(
+            reverse("create_api_key"),
+            {
+                "name": "Image build workflow",
+                "permissions": ["restart_deployment"],
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        api_key = APIKey.objects.get(user=self.user)
+        self.assertContains(response, "mdk_")
+        self.assertEqual(api_key.name, "Image build workflow")
+        self.assertEqual(api_key.permissions, ["restart_deployment"])
+        self.assertNotIn("mdk_", api_key.key_hash)
+        self.assertEqual(len(api_key.key_hash), 64)
+
+    def test_key_creation_rejects_unknown_permissions(self):
+        response = self.client.post(
+            reverse("create_api_key"),
+            {"name": "Invalid key", "permissions": ["delete_everything"]},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(APIKey.objects.exists())
+
+    def test_key_can_only_be_revoked_by_its_owner(self):
+        api_key = APIKey.objects.create(
+            user=self.user,
+            name="Workflow",
+            key_prefix="mdk_testkey",
+            key_hash=hashlib.sha256(b"secret").hexdigest(),
+            permissions=["restart_deployment"],
+        )
+        other_user = User.objects.create_user(username="other-api-user")
+
+        self.client.force_login(other_user)
+        response = self.client.post(reverse("revoke_api_key", args=[api_key.id]))
+
+        self.assertEqual(response.status_code, 404)
+        api_key.refresh_from_db()
+        self.assertIsNone(api_key.revoked_at)
+
+    @patch("console.api_views.k3.kube_app_api.patch_namespaced_deployment")
+    @patch("console.api_views.k3.configure")
+    def test_restart_endpoint_requires_key_and_permission(
+        self, configure, patch_deployment
+    ):
+        url = reverse(
+            "api_restart_deployment",
+            kwargs={"namespace": "production", "deployment_name": "web"},
+        )
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 401)
+        configure.assert_not_called()
+        patch_deployment.assert_not_called()
+
+        raw_key = "mdk_no_restart_permission"
+        APIKey.objects.create(
+            user=self.user,
+            name="Read-only key",
+            key_prefix=raw_key[:12],
+            key_hash=hashlib.sha256(raw_key.encode()).hexdigest(),
+            permissions=[],
+        )
+        response = self.client.post(
+            url,
+            HTTP_AUTHORIZATION=f"Bearer {raw_key}",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        configure.assert_not_called()
+        patch_deployment.assert_not_called()
+
+    @patch("console.api_views.k3.kube_app_api.patch_namespaced_deployment")
+    @patch("console.api_views.k3.configure")
+    def test_restart_endpoint_patches_restart_annotation(
+        self, configure, patch_deployment
+    ):
+        raw_key = "mdk_restart_allowed"
+        APIKey.objects.create(
+            user=self.user,
+            name="Image workflow",
+            key_prefix=raw_key[:12],
+            key_hash=hashlib.sha256(raw_key.encode()).hexdigest(),
+            permissions=["restart_deployment"],
+        )
+        url = reverse(
+            "api_restart_deployment",
+            kwargs={"namespace": "production", "deployment_name": "web"},
+        )
+
+        response = self.client.post(url, HTTP_AUTHORIZATION=f"Bearer {raw_key}")
+
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["status"], "restarting")
+        patch_deployment.assert_called_once()
+        kwargs = patch_deployment.call_args.kwargs
+        self.assertEqual(kwargs["name"], "web")
+        self.assertEqual(kwargs["namespace"], "production")
+        self.assertIn(
+            "kubectl.kubernetes.io/restartedAt",
+            kwargs["body"]["spec"]["template"]["metadata"]["annotations"],
+        )
+        api_key = APIKey.objects.get(name="Image workflow")
+        self.assertIsNotNone(api_key.last_used_at)

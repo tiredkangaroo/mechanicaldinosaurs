@@ -7,7 +7,7 @@
     {% load static %}
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-11" />
     <link rel="icon" type="image/x-icon" href="{% static 'favicon.png' %}">
-    <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
+    <script src="{% static 'theme.js' %}?v=20261127-11" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
   </head>
   <body class="dashboard-page">
@@ -19,9 +19,7 @@
       <nav class="console-nav" aria-label="Main navigation">
         <a class="is-active" href="{% url 'index' %}">Overview</a>
         <a href="{% url 'tunnels' %}">Network</a>
-        {% if request.user.is_staff %}
-        <a href="{% url 'linked_apis' %}">Linked APIs</a>
-        {% endif %}
+        <a href="{% url 'console_settings' %}">Settings</a>
       </nav>
       <div class="topbar-actions">
         <a class="topbar-logout" href="{% url 'logout' %}">Log out</a>

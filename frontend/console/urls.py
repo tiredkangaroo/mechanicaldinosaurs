@@ -10,6 +10,8 @@ from . import shell_views
 from . import kubernetes_views
 from . import cloudflare_views
 from . import linked_apis_views
+from . import api_key_views
+from . import api_views
 
 urlpatterns = [
     path('', views.index, name='index'),
@@ -17,9 +19,18 @@ urlpatterns = [
     
     path('login/', auth_views.login_view, name='login'),
     path('logout/', auth_views.logout_view, name='logout'),
+    path('settings/', linked_apis_views.settings_page, name='console_settings'),
     path('settings/kubernetes/', kubernetes_views.kubernetes_settings, name='kubernetes_settings'),
     path('settings/cloudflare/', cloudflare_views.cloudflare_settings, name='cloudflare_settings'),
     path('settings/apis/', linked_apis_views.linked_apis, name='linked_apis'),
+    path('settings/api-keys/', api_key_views.api_keys, name='api_keys'),
+    path('settings/api-keys/create/', api_key_views.create_api_key, name='create_api_key'),
+    path('settings/api-keys/<int:key_id>/revoke/', api_key_views.revoke_api_key, name='revoke_api_key'),
+    path(
+        'api/v1/deployments/<str:namespace>/<str:deployment_name>/restart/',
+        api_views.restart_deployment,
+        name='api_restart_deployment',
+    ),
 
     path('machines/', machine_views.machines, name='machines'),
     path('machine/add/', machine_views.add_machine, name='add_machine'),
@@ -43,6 +54,7 @@ urlpatterns = [
 
     path('k3/deploy/', k3_views.deploy, name='deploy'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/', k3_views.deployment_detail, name='deployment_detail'),
+    path('k3/deployments/<str:namespace>/<str:deployment_name>/update', k3_views.update_deployment, name='update_deployment'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/start', k3_views.start_deployment, name='start_deployment'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/stop', k3_views.stop_deployment, name='stop_deployment'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/delete', k3_views.delete_deployment, name='delete_deployment'), 

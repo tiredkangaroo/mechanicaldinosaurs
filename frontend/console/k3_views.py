@@ -6,6 +6,7 @@ import requests, math, uuid, socket
 from dateutil import parser 
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import authenticate, login, logout
+from django.views.decorators.http import require_POST
 from os import environ, path
 from kubernetes import client, config
 from kubernetes.client.rest import ApiException
@@ -187,6 +188,7 @@ def deployment_detail(request, namespace, deployment_name):
         ready_replicas = deployment.status.ready_replicas or 0
         updated_replicas = deployment.status.updated_replicas or 0
         available_replicas = deployment.status.available_replicas or 0
+        running_replicas = deployment.status.replicas or 0
 
         status = "Unknown"
         if ready_replicas == desired_replicas:
@@ -208,6 +210,7 @@ def deployment_detail(request, namespace, deployment_name):
             "replicas_ready": ready_replicas,
             "replicas_updated": updated_replicas,
             "replicas_available": available_replicas,
+            "replicas_running": running_replicas,
             "labels": deployment.metadata.labels or {},
             "created_at": deployment.metadata.creation_timestamp,
         }
@@ -242,6 +245,11 @@ def deployment_detail(request, namespace, deployment_name):
                         "requests": reqs,
                         "limits": limits
                     },
+                    "env_text": "\n".join(
+                        f"{env_var.name}={env_var.value}"
+                        for env_var in (c.env or [])
+                        if env_var.value is not None
+                    ),
                     "volume_mounts": c.volume_mounts
                 })
         
@@ -261,6 +269,11 @@ def deployment_detail(request, namespace, deployment_name):
                 ] if service and service.spec else []
         except ApiException as e:
             print("error fetching service for deployment: " + str(e))
+
+        ports_text = ", ".join(
+            f"{port['target_port']}:{port['port']}"
+            for port in service_ports
+        )
 
         # match deployments to their underlying runtime replicas
         # probably not a great way to do it bc u naming stuff could be messed up
@@ -289,12 +302,184 @@ def deployment_detail(request, namespace, deployment_name):
             "deployment": deploy_data,
             "containers": containers,
             "service_ports": service_ports,
+            "ports_text": ports_text,
             "pods": pod_list_ctx
         }
         
         return render(request, 'deployment_detail.html', context)
     except ApiException as e:
         return HttpResponse(f"error fetching deployment details: {str(e)}", status=503)
+
+
+@login_required
+@require_POST
+def update_deployment(request, namespace, deployment_name):
+    """Update the first application container and its associated Service ports."""
+    k3.configure()
+
+    try:
+        deployment = k3.kube_app_api.read_namespaced_deployment(
+            name=deployment_name, namespace=namespace
+        )
+        containers = deployment.spec.template.spec.containers or []
+        if not containers:
+            return HttpResponse("deployment has no containers to update", status=400)
+        container = containers[0]
+
+        try:
+            current_resources = getattr(container, "resources", None)
+            resource_requests = dict(
+                getattr(current_resources, "requests", None) or {}
+            )
+            resource_limits = dict(
+                getattr(current_resources, "limits", None) or {}
+            )
+            for key, field in {
+                "cpu": "cpuResourceRequest",
+                "memory": "memoryResourceRequest",
+            }.items():
+                value = request.POST.get(field, "").strip()
+                if value:
+                    resource_requests[key] = value
+                else:
+                    resource_requests.pop(key, None)
+            for key, field in {
+                "cpu": "cpuResourceLimit",
+                "memory": "memoryResourceLimit",
+            }.items():
+                value = request.POST.get(field, "").strip()
+                if value:
+                    resource_limits[key] = value
+                else:
+                    resource_limits.pop(key, None)
+
+            container_ports = []
+            service_ports = []
+            ports_raw = request.POST.get("ports", "").strip()
+            if ports_raw:
+                for mapping in ports_raw.split(","):
+                    if ":" not in mapping:
+                        raise ValueError(f"invalid port mapping: {mapping}")
+                    target_raw, service_raw = mapping.split(":", 1)
+                    target_port, service_port = int(target_raw.strip()), int(service_raw.strip())
+                    if not 1 <= target_port <= 65535 or not 1 <= service_port <= 65535:
+                        raise ValueError("ports must be between 1 and 65535")
+                    if target_port in [port["container_port"] for port in container_ports]:
+                        raise ValueError(f"duplicate container port: {target_port}")
+                    container_ports.append({"container_port": target_port, "protocol": "TCP"})
+                    service_ports.append({
+                        "name": f"port-{target_port}",
+                        "port": service_port,
+                        "target_port": target_port,
+                        "protocol": "TCP",
+                    })
+
+            env = []
+            env_names = set()
+            env_raw = request.POST.get("env_vars", "")
+            for line in env_raw.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                if "=" not in line:
+                    raise ValueError(f"invalid environment variable: {line}")
+                key, value = line.split("=", 1)
+                key = key.strip()
+                if not key or key in env_names:
+                    raise ValueError(f"invalid or duplicate environment variable: {key}")
+                env_names.add(key)
+                env.append({"name": key, "value": value})
+        except (TypeError, ValueError) as error:
+            return HttpResponse(str(error), status=400)
+
+        # Keep environment variables sourced from Secrets/ConfigMaps unless
+        # the user explicitly replaces that variable with a literal value.
+        for existing_env in container.env or []:
+            if existing_env.value_from and existing_env.name not in env_names:
+                env.append(client.V1EnvVar(
+                    name=existing_env.name, value_from=existing_env.value_from
+                ))
+
+        k3.kube_app_api.patch_namespaced_deployment(
+            name=deployment_name,
+            namespace=namespace,
+            body={
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [{
+                                "name": container.name,
+                                "resources": {
+                                    "requests": resource_requests or None,
+                                    "limits": resource_limits or None,
+                                },
+                                "ports": container_ports,
+                                "env": env,
+                            }]
+                        }
+                    }
+                }
+            },
+            _content_type="application/merge-patch+json",
+        )
+
+        services = k3.kube_core_api.list_namespaced_service(namespace=namespace).items
+        service_name = service_for_deployment(deployment, services)
+        service = next(
+            (item for item in services if item.metadata.name == service_name), None
+        )
+        if service_ports:
+            if service:
+                k3.kube_core_api.patch_namespaced_service(
+                    name=service_name,
+                    namespace=namespace,
+                    body={"spec": {"ports": service_ports}},
+                    _content_type="application/merge-patch+json",
+                )
+            else:
+                selector = deployment.spec.selector.match_labels or {}
+                name = deployment_name.removesuffix("-deployment")
+                k3.kube_core_api.create_namespaced_service(
+                    namespace=namespace,
+                    body=client.V1Service(
+                        metadata=client.V1ObjectMeta(name=f"{name}-service"),
+                        spec=client.V1ServiceSpec(
+                            selector=selector,
+                            ports=[client.V1ServicePort(**port) for port in service_ports],
+                            type="ClusterIP",
+                        ),
+                    ),
+                )
+                service_name = f"{name}-service"
+        elif service:
+            k3.kube_core_api.delete_namespaced_service(
+                name=service_name, namespace=namespace
+            )
+            service_name = None
+
+        record, created = Deployment.objects.get_or_create(
+            namespace=namespace,
+            name=deployment_name,
+            defaults={
+                "replicas_desired": deployment.spec.replicas or 1,
+                "service_name": service_name,
+            },
+        )
+        record.service_name = service_name
+        update_fields = ["service_name"]
+        if deployment.spec.replicas:
+            record.replicas_desired = deployment.spec.replicas
+            update_fields.append("replicas_desired")
+        if not created:
+            record.save(update_fields=update_fields)
+        return redirect(
+            "deployment_detail",
+            namespace=namespace,
+            deployment_name=deployment_name,
+        )
+    except ApiException as error:
+        return HttpResponse(f"error updating deployment: {str(error)}", status=503)
+
 
 @xframe_options_exempt
 def pod_logs(request, namespace, pod_name):

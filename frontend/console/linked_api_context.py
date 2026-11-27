@@ -1,16 +1,21 @@
 import os
 
+from .api_key_permissions import API_KEY_PERMISSIONS
 from .credential_crypto import (
     CredentialEncryptionError,
     decrypt_credentials,
     encryption_key_configured,
 )
-from .models import CloudflareAccountSettings, KubernetesClusterSettings
+from .models import APIKey, CloudflareAccountSettings, KubernetesClusterSettings
 
 
-def linked_api_context(active_tab="kubernetes", **overrides):
+def linked_api_context(active_tab="kubernetes", user=None, **overrides):
     context = {
         "active_tab": active_tab,
+        "api_keys": APIKey.objects.filter(user=user).order_by("-created_at")
+        if user is not None
+        else [],
+        "available_permissions": API_KEY_PERMISSIONS,
         "api_server": os.environ.get("KUBERNETES_API_URL", ""),
         "kube_credentials_configured": False,
         "kube_encryption_error": "",

@@ -5,11 +5,9 @@
     <span>mechanical dinosaurs</span>
   </a>
   <nav class="console-nav" aria-label="Main navigation">
-    <a class="{% if request.resolver_match.url_name != 'tunnels' and request.resolver_match.url_name != 'linked_apis' and request.resolver_match.url_name != 'kubernetes_settings' and request.resolver_match.url_name != 'cloudflare_settings' %}is-active{% endif %}" href="{% url 'index' %}">Overview</a>
+    <a class="{% if request.resolver_match.url_name != 'tunnels' and request.resolver_match.url_name != 'linked_apis' and request.resolver_match.url_name != 'kubernetes_settings' and request.resolver_match.url_name != 'cloudflare_settings' and request.resolver_match.url_name != 'console_settings' and request.resolver_match.url_name != 'api_keys' and request.resolver_match.url_name != 'create_api_key' and request.resolver_match.url_name != 'revoke_api_key' %}is-active{% endif %}" href="{% url 'index' %}">Overview</a>
     <a class="{% if request.resolver_match.url_name == 'tunnels' %}is-active{% endif %}" href="{% url 'tunnels' %}">Network</a>
-    {% if request.user.is_staff %}
-    <a class="{% if request.resolver_match.url_name == 'linked_apis' or request.resolver_match.url_name == 'kubernetes_settings' or request.resolver_match.url_name == 'cloudflare_settings' %}is-active{% endif %}" href="{% url 'linked_apis' %}">Linked APIs</a>
-    {% endif %}
+    <a class="{% if request.resolver_match.url_name == 'console_settings' or request.resolver_match.url_name == 'api_keys' or request.resolver_match.url_name == 'create_api_key' or request.resolver_match.url_name == 'revoke_api_key' or request.resolver_match.url_name == 'linked_apis' or request.resolver_match.url_name == 'kubernetes_settings' or request.resolver_match.url_name == 'cloudflare_settings' %}is-active{% endif %}" href="{% url 'console_settings' %}">Settings</a>
   </nav>
   <a class="topbar-logout" href="{% url 'logout' %}">Log out</a>
 </header>
