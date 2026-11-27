@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mechanical Dinosaurs</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-16" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
     <link rel="icon" type="image/x-icon" href="{% static 'favicon.png' %}">
-    <script src="{% static 'theme.js' %}?v=20261127-11" defer></script>
+    <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
   </head>
   <body class="dashboard-page">
@@ -129,17 +129,14 @@
       <p class="dialog-intro">Choose a palette or save your own. Themes are stored in this browser.</p>
       <div class="theme-field"><label for="theme-select">Theme set</label><select id="theme-select"></select></div>
       <div class="theme-field">
-        <label for="theme-mode">Mode</label>
-        <select id="theme-mode">
-          <option value="system">System</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
+        <span class="theme-mode-label" id="theme-mode-label">Mode</span>
+        <div class="mode-switch" id="theme-mode" role="radiogroup" aria-labelledby="theme-mode-label" data-mode="light">
+          <span class="mode-switch-thumb" aria-hidden="true"></span>
+          <button class="mode-switch-option" type="button" role="radio" aria-checked="false" tabindex="-1" data-mode-option="system">System</button>
+          <button class="mode-switch-option" type="button" role="radio" aria-checked="true" tabindex="0" data-mode-option="light">Light</button>
+          <button class="mode-switch-option" type="button" role="radio" aria-checked="false" tabindex="-1" data-mode-option="dark">Dark</button>
+        </div>
       </div>
-      <label class="theme-addon">
-        <input id="theme-neobrutalism" type="checkbox" />
-        <span><strong>Neobrutalism style</strong><small>Apply bold borders and shadows; available in Light mode.</small></span>
-      </label>
       <div id="theme-customizer" hidden>
         <div class="theme-colors">
           <label><span>Background</span><input type="color" data-theme-color="background"></label>

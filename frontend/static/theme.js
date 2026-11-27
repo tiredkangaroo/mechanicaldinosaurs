@@ -71,19 +71,20 @@
   const loadSettings = () => {
     try {
       const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      const custom = Array.isArray(stored.custom)
+        ? stored.custom.filter((theme) => isPalette(theme) && typeof theme.id === "string")
+        : [];
       return {
         active:
-          typeof stored.active === "string" && stored.active !== "neobrutalism"
+          typeof stored.active === "string" &&
+          (Object.hasOwn(palettes, stored.active) || custom.some((theme) => theme.id === stored.active))
             ? stored.active
             : "cloud",
-        custom: Array.isArray(stored.custom)
-          ? stored.custom.filter((theme) => isPalette(theme) && typeof theme.id === "string")
-          : [],
+        custom,
         mode: ["system", "light", "dark"].includes(stored.mode) ? stored.mode : "light",
-        neobrutalism: stored.neobrutalism === true || stored.active === "neobrutalism",
       };
     } catch {
-      return { active: "cloud", custom: [], mode: "light", neobrutalism: false };
+      return { active: "cloud", custom: [], mode: "light" };
     }
   };
 
@@ -119,8 +120,7 @@
     root.style.setProperty("--app-danger-soft", `color-mix(in srgb, #b35f56 10%, ${resolvedPalette.surface})`);
     root.style.setProperty("--app-button-text", contrastText(accentStrong, resolvedPalette));
     root.style.setProperty("--app-hover-button-text", contrastText(resolvedPalette.ink, resolvedPalette));
-    if (settings.neobrutalism && mode !== "dark") root.dataset.themeStyle = "neobrutalism";
-    else delete root.dataset.themeStyle;
+    delete root.dataset.themeStyle;
     root.style.colorScheme = mode;
   };
 
@@ -203,8 +203,6 @@
 
   applyPalette(getPalette(settings.active));
 
-  let syncNeobrutalismControl = () => {};
-
   const initializeControls = () => {
     const sectionLinks = [...document.querySelectorAll("[data-section-link]")];
     const sections = sectionLinks
@@ -246,24 +244,23 @@
     const select = document.getElementById("theme-select");
     if (!dialog || !select) return;
 
-    const modeSelect = document.getElementById("theme-mode");
+    const modeSwitch = document.getElementById("theme-mode");
+    const modeButtons = [...modeSwitch.querySelectorAll("[data-mode-option]")];
     const colors = [...dialog.querySelectorAll("[data-theme-color]")];
     const customizer = document.getElementById("theme-customizer");
-    const neobrutalismToggle = document.getElementById("theme-neobrutalism");
     const nameInput = document.getElementById("theme-name");
     const feedback = document.getElementById("theme-feedback");
     const deleteButton = document.getElementById("delete-theme");
     let previewPalette = null;
-    modeSelect.value = settings.mode;
-    syncNeobrutalismControl = () => {
-      const isDark = resolveMode() === "dark";
-      const wasEnabled = settings.neobrutalism;
-      if (isDark) settings.neobrutalism = false;
-      neobrutalismToggle.disabled = isDark;
-      neobrutalismToggle.checked = settings.neobrutalism;
-      if (wasEnabled !== settings.neobrutalism) persist();
+    const syncModeSwitch = () => {
+      modeSwitch.dataset.mode = settings.mode;
+      modeButtons.forEach((button) => {
+        const selected = button.dataset.modeOption === settings.mode;
+        button.setAttribute("aria-checked", String(selected));
+        button.tabIndex = selected ? 0 : -1;
+      });
     };
-    syncNeobrutalismControl();
+    syncModeSwitch();
     applyPalette(getPalette(settings.active));
 
     const refreshSelect = () => {
@@ -287,7 +284,7 @@
       newTheme.textContent = "New theme…";
       select.append(newTheme);
       select.value = settings.active;
-      modeSelect.value = settings.mode;
+      syncModeSwitch();
       updateEditor();
     };
 
@@ -339,11 +336,32 @@
       persist();
       updateEditor();
     });
-    modeSelect.addEventListener("change", () => {
-      settings.mode = modeSelect.value;
-      syncNeobrutalismControl();
-      persist();
-      applyPalette(previewPalette || getPalette(settings.active));
+    modeButtons.forEach((button) =>
+      button.addEventListener("click", () => {
+        settings.mode = button.dataset.modeOption;
+        syncModeSwitch();
+        persist();
+        applyPalette(previewPalette || getPalette(settings.active));
+      }),
+    );
+    modeSwitch.addEventListener("keydown", (event) => {
+      const currentIndex = modeButtons.indexOf(event.target.closest("[data-mode-option]"));
+      if (currentIndex < 0) return;
+      let nextIndex;
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        nextIndex = (currentIndex + 1) % modeButtons.length;
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        nextIndex = (currentIndex - 1 + modeButtons.length) % modeButtons.length;
+      } else if (event.key === "Home") {
+        nextIndex = 0;
+      } else if (event.key === "End") {
+        nextIndex = modeButtons.length - 1;
+      } else {
+        return;
+      }
+      event.preventDefault();
+      modeButtons[nextIndex].focus();
+      modeButtons[nextIndex].click();
     });
     colors.forEach((input) =>
       input.addEventListener("input", () => {
@@ -352,11 +370,6 @@
         feedback.textContent = "Previewing changes. Save them as a theme to keep this palette.";
       }),
     );
-    neobrutalismToggle.addEventListener("change", () => {
-      settings.neobrutalism = neobrutalismToggle.checked;
-      persist();
-      applyPalette(previewPalette || getPalette(settings.active));
-    });
     document.getElementById("save-theme").addEventListener("click", () => {
       if (select.value !== "__new__") return;
       const name = nameInput.value.trim();
@@ -395,7 +408,6 @@
   const systemColorScheme = window.matchMedia("(prefers-color-scheme: dark)");
   const handleSystemColorSchemeChange = () => {
     if (settings.mode === "system") {
-      syncNeobrutalismControl();
       applyPalette(getPalette(settings.active));
     }
   };

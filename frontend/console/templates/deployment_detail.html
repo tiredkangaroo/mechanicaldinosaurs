@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ deployment.name }} · {{ deployment.namespace }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-16" />
-    <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
+    <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
     <style>
     code {
         background-color: transparent;
@@ -69,9 +69,6 @@
         color: var(--app-danger);
         transform: none;
         box-shadow: none !important;
-    }
-    html[data-theme-style="neobrutalism"] .public-route-remove-button:hover {
-        transform: translate(2px, 2px) !important;
     }
     .public-route-add-button {
         width: 34px;
