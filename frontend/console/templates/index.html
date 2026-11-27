@@ -105,7 +105,7 @@
 
     <div id="add-vm-dialog" class="vm-popover" popover>
       <div class="popover-heading">
-        <div><p class="eyebrow">Virtual machine</p><h2>Choose a machine to run it on</h2></div>
+        <div><h2>Choose a machine to run the VM</h2></div>
         <button class="icon-button" type="button" popovertarget="add-vm-dialog" popovertargetaction="hide" aria-label="Close">×</button>
       </div>
       {% if machines %}
@@ -124,10 +124,8 @@
 
     <dialog class="theme-dialog" id="theme-dialog" aria-labelledby="theme-dialog-title">
       <form method="dialog" class="dialog-close-form"><button class="icon-button" aria-label="Close">×</button></form>
-      <p class="eyebrow">Personalize</p>
-      <h2 id="theme-dialog-title">Appearance</h2>
-      <p class="dialog-intro">Choose a palette or save your own. Themes are stored in this browser.</p>
-      <div class="theme-field"><label for="theme-select">Theme set</label><select id="theme-select"></select></div>
+      <h2 id="theme-dialog-title">Appearance</h2><br/>
+      <div class="theme-field"><label for="theme-select">Theme</label><select id="theme-select"></select></div>
       <div class="theme-field">
         <span class="theme-mode-label" id="theme-mode-label">Mode</span>
         <div class="mode-switch" id="theme-mode" role="radiogroup" aria-labelledby="theme-mode-label" data-mode="light">
