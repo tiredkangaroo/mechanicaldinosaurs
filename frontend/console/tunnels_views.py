@@ -1,15 +1,12 @@
 from django.shortcuts import render, HttpResponse, redirect, reverse
-from os import environ, path
 from .models import Machine
 from .deployment_sync import deployment_for_service
 import requests
 from . import k3
 from urllib.parse import urlparse
 from django.conf import settings
-
-# needs tunnel:read and tunnel:edit
-cloudflare_account_id = settings.CLOUDFLARE_ACCOUNT_ID
-cloudflare_api_token = settings.CLOUDFLARE_API_TOKEN
+from .cloudflare_credentials import get_cloudflare_credentials
+from .credential_crypto import CredentialEncryptionError
 
 # note: more of these api calls need to be wrapped in try/except
 def tunnels(request):
@@ -19,10 +16,30 @@ def tunnels(request):
     highlight = request.GET.get("highlight")
     print(f"highlight: {highlight}") 
 
+    try:
+        cloudflare = get_cloudflare_credentials()
+    except CredentialEncryptionError as error:
+        return render(request, "tunnels.html", {
+            "machine_exposed_port_services": {},
+            "machine_tunnels": {},
+            "errors": [str(error)],
+            "cloudflare_configured": False,
+        })
+
+    account_id = cloudflare.get("account_id")
+    api_token = cloudflare.get("api_token")
+    if not account_id or not api_token:
+        return render(request, "tunnels.html", {
+            "machine_exposed_port_services": {},
+            "machine_tunnels": {},
+            "errors": [],
+            "cloudflare_configured": False,
+        })
+
     tunnel_ids = []
     try:
-        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{cloudflare_account_id}/tunnels", headers={
-            "Authorization": f"Bearer {cloudflare_api_token}",
+        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/tunnels", headers={
+            "Authorization": f"Bearer {api_token}",
             "Content-Type": "application/json"
         }, timeout=settings.DEFAULT_TIMEOUT)
         data = resp.json()
@@ -37,8 +54,8 @@ def tunnels(request):
     tunnel_tokens = {} # tunnel token -> tunnel id
     tunnel_ingress = {} # tunnel id -> list of ingress rules
     for tunnel_id in tunnel_ids:
-        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{cloudflare_account_id}/cfd_tunnel/{tunnel_id}/configurations", headers={
-            "Authorization": f"Bearer {cloudflare_api_token}",
+        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/cfd_tunnel/{tunnel_id}/configurations", headers={
+            "Authorization": f"Bearer {api_token}",
             "Content-Type": "application/json"
         }, timeout=settings.DEFAULT_TIMEOUT)
         data = resp.json()
@@ -53,8 +70,8 @@ def tunnels(request):
             case _:
                 return HttpResponse(f"error fetching tunnel configuration for {tunnel_id}: {data.get('errors', ['Unknown error'])}", status=500)
 
-        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{cloudflare_account_id}/cfd_tunnel/{tunnel_id}/token", headers={
-            "Authorization": f"Bearer {cloudflare_api_token}",
+        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/cfd_tunnel/{tunnel_id}/token", headers={
+            "Authorization": f"Bearer {api_token}",
             "Content-Type": "application/json"
         }, timeout=settings.DEFAULT_TIMEOUT)
         data = resp.json()
@@ -173,6 +190,7 @@ def tunnels(request):
         "machine_exposed_port_services": machine_exposed_port_services,
         "machine_tunnels": machine_tunnels,
         "errors": errors,
+        "cloudflare_configured": True,
     })    
 
 def add_tunnel(request, machine_name):

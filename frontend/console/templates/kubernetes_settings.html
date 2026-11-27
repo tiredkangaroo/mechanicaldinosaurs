@@ -5,11 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Kubernetes settings</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-4" />
+    <script src="{% static 'theme.js' %}?v=20261127-4" defer></script>
   </head>
-  <body style="width: min(760px, 92%); margin: auto; padding: 24px 0">
-    <p><a href="{% url 'index' %}">← back to console</a></p>
-    <h1>configure the control node endpoint</h1>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow">
+    <a class="back-link" href="{% url 'index' %}">← Overview</a>
+    <header class="page-heading"><div><h1>Kubernetes connection</h1><p>Configure the control node credentials for this console.</p></div></header>
     {% if error_message %}
     <p role="alert" style="color: #a22">{{ error_message }}</p>
     {% endif %}
@@ -21,14 +24,13 @@
     {% else %}
     <p>the are no credentials in use right now.</p>
     {% endif %}
-    <br/>
     {% if not encryption_key_configured %}
     <p role="alert" style="color: #a22">
-        <code>KUBERNETES_CREDENTIALS_ENCRYPTION_KEY</code> is not set in the console env.
+        <code>CONSOLE_CREDENTIALS_ENCRYPTION_KEY</code> is not set in the console environment.
     </p>
     {% endif %}
 
-    <form method="post" style="display: flex; flex-direction: column; gap: 14px">
+    <form class="form-card" method="post">
       {% csrf_token %}
       <label>
           Control Node URL
@@ -38,7 +40,6 @@
           value="{{ api_server }}"
           placeholder="https://pineapple.kangaroos.dev:6443"
           required
-          style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
         />
       </label>
 
@@ -49,7 +50,6 @@
           rows="3"
           autocomplete="new-password"
           placeholder="Leave blank to keep the saved token"
-          style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
         ></textarea>
       </label>
 
@@ -59,7 +59,6 @@
           name="ca_cert"
           rows="6"
           placeholder="-----BEGIN CERTIFICATE----- (optional when system-trusted)"
-          style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
         ></textarea>
       </label>
 
@@ -72,7 +71,6 @@
             name="client_cert"
             rows="6"
             autocomplete="off"
-            style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
           ></textarea>
         </label>
         <label>
@@ -81,7 +79,6 @@
             name="client_key"
             rows="6"
             autocomplete="new-password"
-            style="display: block; box-sizing: border-box; width: 100%; padding: 10px"
           ></textarea>
         </label>
       </details>
@@ -90,11 +87,12 @@
         <input type="checkbox" name="clear_saved_credentials" />
         clear saved ui credentials (environment creds will be used if they exist)
       </label>
-      <div style="display: flex; gap: 10px">
+      <div class="form-actions">
         <button type="submit" name="action" value="test">test connection</button>
         <button type="submit" name="action" value="save">save settings</button>
       </div>
     </form>
 
+    </main>
     </body>
 </html>

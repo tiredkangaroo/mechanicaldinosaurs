@@ -67,11 +67,12 @@ Alternatively set these environment variables:
 KUBERNETES_API_URL=https://<control-node-dns-or-ip>:6443
 KUBERNETES_TOKEN=<service-account-token>
 KUBERNETES_CA_CERT_FILE=/path/to/server-ca.crt
-KUBERNETES_CREDENTIALS_ENCRYPTION_KEY=<generated-fernet-key>
+CONSOLE_CREDENTIALS_ENCRYPTION_KEY=<generated-fernet-key>
 ```
 
 Generate the encryption key once and keep it stable across restarts and
-deployments (losing/changing it makes UI-saved credentials unreadable):
+deployments (losing/changing it makes UI-saved Kubernetes and Cloudflare
+credentials unreadable):
 
 ```sh
 python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'

@@ -5,13 +5,14 @@ import requests, math, uuid, socket
 from dateutil import parser 
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import authenticate, login, logout
-from os import environ, path
 from kubernetes import client, config
 from kubernetes.client.rest import ApiException
 from django.conf import settings
 import resend
 from django.views.decorators.clickjacking import xframe_options_exempt
 from . import automation_views
+from .cloudflare_credentials import get_cloudflare_credentials
+from .credential_crypto import CredentialEncryptionError
 
 @login_required
 def machines(request):
@@ -70,14 +71,31 @@ def machine_detail(request, machine_name):
     
     machine.tunnels = machine.cf_tunnels if machine.cf_tunnels else []
 
-    # get the account's tunnel IDs
+    # Get account tunnel IDs from the staff-managed, encrypted integration settings.
     account_tunnels = []
     try:
-        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{settings.CLOUDFLARE_ACCOUNT_ID}/cfd_tunnel", headers={'Authorization': f'Bearer {settings.CLOUDFLARE_API_TOKEN}'}, timeout=settings.DEFAULT_TIMEOUT)
-        if resp.status_code == 200:
-            account_tunnels = [{'id': tunnel['id'], 'name': tunnel['name']} for tunnel in resp.json().get('result', [])]
-    except Exception as e:
-        account_tunnels = {'error': str(e)}
+        cloudflare = get_cloudflare_credentials()
+        if not cloudflare.get("account_id") or not cloudflare.get("api_token"):
+            account_tunnels = {
+                "error": "Cloudflare is not configured. Ask a staff member to add credentials in Settings → Cloudflare."
+            }
+        else:
+            resp = requests.get(
+                f"https://api.cloudflare.com/client/v4/accounts/{cloudflare['account_id']}/cfd_tunnel",
+                headers={"Authorization": f"Bearer {cloudflare['api_token']}"},
+                timeout=settings.DEFAULT_TIMEOUT,
+            )
+            if resp.status_code == 200:
+                account_tunnels = [
+                    {"id": tunnel["id"], "name": tunnel["name"]}
+                    for tunnel in resp.json().get("result", [])
+                ]
+            else:
+                account_tunnels = {"error": f"Cloudflare returned HTTP {resp.status_code}."}
+    except CredentialEncryptionError as error:
+        account_tunnels = {"error": str(error)}
+    except Exception as error:
+        account_tunnels = {"error": str(error)}
 
     proxy_enabled = settings.PROXY_HOSTPORT is not None and len(settings.PROXY_HOSTPORT) > 0
     return render(request, 'machine_detail.html', {'machine': machine, 'account_tunnels': account_tunnels, 'proxy_enabled': proxy_enabled})

@@ -8,6 +8,7 @@ from . import k3
 from .credential_crypto import (
     CredentialEncryptionError,
     decrypt_credentials,
+    encryption_key_configured,
     encrypt_credentials,
 )
 from .models import KubernetesClusterSettings
@@ -130,9 +131,7 @@ def kubernetes_settings(request):
         {
             "api_server": api_server,
             "credentials_configured": bool(saved_credentials),
-            "encryption_key_configured": bool(
-                os.environ.get("KUBERNETES_CREDENTIALS_ENCRYPTION_KEY", "").strip()
-            ),
+            "encryption_key_configured": encryption_key_configured(),
             "error_message": error_message,
             "success_message": success_message,
         },

@@ -7,7 +7,11 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import Deployment, KubernetesClusterSettings
+from .models import (
+    CloudflareAccountSettings,
+    Deployment,
+    KubernetesClusterSettings,
+)
 from .deployment_sync import sync_deployment_records
 from .credential_crypto import decrypt_credentials
 from . import k3
@@ -106,7 +110,7 @@ class KubernetesSettingsTests(TestCase):
     @patch("console.kubernetes_views.k3.configure")
     def test_settings_save_encrypts_credentials_and_does_not_render_them(self, configure):
         key = Fernet.generate_key().decode("ascii")
-        with patch.dict(os.environ, {"KUBERNETES_CREDENTIALS_ENCRYPTION_KEY": key}):
+        with patch.dict(os.environ, {"CONSOLE_CREDENTIALS_ENCRYPTION_KEY": key}):
             response = self.client.post(
                 reverse("kubernetes_settings"),
                 {
@@ -159,3 +163,56 @@ class KubernetesSettingsTests(TestCase):
             auth_settings["BearerToken"]["value"],
             "Bearer test-token",
         )
+
+
+class CloudflareSettingsTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="cloudflare-admin",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(self.user)
+
+    def test_settings_save_encrypts_token_and_never_renders_it(self):
+        key = Fernet.generate_key().decode("ascii")
+        token = "sensitive-cloudflare-token"
+        with patch.dict(os.environ, {"CONSOLE_CREDENTIALS_ENCRYPTION_KEY": key}):
+            response = self.client.post(
+                reverse("cloudflare_settings"),
+                {
+                    "action": "save",
+                    "account_id": "abc123",
+                    "api_token": token,
+                },
+            )
+            saved = CloudflareAccountSettings.objects.get(pk=1)
+
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn(token, saved.encrypted_credentials)
+            self.assertEqual(
+                decrypt_credentials(saved.encrypted_credentials),
+                {"api_token": token},
+            )
+            self.assertNotContains(response, token)
+
+    @patch(
+        "console.cloudflare_views.requests.get",
+        return_value=SimpleNamespace(
+            ok=True,
+            json=lambda: {"success": True, "result": [{"id": "tunnel-1"}]},
+        ),
+    )
+    def test_connection_test_does_not_save_credentials(self, get):
+        response = self.client.post(
+            reverse("cloudflare_settings"),
+            {
+                "action": "test",
+                "account_id": "abc123",
+                "api_token": "temporary-token",
+            },
+        )
+
+        self.assertContains(response, "Found 1 tunnels.")
+        self.assertFalse(CloudflareAccountSettings.objects.exists())
+        get.assert_called_once()

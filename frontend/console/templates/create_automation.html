@@ -5,89 +5,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-4" />
+    <script src="{% static 'theme.js' %}?v=20261127-4" defer></script>
     <title>create an automation</title>
-    <style>
-      form {
-        max-width: 600px;
-        margin: 50px auto;
-        padding: 20px;
-        border: 1px solid #ccc;
-        border-radius: 8px;
-        background-color: #f9f9f9;
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-      }
-      fieldset {
-        border: 1px solid #ddd;
-        border-radius: 6px;
-        padding: 14px 16px;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-      }
-      legend {
-        font-family: "Playfair Display", serif;
-        font-weight: 700;
-        padding: 0 6px;
-      }
-      .field-row {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
-      }
-      .field-row label {
-        min-width: 120px;
-      }
-      .field-row input[type="text"],
-      .field-row input[type="number"],
-      .field-row input[type="datetime-local"],
-      .field-row select,
-      .field-row textarea {
-        flex: 1;
-        min-width: 180px;
-        padding: 6px 8px;
-        border: 1px solid #ccc;
-        border-radius: 4px;
-        font-family: inherit;
-      }
-      .field-row textarea {
-        resize: vertical;
-        min-height: 70px;
-      }
-      .sub-fields {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        margin-left: 2px;
-      }
-      .hidden {
-        display: none !important;
-      }
-      .checkbox-row {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        gap: 8px;
-      }
-      .checkbox-row input {
-        width: auto;
-      }
-      #condition_operator {
-        width: 1px;
-      }
-      #condition_variable_name_selection optgroup {
-        font-style: normal;
-      }
-    </style>
   </head>
-  <body>
-    <h1 style="text-align: center">create an automation</h1>
-
-    <form method="POST" action="{% url 'create_automation' %}" id="automation-form">
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow">
+      <a class="back-link" href="{% url 'index' %}">← Overview</a>
+      <header class="page-heading"><div><h1>Create automation</h1></div></header>
+    <form class="form-card" method="POST" action="{% url 'create_automation' %}" id="automation-form">
       {% csrf_token %}
 
       <h2 style="margin-bottom: 0">Trigger</h2>
@@ -196,10 +123,12 @@
         </div>
       </div>
 
-      <div style="text-align: center">
-        <button type="submit">Create Automation</button>
+      <div class="form-actions">
+        <button type="submit">Create automation</button>
+        <a class="button button-secondary" href="{% url 'index' %}">Cancel</a>
       </div>
     </form>
+    </main>
 
     <script>
       const machineNames = {{ machine_names }};

@@ -5,32 +5,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>login</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}" />
-    <style>
-      #loginForm {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        width: 35%;
-      }
-      #loginForm > input {
-        padding: 6px;
-        border-radius: 4px;
-        border: 1px solid #ccc;
-      }
-    </style>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-4" />
+    <script src="{% static 'theme.js' %}?v=20261127-4" defer></script>
   </head>
-  <body>
-    <body style="width: 75%; margin: auto; padding-top: 20px; padding-bottom: 20px">
-    <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 20px; border-bottom: 4px solid #ddd">
-      <h1>mechanical dinosaurs 🦕</h1>
-    </div>
-    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px;">
-      <h1>login</h1>
+  <body class="login-page">
+    <main class="login-shell">
+      <a class="console-brand login-brand" href="{% url 'login' %}">
+        <img class="brand-logo" src="{% static 'favicon.png' %}" alt="" /><span>mechanical dinosaurs</span>
+      </a>
+      <section class="login-card">
+      <h1>Sign in</h1>
       {% if error %}
-      <div class="error-flash">
-        <p>{{ error }}</p>
-      </div>
+      <div class="error-flash" role="alert">{{ error }}</div>
       {% endif %}
       <form id="loginForm" method="POST" action="{% url 'login' %}">
         {% csrf_token %}
@@ -39,8 +25,9 @@
         {% if request.GET.next %}
         <input type="hidden" name="next" value="{{ request.GET.next }}" />
         {% endif %}
-        <button type="submit">Login</button>
+        <button type="submit">Sign in</button>
       </form>
-    </div>
+      </section>
+    </main>
   </body>
 </html>

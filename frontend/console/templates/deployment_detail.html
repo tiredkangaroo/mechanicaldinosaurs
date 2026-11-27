@@ -3,301 +3,139 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>deployment {{ deployment.name }} on {{ deployment.namespace }}</title>
+    <title>{{ deployment.name }} · {{ deployment.namespace }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}" />
-    <style>
-      body {
-        color: #222;
-        line-height: 1.6;
-      }
-
-      h1 {
-        text-align: center;
-        margin-bottom: 40px;
-        font-weight: 400;
-        font-size: 2.2rem;
-      }
-
-      h1 span {
-        font-family: inherit;
-        font-weight: 700;
-      }
-
-      h2 {
-        padding-bottom: 8px;
-        margin-top: 40px;
-        margin-bottom: 20px;
-        font-size: 1.5rem;
-      }
-
-      h3 {
-        margin-top: 30px;
-        margin-bottom: 15px;
-        font-size: 1.2rem;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-      }
-
-      h4 {
-        margin-top: 20px;
-        margin-bottom: 10px;
-        font-size: 1rem;
-      }
-
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        margin-bottom: 20px;
-        font-size: 0.95rem;
-      }
-
-      th,
-      td {
-        padding: 10px 12px;
-        text-align: left;
-        vertical-align: top;
-      }
-      th {
-        background-color: #f5f5f5;
-        font-weight: 600;
-      }
-      tr:nth-child(even) {
-        background-color: #f9f9f9;
-      }
-
-      th {
-        font-family: inherit;
-        font-weight: 600;
-        color: #555;
-        width: 25%;
-      }
-
-      thead th {
-        color: #222;
-        font-weight: 700;
-      }
-
-      code,
-      pre {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        font-size: 0.85rem;
-        background-color: #f6f8fa;
-        padding: 2px 6px;
-        border-radius: 4px;
-        word-break: break-all;
-      }
-
-      pre {
-        padding: 12px;
-        white-space: pre-wrap;
-        margin: 10px 0;
-        line-height: 1.4;
-      }
-
-      button {
-        font-family: inherit;
-        font-size: 0.8rem;
-        border: none;
-        padding: 4px 8px;
-        border-radius: 4px;
-        cursor: pointer;
-        margin-left: 6px;
-        transition: background 0.1s ease;
-      }
-
-      p {
-        margin: 12px 0;
-      }
-
-      .container-block {
-        margin-bottom: 40px;
-        padding-bottom: 20px;
-        border: 4px solid black;
-        padding: 10px;
-      }
-    </style>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-4" />
+    <script src="{% static 'theme.js' %}?v=20261127-4" defer></script>
   </head>
-  <body>
-    <h1 style="margin-bottom: 0;">deployment <span>{{ deployment.name }}</span> on {{ deployment.namespace }}</h1>
-    <div style="display: flex; justify-content: center; align-items: center; gap: 9px">
-      <div class="status-indicator status-{{ deployment.status|lower }}"></div>
-      {{ deployment.status }}
-    </div>
-    <div style="display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 10px;">
-      {% if deployment.status == "Stopped" %}
-      <form method="POST" action="{% url 'start_deployment' deployment.namespace deployment.name %}">
-        {% csrf_token %}
-        <button>start</button>
-      </form>
-      {% else %}
-      <form method="POST" action="{% url 'stop_deployment' deployment.namespace deployment.name %}">
-          {% csrf_token %}
-          <button>stop</button>
-      </form>
-      {% endif %}
-      <form method="POST" action="{% url 'delete_deployment' deployment.namespace deployment.name %}">
-          {% csrf_token %}
-          <button>delete</button>
-      </form>
-    </div>
-    <div style="text-align: center; margin-top: 30px">
-        <b>created at:</b> {{ deployment.created_at }}
-    </div>
-    <div style="display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 6px;">
-      <b>replicas (ready/desired):</b> {{ deployment.replicas_ready }} / {{ deployment.replicas_desired }}</b>
-    </div>
-    <div style="text-align: center; margin-top: 6px">
-        <b>using strategy:</b> {{ deployment.strategy }}
-    </div>
-
-    {% if service_ports %}
-    <h2 style="margin-bottom: 0;">exposed ports <a href="{% url 'tunnels' %}?highlight={{ deployment.name }}">(view network exposure)</a></h2>
-    {% for port in service_ports %}
-    <p style="margin: 0px 0px 8px 0px;">- <b>container port</b> {{ port.target_port }} <b>forwarded to</b> {{ port.port }}</p>
-    {% endfor %}
-    {% endif %}
-
-    {% if deployment.labels %}
-    <h2>Labels</h2>
-    <table>
-      {% for k, v in deployment.labels.items %}
-      <tr>
-        <th>{{ k }}</th>
-        <td>{{ v }}</td>
-      </tr>
-      {% endfor %}
-    </table>
-    {% endif %}
-
-    <h2>containers 📦</h2>
-    {% for container in containers %}
-    <div class="container-block">
-      <h3 style="margin-top: 0; margin-bottom: 0px;">
-        {{ container.name }}
-      </h3>
-      
-      <h4>image (pull policy: <span title="{% if container.image_pull_policy == 'IfNotPresent' %}only pulls image from remote if it's not present locally{% elif container.image_pull_policy == 'Always' %}always pulls image from remote{% else %}never pulls image from remote{% endif %}">{{ container.image_pull_policy }}</span>)</h4>
-      <code>
-        {{ container.image }}
-      </code>
-
-      {% if container.command %}
-      <h4>command</h4>
-      <code>
-        {{ container.command }}
-      </code>
-      {% endif %}
-
-      {% if container.ports %}
-      <h4>ports</h4>
-      {% for port in container.ports %}
-      {% if port.name %}
-      <p style="margin: 0;">- <b>{{ port.name }}: </b>{{ port.container_port }}/{{ port.protocol }}</p>
-      {% else %}
-      <p style="margin: 0;">- {{ port.container_port }}/{{ port.protocol }}</p>
-      {% endif %}
-      {% endfor %}
-      {% endif %}
-
-      
-      {% if container.resources.requests or container.resources.limits %}
-      <h4>resource requests</h4>
-        {% if container.resources.requests %}
-        {% for k, v in container.resources.requests.items %}
-        <p style="margin: 0;"><b>{{ k }}: </b>{{ v }}</p>
-        {% endfor %}
-        {% endif %}
-        {% if container.resources.limits %}
-        <h4>resource limits</h4>
-        {% for k, v in container.resources.limits.items %}
-        <p style="margin: 0;"><b>{{ k }}: </b>{{ v }}</p>
-        {% endfor %}
-        {% endif %}
-      {% endif %}
-
-      {% if container.volume_mounts %}
-      <h4>volume mounts</h4>
-      {% for mount in container.volume_mounts %}
-      <p style="margin: 0;">- <b>{{ mount.mount_path }}</b> ({{ mount.name }}, {{ mount.read_only|yesno:"read-only,read-write" }})</p>
-      {% endfor %}
-      {% endif %}
-
-      <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; margin-top: 15px;">
-        <h4 style="margin: 0;">environment variables:</h4>
-        {% if container.env %}
-        <button onclick="toggleSection('env-{{ forloop.counter }}', this)">show</button>
-        {% else %} none {% endif %}
-      </div>
-      {% if container.env %}
-      <div id="env-{{ forloop.counter }}" style="display: none; margin-top: 6px;">
-        <table>
-          {% for var, val in container.env.items %}
-          <tr>
-            <th>{{ var }}</th>
-            <td><code>{{ val }}</code></td>
-          </tr>
-          {% endfor %}
-        </table>
-      </div>
-      {% endif %}
-    </div>
-    {% endfor %}
-
-    <!-- note: make this a grid actually -->
-    <h2>Active Replica Pods</h2>
-    {% if pods %}
-    <div style="display: flex; flex-direction: row; gap: 10px;">
-        {% for pod in pods %}
-        <div style="background-color: var(--secondary-color); padding: 18px 24px;">
-          <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
-            <h2 style="margin: 0; color: var(--primary-color);">pod <code>{{ pod.name }}</code></h2>
-            <div class="status-indicator status-{{ pod.status|lower }}" title="{{ pod.status }}"></div>
-          </div>
-          <div style="margin-left: 8px; margin-top: 4px; display: flex; flex-direction: column; gap: 9px">
-            <p style="margin: 0;"><b>created at:</b> {{ pod.created_at }} UTC</p>
-            <p style="margin: 0;"><b>restarts:</b> {{ pod.restarts }}</p>
-            <p style="margin: 0;"><b>ip:</b> {{ pod.ip }}</p>
-            <p style="margin: 0;"><b>node:</b> {{ pod.node }}</p>
-            {% if pod.volumes %}
-            <p style="margin: 12px 0px 0px 0px;"><b>volumes:</b></p>
-            <ul style="margin: 0; padding-left: 20px;">
-              {% for volume in pod.volumes %}
-              <li>
-                <b>{{ volume.name }}</b>
-                {% if volume.persistent_volume_claim %}
-                (pvc: {{ volume.persistent_volume_claim.claim_name }})
-                {% endif %}
-              </li>
-              {% endfor %}
-            </ul>
-            {% endif %}
-          </div>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap">
+      <a class="back-link" href="{% url 'index' %}">← Overview</a>
+      <header class="page-heading">
+        <div><h1>{{ deployment.name }}</h1><p>Namespace: {{ deployment.namespace }}</p></div>
+        <div class="action-row">
+          <span class="status-line"><i class="status-indicator status-{{ deployment.status|lower }}"></i>{{ deployment.status }}</span>
+          {% if deployment.status == "Stopped" %}
+          <form method="POST" action="{% url 'start_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button>Start</button></form>
+          {% else %}
+          <form method="POST" action="{% url 'stop_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-secondary">Stop</button></form>
+          {% endif %}
+          <form method="POST" action="{% url 'delete_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-dangerous">Delete</button></form>
         </div>
+      </header>
+
+      <section class="page-grid">
+        <div class="panel">
+          <h2>Deployment</h2>
+          <dl class="detail-list">
+            <dt>Created</dt><dd>{{ deployment.created_at }}</dd>
+            <dt>Ready replicas</dt><dd>{{ deployment.replicas_ready }} / {{ deployment.replicas_desired }}</dd>
+            <dt>Strategy</dt><dd>{{ deployment.strategy }}</dd>
+          </dl>
+        </div>
+        {% if service_ports %}
+        <div class="panel">
+          <div class="page-section-heading">
+            <h2>Exposed ports</h2><a href="{% url 'tunnels' %}?highlight={{ deployment.name }}">Network view</a>
+          </div>
+          {% for port in service_ports %}
+          <div class="list-row"><span>Container port {{ port.target_port }}</span><span class="list-row-meta">Forwarded to {{ port.port }}</span></div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </section>
+
+      {% if deployment.labels %}
+      <section class="panel page-section">
+        <h2>Labels</h2>
+        <table><tbody>
+          {% for k, v in deployment.labels.items %}
+          <tr><th>{{ k }}</th><td>{{ v }}</td></tr>
+          {% endfor %}
+        </tbody></table>
+      </section>
+      {% endif %}
+
+      <section class="page-section">
+        <div class="page-section-heading"><h2>Containers</h2></div>
+        {% for container in containers %}
+        <article class="container-block">
+          <h3>{{ container.name }}</h3>
+          <dl class="detail-list">
+            <dt>Image</dt><dd><code>{{ container.image }}</code> <span class="list-row-meta">Pull policy: {{ container.image_pull_policy }}</span></dd>
+            {% if container.command %}<dt>Command</dt><dd><code>{{ container.command }}</code></dd>{% endif %}
+          </dl>
+          {% if container.ports %}
+          <h4>Ports</h4>
+          {% for port in container.ports %}
+          <p>{% if port.name %}<strong>{{ port.name }}: </strong>{% endif %}{{ port.container_port }}/{{ port.protocol }}</p>
+          {% endfor %}
+          {% endif %}
+          {% if container.resources.requests or container.resources.limits %}
+          {% if container.resources.requests %}
+          <h4>Resource requests</h4>
+          <dl class="detail-list">{% for k, v in container.resources.requests.items %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+          {% endif %}
+          {% if container.resources.limits %}
+          <h4>Resource limits</h4>
+          <dl class="detail-list">{% for k, v in container.resources.limits.items %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+          {% endif %}
+          {% endif %}
+          {% if container.volume_mounts %}
+          <h4>Volume mounts</h4>
+          {% for mount in container.volume_mounts %}
+          <p><strong>{{ mount.mount_path }}</strong> · {{ mount.name }} · {{ mount.read_only|yesno:"Read only,Read/write" }}</p>
+          {% endfor %}
+          {% endif %}
+          <div class="container-env-heading">
+            <h4>Environment variables</h4>
+            {% if container.env %}<button class="button-secondary" type="button" onclick="toggleSection('env-{{ forloop.counter }}', this)">Show</button>{% else %}<span class="list-row-meta">None</span>{% endif %}
+          </div>
+          {% if container.env %}
+          <div id="env-{{ forloop.counter }}" class="hidden">
+            <table><tbody>{% for var, val in container.env.items %}<tr><th>{{ var }}</th><td><code>{{ val }}</code></td></tr>{% endfor %}</tbody></table>
+          </div>
+          {% endif %}
+        </article>
         {% empty %}
-        <p>No active replica pods mapped to this deployment.</p>
+        <div class="panel list-row-meta">No containers found.</div>
         {% endfor %}
-    </div>
-    {% else %}
-    <p>No active replica pods mapped to this deployment.</p>
-    {% endif %}
+      </section>
 
-    <h2>logs</h2>
-    {% for pod in pods %}
-    <div style="padding: 5px 20px; border: 4px solid #000; margin-bottom: 20px;">
-      <h3>pod {{ pod.name }}</h3>
-      <iframe src="{% url 'pod_logs' deployment.namespace pod.name %}" style="width: 100%; height: 400px; border: 1px solid #ccc; border-radius: 4px;"></iframe>
-    </div>
-    {% endfor %}
+      <section class="panel page-section">
+        <h2>Replica pods</h2>
+        {% if pods %}
+        <div class="page-grid">
+          {% for pod in pods %}
+          <article class="pod-card">
+            <div class="page-section-heading"><h3>{{ pod.name }}</h3><span class="status-line"><i class="status-indicator status-{{ pod.status|lower }}"></i>{{ pod.status }}</span></div>
+            <dl class="detail-list">
+              <dt>Created</dt><dd>{{ pod.created_at }} UTC</dd>
+              <dt>Restarts</dt><dd>{{ pod.restarts }}</dd>
+              <dt>IP</dt><dd>{{ pod.ip }}</dd>
+              <dt>Node</dt><dd>{{ pod.node }}</dd>
+            </dl>
+            {% if pod.volumes %}<h4>Volumes</h4><ul>{% for volume in pod.volumes %}<li><strong>{{ volume.name }}</strong>{% if volume.persistent_volume_claim %} · PVC {{ volume.persistent_volume_claim.claim_name }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}<p class="list-row-meta">No active replica pods mapped to this deployment.</p>{% endif %}
+      </section>
 
-
+      <section class="page-section">
+        <div class="page-section-heading"><h2>Pod logs</h2></div>
+        {% for pod in pods %}
+        <article class="panel log-panel"><h3>{{ pod.name }}</h3><iframe title="Logs for {{ pod.name }}" src="{% url 'pod_logs' deployment.namespace pod.name %}"></iframe></article>
+        {% empty %}<p class="list-row-meta">No pod logs available.</p>{% endfor %}
+      </section>
+    </main>
     <script>
-      function toggleSection(id, btn) {
-        const el = document.getElementById(id);
-        const hidden = el.style.display === "none";
-        el.style.display = hidden ? "block" : "none";
-        btn.innerText = hidden ? "hide" : "show";
+      function toggleSection(id, button) {
+        const section = document.getElementById(id);
+        const willShow = section.classList.contains("hidden");
+        section.classList.toggle("hidden", !willShow);
+        button.innerText = willShow ? "Hide" : "Show";
       }
     </script>
   </body>

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cloudflare settings</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-5" />
+    <script src="{% static 'theme.js' %}?v=20261127-5" defer></script>
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow">
+      <a class="back-link" href="{% url 'index' %}">← Overview</a>
+      <header class="page-heading">
+        <div><h1>Cloudflare connection</h1><p>Credentials are encrypted before they are saved.</p></div>
+      </header>
+
+      {% if error_message %}<div class="error-flash" role="alert">{{ error_message }}</div>{% endif %}
+      {% if success_message %}<div class="notice notice-success" role="status">{{ success_message }}</div>{% endif %}
+      {% if credentials_configured %}
+      <p class="integration-state"><span class="status-pill status-running"><i></i>Token saved</span> The token is not shown here.</p>
+      {% else %}
+      <p class="integration-state"><span class="status-pill status-stopped"><i></i>Not connected</span></p>
+      {% endif %}
+      {% if not encryption_key_configured %}
+      <div class="error-flash" role="alert">
+        <code>CONSOLE_CREDENTIALS_ENCRYPTION_KEY</code> is not set. Configure it in the application environment before saving credentials.
+      </div>
+      {% endif %}
+
+      <form class="form-card" method="post">
+        {% csrf_token %}
+        <label class="form-group" for="account_id">Cloudflare account ID
+          <input type="text" id="account_id" name="account_id" value="{{ account_id }}" autocomplete="off" required />
+        </label>
+        <label class="form-group" for="api_token">API token
+          <input type="password" id="api_token" name="api_token" autocomplete="new-password"
+            placeholder="{% if credentials_configured %}Leave blank to keep the saved token{% else %}Paste a token with tunnel read and edit access{% endif %}" />
+          <small>Tokens are stored encrypted and never displayed after saving.</small>
+        </label>
+        <label class="checkbox-group">
+          <input type="checkbox" name="clear_saved_credentials" />
+          Clear the saved API token
+        </label>
+        <div class="form-actions">
+          <button type="submit" name="action" value="test" class="button-secondary">Test connection</button>
+          <button type="submit" name="action" value="save">Save settings</button>
+        </div>
+      </form>
+    </main>
+  </body>
+</html>

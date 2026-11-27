@@ -24,9 +24,9 @@ DEBUG=true SECRET_KEY=local-development-only .venv/bin/python manage.py createsu
 ```
 
 Start the UI with `./run-local.sh`, then visit <http://127.0.0.1:8000/>.
-Kubernetes access can be configured by a staff user at
-`/settings/kubernetes/`; credentials are encrypted in the database. Set
-`KUBERNETES_CREDENTIALS_ENCRYPTION_KEY` in the app environment first:
+Kubernetes and Cloudflare access can be configured by a staff user in the
+console settings; credentials are encrypted in the database. Set
+`CONSOLE_CREDENTIALS_ENCRYPTION_KEY` in the app environment first:
 
 ```sh
 .venv/bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'

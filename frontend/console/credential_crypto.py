@@ -7,6 +7,10 @@ class CredentialEncryptionError(Exception):
     pass
 
 
+def encryption_key_configured():
+    return bool(os.environ.get("CONSOLE_CREDENTIALS_ENCRYPTION_KEY", "").strip())
+
+
 def _fernet():
     try:
         from cryptography.fernet import Fernet
@@ -16,10 +20,10 @@ def _fernet():
             "with the same Python interpreter that runs the console."
         ) from error
 
-    key = os.environ.get("KUBERNETES_CREDENTIALS_ENCRYPTION_KEY", "").strip()
+    key = os.environ.get("CONSOLE_CREDENTIALS_ENCRYPTION_KEY", "").strip()
     if not key:
         raise CredentialEncryptionError(
-            "KUBERNETES_CREDENTIALS_ENCRYPTION_KEY is not configured."
+            "CONSOLE_CREDENTIALS_ENCRYPTION_KEY is not configured."
         )
 
     try:
@@ -51,8 +55,8 @@ def decrypt_credentials(encrypted_credentials):
         credentials = json.loads(payload.decode("utf-8"))
     except (InvalidToken, UnicodeEncodeError, ValueError) as error:
         raise CredentialEncryptionError(
-            "Saved Kubernetes credentials cannot be decrypted. Verify the "
-            "KUBERNETES_CREDENTIALS_ENCRYPTION_KEY used by this application."
+            "Saved credentials cannot be decrypted. Verify the "
+            "CONSOLE_CREDENTIALS_ENCRYPTION_KEY used by this application."
         ) from error
     if not isinstance(credentials, dict):
         raise CredentialEncryptionError("Saved Kubernetes credentials are invalid.")

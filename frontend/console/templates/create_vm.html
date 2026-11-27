@@ -3,96 +3,52 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Create VM · {{ machine_name }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}" />
-    <title>create a VM on {{ machine_name }}</title>
-    <style>
-      form {
-        max-width: 400px;
-        margin: 50px auto;
-        padding: 20px;
-        border: 1px solid #ccc;
-        border-radius: 8px;
-        background-color: #f9f9f9;
-        display: flex;
-        flex-direction: column;
-        gap: 20px;
-      }
-    </style>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-4" />
+    <script src="{% static 'theme.js' %}?v=20261127-4" defer></script>
   </head>
-  <body>
-    <h1 style="text-align: center">create a VM on {{ machine_name }}</h1>
-    <form
-      method="POST"
-      action="{% url 'create_vm' machine_name %}"
-      style="display: flex; flex-direction: column; align-items: center; gap: 16px; margin-top: 40px"
-    >
-      {% csrf_token %}
-      <div><label for="vm_name">VM Name:</label> <input type="text" id="vm_name" name="vm_name" required /></div>
-      <div style="display: flex; flex-direction: row; align-items: center; gap: 8px">
-        <label for="vm_image">Boot Image:</label>
-        <select id="vm_image" name="boot_file" required>
-          {% for image in boot_files %}
-          <option value="{{ image }}">{{ image }}</option>
-          {% endfor %}
-        </select>
-        <a href="{% url 'download_iso' machine_name %}" target="_blank">pull iso</a>
-      </div>
-      <div style="display: flex; flex-direction: row; align-items: center; gap: 8px">
-        <label for="vm_cpus">vCPUs:</label>
-        <p id="cpu_value" style="margin: 0">1</p>
-        <input
-          type="range"
-          id="vm_cpus"
-          name="vcpus"
-          min="1"
-          max="{{ max_cpus }}"
-          step="1"
-          value="1"
-          required
-          oninput="document.getElementById('cpu_value').textContent = this.value"
-        />
-      </div>
-      <div style="display: flex; flex-direction: row; align-items: center; gap: 8px">
-        <label for="vm_memory">Memory:</label>
-        <p id="memory_value" style="margin: 0">1024 MB</p>
-        <input
-          type="range"
-          id="vm_memory"
-          name="memory_mb"
-          min="256"
-          max="{{ max_memory_mb }}"
-          step="128"
-          value="1024"
-          required
-          oninput="document.getElementById('memory_value').textContent = this.value + ' MB'"
-        />
-      </div>
-    <div style="display: flex; flex-direction: row; align-items: center; gap: 8px">
-        <label for="vm_disk">Disk Size:</label>
-        <p id="disk_value" style="margin: 0">10 GB</p>
-        <input
-          type="range"
-          id="vm_disk"
-          name="disk_gb"
-          min="1"
-          max="{{ max_disk_gb }}"
-          step="1"
-          value="10"
-          required
-          oninput="document.getElementById('disk_value').textContent = this.value + ' GB'"
-        />
-      </div>
-      <div style="display: flex; flex-direction: row; align-items: center; gap: 8px">
-        <label for="vm_graphics">Graphics Type:</label>
-        <select id="vm_graphics" name="graphics_type" required>
-          <option value="vnc">vnc</option>
-          <option value="spice">spice</option>
-        </select>
-      </div>
-      <div><button type="submit" style="padding: 8px 15px">Create VM</button></div>
-
-    </div>
-    </form>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow">
+      <a class="back-link" href="{% url 'machine_detail' machine_name %}">← {{ machine_name }}</a>
+      <header class="page-heading"><div><h1>Create a virtual machine</h1><p>On {{ machine_name }}</p></div></header>
+      <form class="form-card" method="POST" action="{% url 'create_vm' machine_name %}">
+        {% csrf_token %}
+        <label class="form-group" for="vm_name">VM name
+          <input type="text" id="vm_name" name="vm_name" required autocomplete="off" />
+        </label>
+        <div class="form-group">
+          <label for="vm_image">Boot image</label>
+          <div class="field-row">
+            <select id="vm_image" name="boot_file" required>
+              {% for image in boot_files %}<option value="{{ image }}">{{ image }}</option>{% endfor %}
+            </select>
+            <a class="button button-secondary" href="{% url 'download_iso' machine_name %}" target="_blank" rel="noopener">Download image</a>
+          </div>
+        </div>
+        <label class="form-group" for="vm_cpus">vCPUs <output id="cpu_value">1</output>
+          <input type="range" id="vm_cpus" name="vcpus" min="1" max="{{ max_cpus }}" step="1" value="1" required
+            oninput="document.getElementById('cpu_value').textContent = this.value" />
+        </label>
+        <label class="form-group" for="vm_memory">Memory <output id="memory_value">1024 MB</output>
+          <input type="range" id="vm_memory" name="memory_mb" min="256" max="{{ max_memory_mb }}" step="128" value="1024" required
+            oninput="document.getElementById('memory_value').textContent = this.value + ' MB'" />
+        </label>
+        <label class="form-group" for="vm_disk">Disk <output id="disk_value">10 GB</output>
+          <input type="range" id="vm_disk" name="disk_gb" min="1" max="{{ max_disk_gb }}" step="1" value="10" required
+            oninput="document.getElementById('disk_value').textContent = this.value + ' GB'" />
+        </label>
+        <label class="form-group" for="vm_graphics">Graphics
+          <select id="vm_graphics" name="graphics_type" required>
+            <option value="vnc">VNC</option><option value="spice">SPICE</option>
+          </select>
+        </label>
+        <div class="form-actions">
+          <button type="submit">Create VM</button>
+          <a class="button button-secondary" href="{% url 'machine_detail' machine_name %}">Cancel</a>
+        </div>
+      </form>
+    </main>
   </body>
 </html>

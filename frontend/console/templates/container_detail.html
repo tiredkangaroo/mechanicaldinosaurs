@@ -3,164 +3,80 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>container {{ container.Name|slice:"1:" }} on {{ machine.name }}</title>
+    <title>Container {{ container.Name|slice:"1:" }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}" />
-    <style>
-      #container-info {
-        margin-top: 1.5rem;
-        text-align: left;
-        max-width: 6000px;
-        display: inline-block;
-      }
-      #container-info p {
-        margin: 6px 0;
-        font-size: 0.95rem;
-      }
-      #container-info b {
-        display: inline-block;
-        width: 120px;
-      }
-      .env-table {
-        margin-top: 10px;
-        border-collapse: collapse;
-        font-family: monospace;
-        font-size: 0.9rem;
-      }
-      .env-table td {
-        padding: 4px 0;
-        word-break: break-all;
-      }
-      .hidden {
-        display: none !important;
-      }
-      #container-actions {
-        display: flex;
-        flex-direction: row;
-        gap: 12px;
-        justify-content: center;
-        align-items: center;
-        margin-top: 1rem;
-      }
-      #container-actions button {
-        padding: 0.45rem 1.2rem;
-      }
-    </style>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-4" />
+    <script src="{% static 'theme.js' %}?v=20261127-4" defer></script>
   </head>
-  <body>
-    <button onclick="history.back()" style="padding: 0.3rem 1rem; margin-bottom: 1rem">back</button>
-
-    <h1 style="text-align: center; font-weight: normal">
-      Container <b>{{ container.Name|slice:"1:" }}</b> on <b>{{ machine.name }}</b>
-    </h1>
-
-    <div style="display: flex; justify-content: center; align-items: center; gap: 9px">
-      <div class="status-indicator status-{{ container.State.Status }}"></div>
-      {{ container.State.Status }}
-    </div>
-    <div id="container-actions">
-      {% if container.State.Status == 'running' %}
-      <form method="post" action="{% url 'container_stop' machine.name container.Id %}">
-        {% csrf_token %}
-        <button type="submit">stop</button>
-      </form>
-      {% else %}
-      <form method="post" action="{% url 'container_start' machine.name container.Id %}">
-        {% csrf_token %}
-        <button type="submit">start</button>
-      </form>
-      {% endif %}
-      <form method="post" action="{% url 'container_remove' machine.name container.Id %}">
-        {% csrf_token %}
-        <button type="submit" style="background-color: red; color: white">delete</button>
-      </form>
-    </div>
-
-    <div style="display: flex; flex-direction: column; align-items: center; text-align: center">
-      <div id="container-info">
-        <p><b>image:</b> {{ container.Config.Image }}</p>
-        <p><b>created:</b> {{ container.created_human }}</p>
-        <p><b>command:</b> {{ container.Path }} {% for arg in container.Args %}{{ arg }} {% endfor %}</p>
-
-        {% if container.compose_svc %}
-        <p><b>compose service:</b> {{ container.compose_svc }}</p>
-        {% endif %} {% for net_name, net_info in container.NetworkSettings.Networks.items %}
-        <p><b>network:</b> {{ net_name }}</p>
-        <p><b>ip Address:</b> {{ net_info.IPAddress }}</p>
-        {% endfor %}
-
-        <p>
-          <b>Port Mapping:</b>
-          {% for port, host_list in container.NetworkSettings.Ports.items %}
-          <!-- weird ah formatter i must add comment here -->
-          {% for host in host_list %} {{ host.HostPort }} &rarr; {{ port }} | {% empty %} {{ port }} (Unbound)
-          <!-- another one - dj khaled -->
-          {% endfor%} {% endfor %}
-        </p>
-        <p><b>Restarts:</b> {{ container.RestartCount }}</p>
-      </div>
-    </div>
-
-    <div style="display: flex; align-items: center; gap: 9px; margin: 0">
-      <h2>environment variables</h2>
-      <button id="toggle-env-btn" onclick="toggleEnvironmentVariables()" style="padding: 0.3rem 1rem">show</button>
-    </div>
-
-    <div id="env-table-wrapper" class="hidden">
-      {% if container.Config.Env %}
-      <table class="env-table">
-        <tbody>
-          {% for var in container.Config.Env %}
-          <tr>
-            <td class="env-data">{{ var }}</td>
-          </tr>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap">
+      <a class="back-link" href="{% url 'machine_detail' machine.name %}">← {{ machine.name }}</a>
+      <header class="detail-hero">
+        <div class="detail-identity"><div><h1>Container {{ container.Name|slice:"1:" }}</h1><p>On {{ machine.name }}</p></div></div>
+        <span class="status-line"><i class="status-indicator status-{{ container.State.Status }}"></i>{{ container.State.Status }}</span>
+      </header>
+      <section class="panel">
+        <div class="action-row" id="container-actions">
+          {% if container.State.Status == 'running' %}
+          <form method="post" action="{% url 'container_stop' machine.name container.Id %}">{% csrf_token %}<button>Stop</button></form>
+          {% else %}
+          <form method="post" action="{% url 'container_start' machine.name container.Id %}">{% csrf_token %}<button>Start</button></form>
+          {% endif %}
+          <form method="post" action="{% url 'container_remove' machine.name container.Id %}">{% csrf_token %}<button class="button-dangerous">Delete</button></form>
+        </div>
+      </section>
+      <section class="panel">
+        <h2>Container details</h2>
+        <dl class="detail-list">
+          <dt>Image</dt><dd>{{ container.Config.Image }}</dd>
+          <dt>Created</dt><dd>{{ container.created_human }}</dd>
+          <dt>Command</dt><dd>{{ container.Path }} {% for arg in container.Args %}{{ arg }} {% endfor %}</dd>
+          {% if container.compose_svc %}<dt>Compose service</dt><dd>{{ container.compose_svc }}</dd>{% endif %}
+          {% for net_name, net_info in container.NetworkSettings.Networks.items %}
+          <dt>Network</dt><dd>{{ net_name }}</dd><dt>IP address</dt><dd>{{ net_info.IPAddress }}</dd>
           {% endfor %}
-        </tbody>
-      </table>
-      {% else %}
-      <p style="margin: 5px 0 0 0; font-style: italic">No environment variables found.</p>
-      {% endif %}
-    </div>
-
-    <div id="log-section" style="margin-top: 1.5rem">
-      <div style="display: flex; flex-direction: row; align-items: center; gap: 9px; margin-bottom: 5px">
-        <h2>logs</h2>
-        <span>status: <span id="logs-status">loading...</span></span>
-        <button onclick="streamLogs('{{ container.Id }}')">refresh</button>
-      </div>
-      <pre id="log-output" style="background-color: #f0f0f0; padding: 1rem; max-height: 400px; overflow-y: auto"></pre>
-    </div>
-
+          <dt>Port mapping</dt>
+          <dd>{% for port, host_list in container.NetworkSettings.Ports.items %}{% for host in host_list %}{{ host.HostPort }} → {{ port }}{% empty %}{{ port }} (unbound){% endfor %}{% endfor %}</dd>
+          <dt>Restarts</dt><dd>{{ container.RestartCount }}</dd>
+        </dl>
+      </section>
+      <section class="panel">
+        <div class="page-section-heading">
+          <h2>Environment variables</h2><button class="button-secondary" id="toggle-env-btn" onclick="toggleEnvironmentVariables()">Show</button>
+        </div>
+        <div id="env-table-wrapper" class="hidden">
+          {% if container.Config.Env %}
+          <table class="env-table"><tbody>{% for var in container.Config.Env %}<tr><td>{{ var }}</td></tr>{% endfor %}</tbody></table>
+          {% else %}<p class="list-row-meta">No environment variables found.</p>{% endif %}
+        </div>
+      </section>
+      <section class="panel">
+        <div class="page-section-heading"><h2>Logs</h2><span class="list-row-meta">Status: <span id="logs-status">Loading…</span></span><button class="button-secondary" onclick="streamLogs('{{ container.Id }}')">Refresh</button></div>
+        <pre id="log-output" class="log-output"></pre>
+      </section>
+    </main>
     <script>
       function toggleEnvironmentVariables() {
         const wrapper = document.getElementById("env-table-wrapper");
         const button = document.getElementById("toggle-env-btn");
-
-        if (wrapper.classList.contains("hidden")) {
-          wrapper.classList.remove("hidden");
-          button.textContent = "hide";
-        } else {
-          wrapper.classList.add("hidden");
-          button.textContent = "show";
-        }
+        const isHidden = wrapper.classList.contains("hidden");
+        wrapper.classList.toggle("hidden", !isHidden);
+        button.textContent = isHidden ? "Hide" : "Show";
       }
-
       async function streamLogs(containerID) {
         document.getElementById("log-output").innerText = "";
-        document.getElementById("logs-status").innerText = "loading...";
+        document.getElementById("logs-status").innerText = "Loading…";
         const response = await fetch(`{% url 'stream_container_logs' machine.name container.Id %}`);
         const reader = response.body.getReader();
         const decoder = new TextDecoder("utf-8");
-
-        document.getElementById("logs-status").innerText = "live";
+        document.getElementById("logs-status").innerText = "Live";
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
-
-          const chunk = decoder.decode(value, { stream: true });
-          document.getElementById("log-output").innerText += chunk;
+          document.getElementById("log-output").innerText += decoder.decode(value, { stream: true });
         }
-        document.getElementById("logs-status").innerText = "disconnected";
+        document.getElementById("logs-status").innerText = "Disconnected";
       }
       streamLogs("{{ container.Id }}");
     </script>

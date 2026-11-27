@@ -4,132 +4,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>make a deployment</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}" />
-    <style>
-      :root {
-        --card-bg: #ffffff;
-        --text-color: #2c2520;
-        --border-color: #e2ded5;
-        --accent-color: #6d5000;
-      }
-
-      body {
-        color: var(--text-color);
-        margin: 0;
-        padding: 40px 20px;
-        display: flex;
-        justify-content: center;
-      }
-
-      .container {
-        width: 100%;
-        max-width: 650px;
-        background: var(--card-bg);
-        padding: 30px;
-        border-radius: 8px;
-      }
-
-      h2 {
-        margin-top: 0;
-        margin-bottom: 24px;
-        padding-bottom: 10px;
-        color: var(--accent-color);
-      }
-
-      .form-group {
-        margin-bottom: 20px;
-        display: flex;
-        flex-direction: column;
-      }
-
-      .form-row {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 16px;
-      }
-
-      label {
-        font-size: 0.9rem;
-        margin-bottom: 6px;
-        font-weight: bold;
-      }
-
-      input[type="text"],
-      input[type="number"] {
-        padding: 10px;
-        border: 1px solid var(--border-color);
-        border-radius: 4px;
-        font-family: inherit;
-        font-size: 0.95rem;
-        background-color: #fdfdfd;
-      }
-
-      input:focus {
-        outline: none;
-        border-color: var(--accent-color);
-        background-color: #fff;
-      }
-
-      .help-text {
-        font-size: 0.8rem;
-        color: #666;
-        margin-top: 4px;
-      }
-
-      .checkbox-group {
-        display: flex;
-        flex-direction: row;
-        align-items: center;
-        gap: 10px;
-        /* margin: 25px 0; */
-      }
-
-      .checkbox-group input {
-        width: 18px;
-        height: 18px;
-        cursor: pointer;
-      }
-
-      button[type="submit"] {
-        width: 100%;
-        padding: 12px;
-        font-size: 1rem;
-        margin-top: 10px;
-        transition: background-color 0.2s ease;
-      }
-
-      fieldset {
-        border: 1px solid var(--border-color);
-        border-radius: 6px;
-        padding: 16px;
-        margin-bottom: 20px;
-        background-color: #fafafa;
-      }
-
-      legend {
-        font-family: "Playfair Display", serif;
-        font-weight: 700;
-        padding: 0 8px;
-        font-size: 0.95rem;
-        color: var(--accent-color);
-      }
-
-      select {
-        padding: 10px;
-        border: 1px solid var(--border-color);
-        border-radius: 4px;
-        font-family: inherit;
-        font-size: 0.95rem;
-        background-color: #fdfdfd;
-      }
-    </style>
+    <title>New deployment</title>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-4" />
+    <script src="{% static 'theme.js' %}?v=20261127-4" defer></script>
   </head>
-  <body>
-    <div class="container">
-      <h2>deploy</h2>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow">
+      <a class="back-link" href="{% url 'index' %}">← Overview</a>
+      <header class="page-heading"><div><h1>New deployment</h1></div></header>
 
-      <form method="POST">
+      <form class="form-card" method="POST">
         {% csrf_token %}
 
         <!-- Core Metadata -->
@@ -229,8 +114,8 @@
           <label for="expose_externally">Set up a Service to Expose Internal Ports</label>
         </div>
 
-        <button type="submit">Deploy to Cluster</button>
+        <button type="submit">Deploy</button>
       </form>
-    </div>
+    </main>
   </body>
 </html>

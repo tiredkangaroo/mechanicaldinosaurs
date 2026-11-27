@@ -52,6 +52,16 @@ class KubernetesClusterSettings(models.Model):
         return f"Kubernetes control plane at {self.api_server}"
 
 
+class CloudflareAccountSettings(models.Model):
+    """Single Cloudflare account used for tunnel and ingress lookups."""
+    account_id = models.CharField(max_length=128)
+    encrypted_credentials = models.TextField(blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Cloudflare account {self.account_id}"
+
+
 # going with json bc easier
 class Automation(models.Model):
     automation_id = models.CharField(max_length=36, primary_key=True)
