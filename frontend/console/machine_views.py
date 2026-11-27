@@ -1,4 +1,7 @@
 from django.shortcuts import render, HttpResponse, redirect, reverse
+from django.http import JsonResponse
+from django.template.loader import render_to_string
+from django.views.decorators.cache import never_cache
 from django.http import StreamingHttpResponse
 from .models import Machine, ProxySession
 import requests, math, uuid, socket
@@ -13,6 +16,7 @@ from django.views.decorators.clickjacking import xframe_options_exempt
 from . import automation_views
 from .cloudflare_credentials import get_cloudflare_credentials
 from .credential_crypto import CredentialEncryptionError
+from concurrent.futures import ThreadPoolExecutor
 
 @login_required
 def machines(request):
@@ -33,72 +37,141 @@ def add_machine(request):
 
 @login_required
 def machine_detail(request, machine_name):
-    machine = None
     try:
         machine = Machine.objects.get(name=machine_name)
     except Machine.DoesNotExist:
         return HttpResponse("Machine not found", status=404)
-    try:
-        machine.info = requests.get(f'http://{machine.hostport}/api/info', headers={'Authorization': f'Bearer {machine.secret_key}'}, timeout=settings.DEFAULT_TIMEOUT).json()
-        machine.info['uptime'] = format_seconds(machine.info.get('uptime', 0))
-        machine.info['memory_util'] = f"{( float(machine.info.get('memory_used', 0)) / float(machine.info.get('memory', 1))) * 100:.2f}%"
-        machine.info['storage_util'] = f"{(float(machine.info.get('storage_used', 0)) / float(machine.info.get('storage_capacity', 1))) * 100:.2f}%"
-        machine.info['memory_used'] = format_bytes(machine.info.get('memory_used', 0))
-        machine.info['memory'] = format_bytes(machine.info.get('memory', 0))
-        machine.info['storage_used'] = format_bytes(machine.info.get('storage_used', 0))
-        machine.info['storage_capacity'] = format_bytes(machine.info.get('storage_capacity', 0))
-    except Exception as e:
-        machine.info = {'error': str(e)}
-    
-    try:
-        resp = requests.get(f"http://{machine.hostport}/api/vms/available", headers={'Authorization': f'Bearer {machine.secret_key}'}, timeout=settings.DEFAULT_TIMEOUT)
-        if resp.status_code == 503:
-            machine.vm_status = "not available ❌"
-        else:
-            machine.vm_status = "available ✅"
-            try:
-                machine.vms = requests.get(f"http://{machine.hostport}/api/vms/list", headers={'Authorization': f'Bearer {machine.secret_key}'}, timeout=settings.DEFAULT_TIMEOUT).json()
-            except Exception as e:
-                machine.vms = {'error': str(e)}
-    except Exception as e:
-        machine.vm_status = {'error': str(e)}
-
-    # active shell sessions
-    try:
-        machine.active_shell_sessions = ProxySession.objects.filter(machine=machine, proxy_url=f"http://{machine.hostport}/api/shell", claimed=True)
-    except Exception as e:
-        machine.active_shell_sessions = {'error': str(e)}
-    
     machine.tunnels = machine.cf_tunnels if machine.cf_tunnels else []
+    proxy_enabled = settings.PROXY_HOSTPORT is not None and len(settings.PROXY_HOSTPORT) > 0
+    return render(request, 'machine_detail.html', {
+        'machine': machine,
+        'proxy_enabled': proxy_enabled,
+        'data_url': reverse("machine_detail_data", kwargs={"machine_name": machine.name}),
+        'cache_key': f"machine:{request.user.pk}:{machine.pk}",
+    })
 
-    # Get account tunnel IDs from the staff-managed, encrypted integration settings.
-    account_tunnels = []
+
+@login_required
+@never_cache
+def machine_detail_data(request, machine_name):
     try:
+        machine = Machine.objects.get(name=machine_name)
+    except Machine.DoesNotExist:
+        return JsonResponse({"error": "Machine not found."}, status=404)
+
+    headers = {'Authorization': f'Bearer {machine.secret_key}'}
+
+    def get_info():
+        response = requests.get(
+            f"http://{machine.hostport}/api/info",
+            headers=headers,
+            timeout=settings.DEFAULT_TIMEOUT,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def get_vm_availability():
+        return requests.get(
+            f"http://{machine.hostport}/api/vms/available",
+            headers=headers,
+            timeout=settings.DEFAULT_TIMEOUT,
+        )
+
+    def get_account_tunnels():
         cloudflare = get_cloudflare_credentials()
         if not cloudflare.get("account_id") or not cloudflare.get("api_token"):
-            account_tunnels = {
+            return {
                 "error": "Cloudflare is not configured. Ask a staff member to add credentials in Linked APIs → Cloudflare."
             }
-        else:
-            resp = requests.get(
-                f"https://api.cloudflare.com/client/v4/accounts/{cloudflare['account_id']}/cfd_tunnel",
-                headers={"Authorization": f"Bearer {cloudflare['api_token']}"},
-                timeout=settings.DEFAULT_TIMEOUT,
-            )
-            if resp.status_code == 200:
-                account_tunnels = [
-                    {"id": tunnel["id"], "name": tunnel["name"]}
-                    for tunnel in resp.json().get("result", [])
-                ]
-            else:
-                account_tunnels = {"error": f"Cloudflare returned HTTP {resp.status_code}."}
-    except CredentialEncryptionError as error:
-        account_tunnels = {"error": str(error)}
+        response = requests.get(
+            f"https://api.cloudflare.com/client/v4/accounts/{cloudflare['account_id']}/cfd_tunnel",
+            headers={"Authorization": f"Bearer {cloudflare['api_token']}"},
+            timeout=settings.DEFAULT_TIMEOUT,
+        )
+        if response.status_code == 200:
+            return [
+                {"id": tunnel["id"], "name": tunnel["name"]}
+                for tunnel in response.json().get("result", [])
+            ]
+        return {"error": f"Cloudflare returned HTTP {response.status_code}."}
+
+    account_tunnels = []
+    try:
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            info_future = executor.submit(get_info)
+            availability_future = executor.submit(get_vm_availability)
+            tunnels_future = executor.submit(get_account_tunnels)
+
+            try:
+                info = info_future.result()
+                info["uptime"] = format_seconds(info.get("uptime", 0))
+                memory = float(info.get("memory", 1) or 1)
+                storage = float(info.get("storage_capacity", 1) or 1)
+                info["memory_util"] = f"{(float(info.get('memory_used', 0)) / memory) * 100:.2f}%"
+                info["storage_util"] = f"{(float(info.get('storage_used', 0)) / storage) * 100:.2f}%"
+                info["memory_used"] = format_bytes(info.get("memory_used", 0))
+                info["memory"] = format_bytes(info.get("memory", 0))
+                info["storage_used"] = format_bytes(info.get("storage_used", 0))
+                info["storage_capacity"] = format_bytes(info.get("storage_capacity", 0))
+            except Exception as error:
+                info = {"error": str(error)}
+
+            try:
+                availability = availability_future.result()
+                if availability.status_code == 503:
+                    vm_status = "not available ❌"
+                    vms = []
+                else:
+                    vm_status = "available ✅"
+                    try:
+                        response = requests.get(
+                            f"http://{machine.hostport}/api/vms/list",
+                            headers=headers,
+                            timeout=settings.DEFAULT_TIMEOUT,
+                        )
+                        response.raise_for_status()
+                        vms = response.json()
+                    except Exception as error:
+                        vms = {"error": str(error)}
+            except Exception as error:
+                vm_status = {"error": str(error)}
+                vms = []
+
+            try:
+                account_tunnels = tunnels_future.result()
+            except CredentialEncryptionError as error:
+                account_tunnels = {"error": str(error)}
+            except Exception as error:
+                account_tunnels = {"error": str(error)}
     except Exception as error:
+        info = {"error": str(error)}
+        vm_status = {"error": str(error)}
+        vms = []
         account_tunnels = {"error": str(error)}
 
-    proxy_enabled = settings.PROXY_HOSTPORT is not None and len(settings.PROXY_HOSTPORT) > 0
-    return render(request, 'machine_detail.html', {'machine': machine, 'account_tunnels': account_tunnels, 'proxy_enabled': proxy_enabled})
+    sessions = list(ProxySession.objects.filter(
+        machine=machine,
+        proxy_url=f"http://{machine.hostport}/api/shell",
+        claimed=True,
+    ))
+
+    context = {
+        "machine": machine,
+        "info": info,
+        "vm_status": vm_status,
+        "vms": vms,
+        "sessions": sessions,
+        "account_tunnels": account_tunnels,
+    }
+    return JsonResponse({
+        "status": render_to_string("partials/machine_status.html", context, request=request),
+        "info": render_to_string("partials/machine_info.html", context, request=request),
+        "vms": render_to_string("partials/machine_vms.html", context, request=request),
+        "sessions": render_to_string("partials/machine_sessions.html", context, request=request),
+        "account_tunnels": render_to_string(
+            "partials/machine_account_tunnels.html", context, request=request
+        ),
+    })
 
 @login_required
 def machine_delete(request, machine_name):

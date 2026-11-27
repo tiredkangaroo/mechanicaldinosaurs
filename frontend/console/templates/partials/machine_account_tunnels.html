@@ -1,0 +1,16 @@
+{% if account_tunnels.error %}
+<div class="error-flash" role="alert">{{ account_tunnels.error }}</div>
+{% else %}
+<form class="form-actions" method="POST" action="{% url 'add_tunnel' machine_name=machine.name %}"
+  onsubmit="document.getElementById('tunnel-name').value = document.getElementById('tunnel-select').selectedOptions[0].dataset.name">
+  {% csrf_token %}
+  <input type="hidden" name="name" value="" id="tunnel-name" />
+  <select name="tunnel_id" id="tunnel-select" required>
+    <option value="" disabled selected>Select a tunnel</option>
+    {% for tunnel in account_tunnels %}
+    <option value="{{ tunnel.id }}" data-name="{{ tunnel.name }}">{{ tunnel.name }} ({{ tunnel.id }})</option>
+    {% endfor %}
+  </select>
+  <button type="submit">Add tunnel</button>
+</form>
+{% endif %}

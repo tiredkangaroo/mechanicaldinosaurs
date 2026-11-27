@@ -1,16 +1,17 @@
-{% load id_filters static %}
+{% load static %}
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ machine.name }} · Machine</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-10" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-11" />
     <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
+    <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
-    <main class="page-wrap">
+    <main class="page-wrap" data-async-page data-endpoint="{{ data_url }}" data-cache-key="{{ cache_key }}">
       <a class="back-link" href="{% url 'index' %}">← Overview</a>
       <header class="detail-hero">
         <div class="detail-identity">
@@ -18,59 +19,28 @@
           <div><h1>{{ machine.name }}</h1><p>{{ machine.hostport }}</p></div>
         </div>
         <div class="action-row">
-          {% if machine.info.error %}<span class="status-pill status-unreachable"><i></i>Unreachable</span>
-          {% else %}<span class="status-pill status-reachable"><i></i>Reachable</span>{% endif %}
+          <span data-fragment="status" class="status-placeholder"><span class="skeleton skeleton-pill" aria-label="Loading machine status"></span></span>
           <form method="POST" action="{% url 'machine_delete' machine.name %}">
             {% csrf_token %}<button class="button-dangerous" type="submit">Delete machine</button>
           </form>
         </div>
       </header>
 
-      {% if machine.vm_status.error %}
-      <div class="error-flash"><strong>Could not get VM status</strong><div>{{ machine.vm_status.error }}</div></div>
-      {% endif %}
-      {% if machine.info.error %}
-      <div class="error-flash"><strong>Could not get machine information</strong><div>{{ machine.info.error }}</div></div>
-      {% else %}
-      <section class="panel">
-        <h2>System information</h2>
-        <div class="page-grid">
-          <dl class="detail-list">
-            <dt>Processor</dt><dd>{{ machine.info.cpu }}</dd>
-            <dt>Cores</dt><dd>{{ machine.info.cpu_num }}</dd>
-            <dt>Usage</dt><dd>{{ machine.info.cpu_usage|floatformat:2 }}%</dd>
-            <dt>Temperature</dt><dd>{{ machine.info.cpu_temp }}°C</dd>
-          </dl>
-          <dl class="detail-list">
-            <dt>Operating system</dt><dd>{{ machine.info.os }}</dd>
-            <dt>Uptime</dt><dd>{{ machine.info.uptime }}</dd>
-            <dt>Memory</dt><dd>{{ machine.info.memory_used }} / {{ machine.info.memory }} ({{ machine.info.memory_util }})</dd>
-            <dt>Storage</dt><dd>{{ machine.info.storage_used }} / {{ machine.info.storage_capacity }} ({{ machine.info.storage_util }})</dd>
-            {% if machine.info.has_battery %}<dt>Battery</dt><dd>{{ machine.info.battery }}</dd>{% endif %}
-          </dl>
-        </div>
-      </section>
-      {% endif %}
+      <div data-fragment="info" aria-live="polite">
+        <section class="panel" aria-label="Loading system information">
+          <h2>System information</h2>
+          <div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
+        </section>
+      </div>
 
       <section class="panel page-section">
         <div class="page-section-heading">
           <h2>Virtual machines</h2>
           <a class="button button-primary" href="{% url 'create_vm' machine_name=machine.name %}">Create VM</a>
         </div>
-        {% if machine.vms.error %}
-        <div class="error-flash">{{ machine.vms.error }}</div>
-        {% else %}
-        <div class="machine-vm-list">
-          {% for item in machine.vms %}
-          <a class="machine-vm-item" href="{% url 'vm_detail' machine_name=machine.name vm_name=item.config.name %}">
-            <img src="{% static 'vm-box.png' %}" alt="" />
-            <span><strong>{{ item.config.name }}</strong><small>{{ item.config.boot_file }}</small></span>
-          </a>
-          {% empty %}
-          <p class="list-row-meta">No virtual machines on this machine.</p>
-          {% endfor %}
+        <div data-fragment="vms" aria-live="polite">
+          <div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
         </div>
-        {% endif %}
       </section>
 
       {% if proxy_enabled %}
@@ -79,22 +49,9 @@
           <h2>Shell sessions</h2>
           <a class="button button-secondary" href="{% url 'shell' machine_name=machine.name %}" target="_blank" rel="noopener">Open shell</a>
         </div>
-        {% if machine.active_shell_sessions.error %}
-        <div class="error-flash">{{ machine.active_shell_sessions.error }}</div>
-        {% else %}
-        <div class="list-rows">
-          {% for item in machine.active_shell_sessions %}
-          <div class="list-row">
-            <div><strong>{{ item.session_id|short_id }}</strong><p class="list-row-meta">Claimed by {{ item.claimed_by }}</p></div>
-            <form method="POST" action="{% url 'kill_shell_session' machine_name=machine.name session_id=item.session_id %}">
-              {% csrf_token %}<button class="button-dangerous" type="submit">End session</button>
-            </form>
-          </div>
-          {% empty %}
-          <p class="list-row-meta">No active shell sessions.</p>
-          {% endfor %}
+        <div data-fragment="sessions" aria-live="polite">
+          <div class="skeleton-block"><span class="skeleton skeleton-line"></span></div>
         </div>
-        {% endif %}
       </section>
       {% endif %}
 
@@ -112,22 +69,9 @@
           <p class="list-row-meta">No tunnels associated with this machine.</p>
           {% endfor %}
         </div>
-        {% if account_tunnels.error %}
-        <div class="error-flash">{{ account_tunnels.error }}</div>
-        {% else %}
-        <form class="form-actions" method="POST" action="{% url 'add_tunnel' machine_name=machine.name %}"
-          onsubmit="document.getElementById('tunnel-name').value = document.getElementById('tunnel-select').selectedOptions[0].dataset.name">
-          {% csrf_token %}
-          <input type="hidden" name="name" value="" id="tunnel-name" />
-          <select name="tunnel_id" id="tunnel-select" required>
-            <option value="" disabled selected>Select a tunnel</option>
-            {% for tunnel in account_tunnels %}
-            <option value="{{ tunnel.id }}" data-name="{{ tunnel.name }}">{{ tunnel.name }} ({{ tunnel.id }})</option>
-            {% endfor %}
-          </select>
-          <button type="submit">Add tunnel</button>
-        </form>
-        {% endif %}
+        <div data-fragment="account_tunnels" aria-live="polite">
+          <div class="skeleton-block"><span class="skeleton skeleton-line"></span></div>
+        </div>
       </section>
     </main>
   </body>

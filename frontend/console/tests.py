@@ -99,6 +99,153 @@ class DeploymentSyncTests(TestCase):
         self.assertFalse(Deployment.objects.filter(name="api").exists())
 
 
+class AsyncConsolePageTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="async-console-user",
+            password="test-password",
+        )
+        self.client.force_login(self.user)
+
+    @patch("console.views.k3.configure")
+    @patch("console.views.requests.get")
+    def test_dashboard_shell_does_not_wait_for_machine_or_kubernetes_apis(
+        self, machine_request, configure_kubernetes
+    ):
+        Machine.objects.create(
+            name="slow-machine",
+            hostport="slow.example.net:8000",
+            secret_key="test-secret",
+        )
+
+        response = self.client.get(reverse("index"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-fragment="vms"')
+        self.assertContains(response, "Loading deployments")
+        machine_request.assert_not_called()
+        configure_kubernetes.assert_not_called()
+
+    @patch("console.machine_views.requests.get")
+    def test_machine_detail_shell_does_not_wait_for_machine_apis(self, machine_request):
+        machine = Machine.objects.create(
+            name="slow-machine",
+            hostport="slow.example.net:8000",
+            secret_key="test-secret",
+        )
+
+        response = self.client.get(
+            reverse("machine_detail", kwargs={"machine_name": machine.name})
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-fragment="info"')
+        self.assertContains(response, "Loading system information")
+        machine_request.assert_not_called()
+
+    @patch("console.machine_views.get_cloudflare_credentials", return_value={})
+    @patch("console.machine_views.requests.get")
+    def test_machine_data_endpoint_renders_machine_fragments(
+        self, machine_request, cloudflare_credentials
+    ):
+        machine = Machine.objects.create(
+            name="test-machine",
+            hostport="machine.example.net:8000",
+            secret_key="test-secret",
+        )
+
+        class FakeResponse:
+            status_code = 200
+
+            def __init__(self, payload=None, status_code=200):
+                self.payload = payload or {}
+                self.status_code = status_code
+
+            def json(self):
+                return self.payload
+
+            def raise_for_status(self):
+                return None
+
+        def get_machine_data(url, **kwargs):
+            if url.endswith("/api/info"):
+                return FakeResponse({
+                    "cpu": "Example CPU",
+                    "cpu_num": 4,
+                    "cpu_usage": 10,
+                    "cpu_temp": 42,
+                    "os": "Linux",
+                    "uptime": 60,
+                    "memory_used": 1024,
+                    "memory": 2048,
+                    "storage_used": 1024,
+                    "storage_capacity": 2048,
+                })
+            return FakeResponse(status_code=503)
+
+        machine_request.side_effect = get_machine_data
+        response = self.client.get(
+            reverse(
+                "machine_detail_data",
+                kwargs={"machine_name": machine.name},
+            )
+        )
+
+        self.assertEqual(response.status_code, 200)
+        fragments = response.json()
+        self.assertIn("Example CPU", fragments["info"])
+        self.assertIn("Virtualization is not available", fragments["vms"])
+        self.assertIn("No active shell sessions", fragments["sessions"])
+        self.assertIn("Cloudflare is not configured", fragments["account_tunnels"])
+
+    @patch("console.tunnels_views.k3.configure")
+    @patch("console.tunnels_views.requests.get")
+    def test_network_shell_shows_skeleton_without_loading_network_data(
+        self, network_request, configure_kubernetes
+    ):
+        response = self.client.get(reverse("tunnels"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-cache="off"')
+        self.assertContains(response, "Loading network routes")
+        network_request.assert_not_called()
+        configure_kubernetes.assert_not_called()
+
+    @patch("console.tunnels_views.k3.configure")
+    @patch("console.tunnels_views.requests.get")
+    @patch("console.tunnels_views.get_cloudflare_credentials", return_value={})
+    def test_network_data_endpoint_returns_cloudflare_setup_fragment(
+        self, cloudflare_credentials, network_request, configure_kubernetes
+    ):
+        response = self.client.get(reverse("tunnels_data"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Connect Cloudflare", response.json()["content"])
+        network_request.assert_not_called()
+        configure_kubernetes.assert_not_called()
+
+    @patch("console.views.k3.configure")
+    @patch(
+        "console.views.k3.kube_core_api.list_service_for_all_namespaces",
+        return_value=SimpleNamespace(items=[]),
+    )
+    @patch(
+        "console.views.k3.kube_app_api.list_deployment_for_all_namespaces",
+        return_value=SimpleNamespace(items=[]),
+    )
+    def test_overview_data_endpoint_returns_rendered_fragments(
+        self, list_deployments, list_services, configure_kubernetes
+    ):
+        response = self.client.get(reverse("index_data"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("machines", response.json())
+        self.assertIn("vms", response.json())
+        self.assertIn("deployments", response.json())
+        self.assertContains(response, "No machines yet")
+        self.assertEqual(response["Cache-Control"].split(",")[0], "max-age=0")
+
+
 class KubernetesSettingsTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(

@@ -7,6 +7,11 @@
     {% load static %}
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-10" />
     <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
+    <style>
+    code {
+        background-color: transparent;
+    }
+    </style>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -63,7 +68,8 @@
         <article class="container-block">
           <h3>{{ container.name }}</h3>
           <dl class="detail-list">
-            <dt>Image</dt><dd><code>{{ container.image }}</code> <span class="list-row-meta">Pull policy: {{ container.image_pull_policy }}</span></dd>
+            <dt>Image</dt><dd><code>{{ container.image }}</code></dd>
+            <dt>Pull Policy</dt><dd><code>{{ container.image_pull_policy }}</code></dd>
             {% if container.command %}<dt>Command</dt><dd><code>{{ container.command }}</code></dd>{% endif %}
           </dl>
           {% if container.ports %}

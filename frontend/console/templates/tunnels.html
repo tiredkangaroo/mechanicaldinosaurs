@@ -7,72 +7,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Machine Exposed Ports & Tunnels</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-10" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-12" />
     <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
+    <script src="{% static 'async-pages.js' %}?v=20261127-2" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
-    <main class="page-wrap">
+    <main class="page-wrap" data-async-page data-cache="off" data-endpoint="{{ data_url }}?highlight={{ highlight|urlencode }}">
       <header class="page-heading"><div><h1>Network exposure</h1><p>Ports, services, and public routes.</p></div></header>
-      {% for error in errors %}<div class="error-flash">{{ error }}</div>{% endfor %}
-      {% if not cloudflare_configured %}
-      <section class="panel">
-        <h2>Connect Cloudflare</h2>
-        <p class="list-row-meta">Save your account ID and API token to view tunnel routes and associate tunnels with machines.</p>
-        <a class="button button-primary" href="{% url 'linked_apis' %}?tab=cloudflare">Configure Cloudflare</a>
-      </section>
-      {% elif machine_exposed_port_services %}
-        {% for machine_name, ports_map in machine_exposed_port_services.items %}
-        <section class="network-machine">
-          <header class="network-machine-heading">
-            <h2 id="machine-{{ machine_name }}-title">{{ machine_name }}</h2>
-            <span>{{ machine_tunnels|get_item:machine_name|length }} tunnel{{ machine_tunnels|get_item:machine_name|length|pluralize }}</span>
-          </header>
-          <div class="route-list">
-            {% for port, details in ports_map.items %}
-            <article class="route-row {% if details.highlight %}is-highlighted{% endif %}">
-              <div class="route-port-cell">
-                <span class="route-label">Port</span>
-                {% if port %}<code class="route-port">{{ port }}</code>{% else %}<span class="route-port route-port-muted">Unassigned</span>{% endif %}
-              </div>
-              <div class="route-service">
-                <span class="route-label">Service</span>
-                <strong>{% if details.name %}{{ details.name }}{% else %}Unnamed service{% endif %}</strong>
-                <span class="route-context">
-                  {% if details.k3_deployment_name %}
-                  <span class="badge badge-k3s-deployment">Deployment</span>
-                  <a href="{% url 'deployment_detail' details.k3_namespace details.k3_deployment_name %}">{{ details.k3_deployment_name }}</a>
-                  {% elif details.k3_service_name %}
-                  <span class="badge badge-k3s-service">Service</span>{{ details.k3_service_name }}
-                  {% elif details.name %}Native process{% else %}Unclassified{% endif %}
-                </span>
-              </div>
-              <div class="route-ingress">
-                <span class="route-label">Public route</span>
-                {% if details.ingress_rule and details.ingress_rule.hostname %}
-                  {% if details.ingress_type == "https" or details.ingress_type == "http" %}
-                  <a class="route-host" href="{{ details.ingress_type }}://{{ details.ingress_rule.hostname }}" target="_blank" rel="noopener noreferrer">
-                    {{ details.ingress_type }}://{{ details.ingress_rule.hostname }}
-                  </a>
-                  {% else %}
-                  <code class="route-host">{{ details.ingress_type }}://{{ details.ingress_rule.hostname }}</code>
-                  {% endif %}
-                {% elif details.ingress_rule %}
-                <span class="route-private"><span class="badge badge-tunnel">Routed</span> Hostname unavailable</span>
-                {% else %}
-                <span class="route-private">Internal only</span>
-                {% endif %}
-              </div>
-            </article>
-            {% empty %}
-            <p class="empty-row">No exposed ports discovered on this machine.</p>
-            {% endfor %}
-          </div>
-        </section>
-        {% endfor %}
-      {% else %}
-      <section class="panel"><p class="list-row-meta">No active machine profiles or mapping data found.</p></section>
-      {% endif %}
+      <div data-fragment="content" aria-live="polite">
+        <div class="network-skeleton" aria-label="Loading network routes">
+          {% for placeholder in "123" %}
+          <section class="network-machine" aria-hidden="true">
+            <header class="network-machine-heading">
+              <span class="skeleton skeleton-line network-skeleton-heading"></span>
+              <span class="skeleton skeleton-detail"></span>
+            </header>
+            <div class="route-list">
+              {% for route in "12" %}
+              <article class="route-row network-skeleton-route">
+                <span class="skeleton skeleton-detail"></span>
+                <span class="skeleton skeleton-lines"></span>
+                <span class="skeleton skeleton-lines"></span>
+              </article>
+              {% endfor %}
+            </div>
+          </section>
+          {% endfor %}
+        </div>
+      </div>
     </main>
   </body>
 </html>

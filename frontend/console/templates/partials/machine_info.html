@@ -1,0 +1,22 @@
+{% if info.error %}
+<div class="error-flash" role="alert"><strong>Could not get machine information</strong><div>{{ info.error }}</div></div>
+{% else %}
+<section class="panel">
+  <h2>System information</h2>
+  <div class="page-grid">
+    <dl class="detail-list">
+      <dt>Processor</dt><dd>{{ info.cpu }}</dd>
+      <dt>Cores</dt><dd>{{ info.cpu_num }}</dd>
+      <dt>Usage</dt><dd>{{ info.cpu_usage|floatformat:2 }}%</dd>
+      <dt>Temperature</dt><dd>{{ info.cpu_temp }}°C</dd>
+    </dl>
+    <dl class="detail-list">
+      <dt>Operating system</dt><dd>{{ info.os }}</dd>
+      <dt>Uptime</dt><dd>{{ info.uptime }}</dd>
+      <dt>Memory</dt><dd>{{ info.memory_used }} / {{ info.memory }} ({{ info.memory_util }})</dd>
+      <dt>Storage</dt><dd>{{ info.storage_used }} / {{ info.storage_capacity }} ({{ info.storage_util }})</dd>
+      {% if info.has_battery %}<dt>Battery</dt><dd>{{ info.battery }}</dd>{% endif %}
+    </dl>
+  </div>
+</section>
+{% endif %}

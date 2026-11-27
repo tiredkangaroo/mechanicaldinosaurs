@@ -1,4 +1,7 @@
 from django.shortcuts import render, HttpResponse, redirect, reverse
+from django.http import JsonResponse
+from django.template.loader import render_to_string
+from django.views.decorators.cache import never_cache
 from .models import Machine
 from .deployment_sync import deployment_for_service
 import requests
@@ -7,10 +10,34 @@ from urllib.parse import urlparse
 from django.conf import settings
 from .cloudflare_credentials import get_cloudflare_credentials
 from .credential_crypto import CredentialEncryptionError
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-# note: more of these api calls need to be wrapped in try/except
 def tunnels(request):
-    k3.configure()
+    return render(request, "tunnels.html", {
+        "data_url": reverse("tunnels_data"),
+        "highlight": request.GET.get("highlight", ""),
+    })
+
+
+@never_cache
+def tunnels_data(request):
+    try:
+        context = _network_data_context(request)
+    except Exception as error:
+        context = {
+            "machine_exposed_port_services": {},
+            "machine_tunnels": {},
+            "errors": [str(error)],
+            "cloudflare_configured": True,
+        }
+    return JsonResponse({
+        "content": render_to_string(
+            "partials/network_content.html", context, request=request
+        )
+    })
+
+
+def _network_data_context(request):
     # this should connect the externally routed tunnel to the internal service (k3s deployment)
 
     highlight = request.GET.get("highlight")
@@ -19,22 +46,22 @@ def tunnels(request):
     try:
         cloudflare = get_cloudflare_credentials()
     except CredentialEncryptionError as error:
-        return render(request, "tunnels.html", {
+        return {
             "machine_exposed_port_services": {},
             "machine_tunnels": {},
             "errors": [str(error)],
             "cloudflare_configured": False,
-        })
+        }
 
     account_id = cloudflare.get("account_id")
     api_token = cloudflare.get("api_token")
     if not account_id or not api_token:
-        return render(request, "tunnels.html", {
+        return {
             "machine_exposed_port_services": {},
             "machine_tunnels": {},
             "errors": [],
             "cloudflare_configured": False,
-        })
+        }
 
     tunnel_ids = []
     try:
@@ -44,16 +71,14 @@ def tunnels(request):
         }, timeout=settings.DEFAULT_TIMEOUT)
         data = resp.json()
         if resp.status_code != 200:
-            return HttpResponse(f"error fetching tunnels: {data.get('errors', ['Unknown error'])}", status=500)
+            raise RuntimeError(f"error fetching tunnels: {data.get('errors', ['Unknown error'])}")
         if not data.get("success"):
-            return HttpResponse(f"error fetching tunnels: {data.get('errors', ['Unknown error'])}", status=500)
+            raise RuntimeError(f"error fetching tunnels: {data.get('errors', ['Unknown error'])}")
         tunnel_ids = [tunnel["id"] for tunnel in data.get("result", [])]
     except Exception as e:
-        return HttpResponse(f"error fetching tunnels: {str(e)}", status=500)
-    
-    tunnel_tokens = {} # tunnel token -> tunnel id
-    tunnel_ingress = {} # tunnel id -> list of ingress rules
-    for tunnel_id in tunnel_ids:
+        raise RuntimeError(f"error fetching tunnels: {str(e)}")
+
+    def fetch_tunnel_ingress(tunnel_id):
         resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/cfd_tunnel/{tunnel_id}/configurations", headers={
             "Authorization": f"Bearer {api_token}",
             "Content-Type": "application/json"
@@ -63,26 +88,25 @@ def tunnels(request):
             case 200:
                 result = data.get("result", {})
                 config = result.get("config", {})
-                tunnel_ingress[tunnel_id] = config.get("ingress", [])
+                return tunnel_id, config.get("ingress", [])
             case 404:
                 # configuration not found (not configured yet)
-                pass
+                return tunnel_id, []
             case _:
-                return HttpResponse(f"error fetching tunnel configuration for {tunnel_id}: {data.get('errors', ['Unknown error'])}", status=500)
+                raise RuntimeError(f"error fetching tunnel configuration for {tunnel_id}: {data.get('errors', ['Unknown error'])}")
 
-        resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/cfd_tunnel/{tunnel_id}/token", headers={
-            "Authorization": f"Bearer {api_token}",
-            "Content-Type": "application/json"
-        }, timeout=settings.DEFAULT_TIMEOUT)
-        data = resp.json()
-        match resp.status_code:
-            case 200:
-                result = data.get("result", "")
-                tunnel_tokens[result] = tunnel_id
-            case _:
-                return HttpResponse(f"error fetching tunnel token for {tunnel_id}: {data.get('errors', ['Unknown error'])}", status=500)
+    tunnel_ingress = {} # tunnel id -> list of ingress rules
+    if tunnel_ids:
+        with ThreadPoolExecutor(max_workers=min(12, len(tunnel_ids))) as executor:
+            futures = {
+                executor.submit(fetch_tunnel_ingress, tunnel_id): tunnel_id
+                for tunnel_id in tunnel_ids
+            }
+            for future in as_completed(futures):
+                tunnel_id, ingress = future.result()
+                tunnel_ingress[tunnel_id] = ingress
 
-    machines = Machine.objects.all()
+    machines = list(Machine.objects.all())
     machine_tunnels = {} # machine name -> list of tunnel ids
     errors = []
     for machine in machines:
@@ -100,40 +124,64 @@ def tunnels(request):
             if machine_name not in machine_tunnel_ingress:
                 machine_tunnel_ingress[machine_name] = []
             machine_tunnel_ingress[machine_name].extend(ingress_rules)
-    
-    machine_exposed_port_services = {} # machine name -> {port -> {name: name, k3_deployment_name: k3_deployment_name, k3_service_name: k3_service_name, ingress_rule: ingress_rule}}
-    for machine in machines:
-        port_service_map = {}
 
-        resp = None
-        print("getting ports-services for machine", machine.name)
+    k3_host = None
+    deployments = []
+    k3_services = []
+    if machines:
+        k3.configure()
+        k3_host = urlparse(k3.kube_core_api.api_client.configuration.host).hostname
+        if any(machine.hostport.split(":")[0] == k3_host for machine in machines):
+            deployments = k3.kube_app_api.list_deployment_for_all_namespaces(
+                watch=False
+            ).items
+            k3_services = k3.kube_core_api.list_service_for_all_namespaces(
+                watch=False
+            ).items
+
+    def fetch_machine_ports(machine):
         try:
             resp = requests.get(f"http://{machine.hostport}/api/ports-services", headers={"Authorization": f"Bearer {machine.secret_key}"}, timeout=settings.DEFAULT_TIMEOUT)
-        except Exception as e:
-            continue
-        
+        except requests.RequestException:
+            return machine, {}
+
         if resp.status_code != 200:
-            return HttpResponse(f"error fetching ports-services for machine {machine.name}: {resp.text}", status=500)
-        else:
-            for port, service in resp.json().items():
-                port_service_map[int(port)] = {
-                    "name": service,
-                    "k3_deployment_name": None,
-                    "k3_namespace": None,
-                    "k3_service_name": None,
-                    "ingress_rule": None, # filled in later
-                    "highlight": service == highlight and highlight is not None, # highlight if this is the deployment we're looking for
-                }
+            raise RuntimeError(
+                f"error fetching ports-services for machine {machine.name}: {resp.text}"
+            )
+        return machine, {
+            int(port): {
+                "name": service,
+                "k3_deployment_name": None,
+                "k3_namespace": None,
+                "k3_service_name": None,
+                "ingress_rule": None,
+                "highlight": service == highlight and highlight is not None,
+            }
+            for port, service in resp.json().items()
+        }
+
+    machine_ports = {}
+    if machines:
+        with ThreadPoolExecutor(max_workers=min(12, len(machines))) as executor:
+            futures = {
+                executor.submit(fetch_machine_ports, machine): machine
+                for machine in machines
+            }
+            for future in as_completed(futures):
+                machine, ports = future.result()
+                machine_ports[machine.pk] = ports
+
+    machine_exposed_port_services = {}
+    for machine in machines:
+        port_service_map = machine_ports.get(machine.pk, {})
         
 
         # see if this machine is the k3 machine (and also let these ports override)
         machine_host, _ = machine.hostport.split(":")
         k3_host = urlparse(k3.kube_core_api.api_client.configuration.host).hostname
         if machine_host == k3_host: # this is the k3 control node
-            deployments = k3.kube_app_api.list_deployment_for_all_namespaces(
-                watch=False
-            ).items
-            for svc in k3.kube_core_api.list_service_for_all_namespaces(watch=False).items:
+            for svc in k3_services:
                 for svc_port in svc.spec.ports:
                     deployment = deployment_for_service(svc, deployments)
                     k3_deployment_name = deployment.metadata.name if deployment else None
@@ -186,12 +234,12 @@ def tunnels(request):
     for machine_name, port_service_map in machine_exposed_port_services.items():
         machine_exposed_port_services[machine_name] = dict(sorted(port_service_map.items(), key=lambda item: item[0]))
 
-    return render(request, "tunnels.html", {
+    return {
         "machine_exposed_port_services": machine_exposed_port_services,
         "machine_tunnels": machine_tunnels,
         "errors": errors,
         "cloudflare_configured": True,
-    })    
+    }
 
 def add_tunnel(request, machine_name):
     if request.method == "POST":

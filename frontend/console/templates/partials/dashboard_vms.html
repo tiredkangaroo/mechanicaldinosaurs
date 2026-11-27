@@ -1,0 +1,13 @@
+{% load static %}
+{% for vm in vms %}
+<a class="resource-row vm-row" href="{% url 'vm_detail' vm.machine.name vm.config.name %}">
+  <span class="resource-icon resource-icon-asset"><img src="{% static 'vm-box.png' %}" alt="" /></span>
+  <span class="resource-name">
+    <strong>{{ vm.config.name }}</strong><small>{{ vm.machine.name }}</small>
+  </span>
+  <span class="resource-detail">{{ vm.config.boot_file }}</span>
+  <span class="status-pill status-{{ vm.status|lower }}"><i></i>{{ vm.status|default:"Unknown" }}</span>
+</a>
+{% empty %}
+<div class="empty-row">No virtual machines found.</div>
+{% endfor %}

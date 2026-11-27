@@ -13,6 +13,7 @@ from . import linked_apis_views
 
 urlpatterns = [
     path('', views.index, name='index'),
+    path('data/overview/', views.index_data, name='index_data'),
     
     path('login/', auth_views.login_view, name='login'),
     path('logout/', auth_views.logout_view, name='logout'),
@@ -24,6 +25,7 @@ urlpatterns = [
     path('machine/add/', machine_views.add_machine, name='add_machine'),
     # perhaps find some way to invalidate "add" being the name of a machine lol
     path('machine/<str:machine_name>/', machine_views.machine_detail, name='machine_detail'),
+    path('machine/<str:machine_name>/data/', machine_views.machine_detail_data, name='machine_detail_data'),
     path('machine/<str:machine_name>/delete/', machine_views.machine_delete, name='machine_delete'),
 
     path("machine/<str:machine_name>/vms/create", vm_views.create_vm, name="create_vm"),
@@ -54,6 +56,7 @@ urlpatterns = [
     path('automations/<str:automation_id>/clear-error-logs', automation_views.clear_automation_error_logs, name='clear_automation_error_logs'),
 
     path('tunnels/', tunnels_views.tunnels, name='tunnels'),
+    path('tunnels/data/', tunnels_views.tunnels_data, name='tunnels_data'),
     path('machine/<str:machine_name>/tunnels/add-tunnel/', tunnels_views.add_tunnel, name='add_tunnel'),
     path('machine/<str:machine_name>/tunnels/<str:tunnel_id>/remove', tunnels_views.remove_tunnel, name='remove_tunnel'),
 ]

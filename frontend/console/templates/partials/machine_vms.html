@@ -1,0 +1,19 @@
+{% load static %}
+{% if vm_status.error %}
+<div class="error-flash" role="alert"><strong>Could not get VM status</strong><div>{{ vm_status.error }}</div></div>
+{% elif vm_status == "not available ❌" %}
+<p class="list-row-meta">Virtualization is not available on this machine.</p>
+{% elif vms.error %}
+<div class="error-flash" role="alert">{{ vms.error }}</div>
+{% else %}
+<div class="machine-vm-list">
+  {% for item in vms %}
+  <a class="machine-vm-item" href="{% url 'vm_detail' machine_name=machine.name vm_name=item.config.name %}">
+    <img src="{% static 'vm-box.png' %}" alt="" />
+    <span><strong>{{ item.config.name }}</strong><small>{{ item.config.boot_file }}</small></span>
+  </a>
+  {% empty %}
+  <p class="list-row-meta">No virtual machines on this machine.</p>
+  {% endfor %}
+</div>
+{% endif %}

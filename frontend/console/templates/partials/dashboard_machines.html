@@ -1,0 +1,12 @@
+{% load static %}
+{% for machine in machines %}
+<a class="resource-row machine-row" href="{% url 'machine_detail' machine.name %}">
+  <span class="resource-icon resource-icon-asset"><img src="{% static 'server.png' %}" alt="" /></span>
+  <span class="resource-name">
+    <strong>{{ machine.name }}</strong><small>{{ machine.hostport }}</small>
+  </span>
+  <span class="status-pill status-{{ machine.status|lower }}"><i></i>{{ machine.status|default:"Unknown" }}</span>
+</a>
+{% empty %}
+<div class="empty-row">No machines yet. <a href="{% url 'add_machine' %}">Add a machine</a></div>
+{% endfor %}

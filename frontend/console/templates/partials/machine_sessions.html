@@ -1,0 +1,13 @@
+{% load id_filters %}
+<div class="list-rows">
+  {% for item in sessions %}
+  <div class="list-row">
+    <div><strong>{{ item.session_id|short_id }}</strong><p class="list-row-meta">Claimed by {{ item.claimed_by }}</p></div>
+    <form method="POST" action="{% url 'kill_shell_session' machine_name=machine.name session_id=item.session_id %}">
+      {% csrf_token %}<button class="button-dangerous" type="submit">End session</button>
+    </form>
+  </div>
+  {% empty %}
+  <p class="list-row-meta">No active shell sessions.</p>
+  {% endfor %}
+</div>

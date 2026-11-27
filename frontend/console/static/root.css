@@ -146,6 +146,37 @@ tr:last-child th, tr:last-child td { border-bottom: 0; }
 .namespace-group > h3 { margin: 0; border-bottom: 1px solid var(--app-line); padding: 10px 20px; background: var(--app-surface-soft); color: var(--app-muted); font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
 .dashboard-footer { padding: 4px 0; color: var(--app-muted); font-size: 11px; text-align: center; }
 
+/* Async page loading */
+.skeleton {
+    display: block; overflow: hidden; position: relative; border-radius: 6px;
+    background: color-mix(in srgb, var(--app-muted) 12%, var(--app-surface));
+}
+.skeleton::after {
+    position: absolute; inset: 0; content: ""; transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--app-surface) 75%, transparent), transparent);
+    animation: skeleton-shimmer 1.35s ease-in-out infinite;
+}
+.skeleton-pill { width: 86px; height: 25px; border-radius: 999px; }
+.skeleton-icon { width: 44px; height: 44px; }
+.skeleton-lines { width: min(250px, 100%); height: 34px; }
+.skeleton-detail { width: min(150px, 100%); height: 16px; }
+.skeleton-line { width: min(100%, 420px); height: 15px; margin: 0 0 14px; }
+.skeleton-line:nth-child(2) { width: 76%; }
+.skeleton-line:nth-child(3) { width: 90%; }
+.skeleton-line:last-child { width: 65%; margin-bottom: 0; }
+.skeleton-block { display: grid; gap: 9px; }
+.skeleton-row { min-height: 74px; display: grid; grid-template-columns: 46px minmax(150px, 1fr) minmax(115px, .75fr); align-items: center; gap: 16px; border-bottom: 1px solid var(--app-line); padding: 12px 20px; }
+.network-skeleton-heading { width: 220px; height: 20px; margin: 0; }
+.network-skeleton-route { min-height: 90px; }
+.network-skeleton-route > .skeleton { width: min(100%, 240px); height: 34px; }
+.network-skeleton-route > .skeleton:first-child { width: 70px; }
+.status-placeholder { display: inline-flex; }
+.async-page-error { margin: 0 0 15px; }
+@keyframes skeleton-shimmer { 100% { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+    .skeleton::after { animation: none; }
+}
+
 /* Secondary pages */
 .app-page { min-height: 100vh; }
 .page-wrap { width: min(1160px, calc(100% - 48px)); margin: 0 auto; padding: 26px 0 50px; }
