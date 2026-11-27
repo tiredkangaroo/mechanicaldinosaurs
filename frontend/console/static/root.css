@@ -27,6 +27,10 @@
     font-family: 'DM Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+html[data-color-mode="dark"] {
+    --app-surface-soft: color-mix(in srgb, var(--app-ink) 6%, var(--app-surface));
+}
+
 * { box-sizing: border-box; }
 html, body { min-height: 100%; margin: 0; background: var(--app-bg); color: var(--app-ink); }
 body { font: 400 15px/1.55 'DM Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mechanical Dinosaurs</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-11" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-12" />
     <link rel="icon" type="image/x-icon" href="{% static 'favicon.png' %}">
     <script src="{% static 'theme.js' %}?v=20261127-11" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
@@ -17,7 +17,6 @@
         <span>mechanical dinosaurs</span>
       </a>
       <nav class="console-nav" aria-label="Main navigation">
-        <a class="is-active" href="{% url 'index' %}">Overview</a>
         <a href="{% url 'tunnels' %}">Network</a>
         <a href="{% url 'console_settings' %}">Settings</a>
       </nav>
