@@ -455,8 +455,13 @@ html[data-theme-style="neobrutalism"] button {
 }
 html[data-theme-style="neobrutalism"] button:hover,
 html[data-theme-style="neobrutalism"] .button:hover {
-    transform: translate(-2px, -2px);
-    box-shadow: 5px 5px 0 var(--app-ink);
+    transform: translate(2px, 2px);
+    box-shadow: 1px 1px 0 var(--app-ink);
+}
+html[data-theme-style="neobrutalism"] button:active,
+html[data-theme-style="neobrutalism"] .button:active {
+    transform: translate(3px, 3px);
+    box-shadow: 0 0 0 var(--app-ink);
 }
 html[data-theme-style="neobrutalism"] .appearance-button {
     border: 2px solid var(--app-ink);

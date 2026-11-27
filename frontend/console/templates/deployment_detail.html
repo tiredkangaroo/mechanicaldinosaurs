@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ deployment.name }} · {{ deployment.namespace }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-11" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-14" />
     <script src="{% static 'theme.js' %}?v=20261127-10" defer></script>
     <style>
     code {
@@ -28,19 +28,27 @@
     .deployment-public-route {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
-        align-items: start;
+        align-items: center;
         gap: 12px;
     }
     .deployment-public-route-content {
+        width: 100%;
         min-width: 0;
         display: flex;
         flex-direction: column;
         align-items: flex-start;
         gap: 3px;
     }
+    .public-route-primary-line {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+    }
     .public-route-remove-form {
         margin: 0;
-        align-self: start;
+        flex: 0 0 auto;
     }
     .public-route-remove-button {
         display: grid;
@@ -50,16 +58,20 @@
         min-height: 20px;
         padding: 0;
         border: 0 !important;
-        border-radius: 0;
+        border-radius: 0 !important;
         background: transparent !important;
         color: var(--app-danger);
         transform: none;
-        box-shadow: none;
+        box-shadow: none !important;
     }
     .public-route-remove-button:hover {
         background: transparent !important;
         color: var(--app-danger);
         transform: none;
+        box-shadow: none !important;
+    }
+    html[data-theme-style="neobrutalism"] .public-route-remove-button:hover {
+        transform: translate(2px, 2px) !important;
     }
     .public-route-add-button {
         width: 34px;
@@ -179,11 +191,13 @@
                         <div class="deployment-public-route">
                         <div class="deployment-public-route-content">
                         {% if route.hostname %}
+                        <div class="public-route-primary-line">
                           {% if route.type == "https" or route.type == "http" %}
                         <a href="https://{{ route.hostname }}" target="_blank" rel="noopener noreferrer">https://{{ route.hostname }}</a>
                           {% else %}
                         <code>{{ route.type }}://{{ route.hostname }}</code>
                           {% endif %}
+                        </div>
                         <span class="list-row-meta">on <a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a></span>
                         {% if route.path %}<span class="list-row-meta">Path match: <code>{{ route.path }}</code></span>{% endif %}
                         {% else %}
