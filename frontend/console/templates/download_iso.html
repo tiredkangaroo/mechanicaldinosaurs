@@ -11,10 +11,59 @@
   <body class="app-page">
     {% include "_console_topbar.html" %}
     <main class="page-wrap page-wrap-narrow">
-      <a class="back-link" href="{% url 'create_vm' machine.name %}">← Create VM</a>
-      <header class="page-heading"><div><h1>Download image</h1><p>Save an ISO to {{ machine.name }}.</p></div></header>
+      <header class="page-heading"><div><h1>Download image on {{ machine.name }}</h1></div></header>
       <form class="form-card" method="POST" action="{% url 'download_iso' machine.name %}">
         {% csrf_token %}
+        <label class="form-group" for="iso-preset">Image preset
+          <select id="iso-preset">
+            <option value="">Choose a preset or enter a custom URL</option>
+            <optgroup label="Ubuntu">
+              <option value="https://releases.ubuntu.com/24.04/ubuntu-24.04.3-desktop-amd64.iso">Ubuntu 24.04.3 LTS · Desktop · x86_64</option>
+              <option value="https://releases.ubuntu.com/24.04/ubuntu-24.04.3-live-server-amd64.iso">Ubuntu 24.04.3 LTS · Server · x86_64</option>
+              <option value="https://releases.ubuntu.com/24.04/ubuntu-24.04.3-live-server-arm64.iso">Ubuntu 24.04.3 LTS · Server · ARM64</option>
+              <option value="https://releases.ubuntu.com/22.04/ubuntu-22.04.5-desktop-amd64.iso">Ubuntu 22.04.5 LTS · Desktop · x86_64</option>
+              <option value="https://releases.ubuntu.com/22.04/ubuntu-22.04.5-live-server-amd64.iso">Ubuntu 22.04.5 LTS · Server · x86_64</option>
+            </optgroup>
+            <optgroup label="Debian">
+              <option value="https://cdimage.debian.org/debian-cd/13.2.0/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso">Debian 13.2 · Net install · x86_64</option>
+              <option value="https://cdimage.debian.org/debian-cd/13.2.0/arm64/iso-cd/debian-13.2.0-arm64-netinst.iso">Debian 13.2 · Net install · ARM64</option>
+              <option value="https://cdimage.debian.org/debian-cd/12.12.0/amd64/iso-cd/debian-12.12.0-amd64-netinst.iso">Debian 12.12 · Net install · x86_64</option>
+            </optgroup>
+            <optgroup label="Desktop Linux">
+              <option value="https://iso.pop-os.org/26.04/amd64/generic/8/pop-os_26.04_amd64_generic_8.iso">Pop!_OS 26.04 · Generic · x86_64</option>
+              <option value="https://iso.pop-os.org/26.04/amd64/nvidia/8/pop-os_26.04_amd64_nvidia_8.iso">Pop!_OS 26.04 · NVIDIA · x86_64</option>
+              <option value="https://download.manjaro.org/kde/26.1.3/manjaro-kde-26.1.3-minimal-261028-linux618.iso">Manjaro 26.1.3 · KDE minimal · x86_64</option>
+              <option value="https://download.manjaro.org/xfce/26.1.3/manjaro-xfce-26.1.3-minimal-261028-linux618.iso">Manjaro 26.1.3 · Xfce minimal · x86_64</option>
+              <option value="https://download.fedoraproject.org/pub/fedora/linux/releases/45/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso">Fedora Workstation 45 · x86_64</option>
+              <option value="https://download.fedoraproject.org/pub/fedora/linux/releases/45/Server/x86_64/iso/Fedora-Server-dvd-x86_64-45-1.4.iso">Fedora Server 45 · x86_64</option>
+            </optgroup>
+            <optgroup label="Security & advanced Linux">
+              <option value="https://cdimage.kali.org/current/kali-linux-2026.3-installer-amd64.iso">Kali Linux 2026.3 · Installer · x86_64</option>
+              <option value="https://cdimage.kali.org/current/kali-linux-2026.3-installer-netinst-amd64.iso">Kali Linux 2026.3 · Net installer · x86_64</option>
+              <option value="https://distfiles.gentoo.org/releases/amd64/autobuilds/20261122T164601Z/install-amd64-minimal-20261122T164601Z.iso">Gentoo · Minimal install · x86_64</option>
+              <option value="https://distfiles.gentoo.org/releases/amd64/autobuilds/20260913T163055Z/livegui-amd64-20260913T163055Z.iso">Gentoo · LiveGUI · x86_64</option>
+            </optgroup>
+            <optgroup label="BSD">
+              <option value="https://cdn.openbsd.org/pub/OpenBSD/8.0/amd64/install80.iso">OpenBSD 8.0 · Full installer · x86_64</option>
+              <option value="https://cdn.openbsd.org/pub/OpenBSD/8.0/arm64/install80.iso">OpenBSD 8.0 · Full installer · ARM64</option>
+              <option value="https://download.freebsd.org/releases/amd64/amd64/ISO-IMAGES/15.0/FreeBSD-15.0-RELEASE-amd64-disc1.iso">FreeBSD 15.0 · Installer · x86_64</option>
+              <option value="https://download.freebsd.org/releases/arm64/aarch64/ISO-IMAGES/15.0/FreeBSD-15.0-RELEASE-arm64-aarch64-disc1.iso">FreeBSD 15.0 · Installer · ARM64</option>
+              <option value="https://cdn.netbsd.org/pub/NetBSD/NetBSD-11.1/images/NetBSD-11.1-amd64.iso">NetBSD 11.1 · Installer · x86_64</option>
+            </optgroup>
+            <optgroup label="Appliances">
+              <option value="https://github.com/turnkeylinux-apps/postgresql/releases/download/19.0.5/turnkey-postgresql-19.0.5-trixie-amd64.iso">TurnKey PostgreSQL 19.0.5 appliance · x86_64</option>
+            </optgroup>
+            <optgroup label="Enterprise Linux">
+              <option value="https://download.rockylinux.org/pub/rocky/9/isos/x86_64/Rocky-9.6-x86_64-minimal.iso">Rocky Linux 9.6 · Minimal · x86_64</option>
+              <option value="https://download.rockylinux.org/pub/rocky/9/isos/aarch64/Rocky-9.6-aarch64-minimal.iso">Rocky Linux 9.6 · Minimal · ARM64</option>
+              <option value="https://download.rockylinux.org/pub/rocky/10/isos/x86_64/Rocky-10.3-x86_64-minimal.iso">Rocky Linux 10.3 · Minimal · x86_64-v3+</option>
+              <option value="https://repo.almalinux.org/almalinux/10/isos/x86_64/AlmaLinux-10-latest-x86_64-minimal.iso">AlmaLinux 10 · Minimal · x86_64-v3+</option>
+              <option value="https://repo.almalinux.org/almalinux/10/isos/aarch64/AlmaLinux-10-latest-aarch64-minimal.iso">AlmaLinux 10 · Minimal · ARM64</option>
+              <option value="https://geo.mirror.pkgbuild.com/iso/latest/archlinux-x86_64.iso">Arch Linux · Latest · x86_64</option>
+              <option value="https://enterprise.proxmox.com/iso/proxmox-ve_8.4-1.iso">Proxmox VE 8.4 · x86_64</option>
+            </optgroup>
+          </select>
+        </label>
         <label class="form-group" for="url-input">Image URL
           <input type="url" id="url-input" name="url" autofocus required
             placeholder="https://example.com/linux.iso" />
@@ -25,5 +74,14 @@
         </div>
       </form>
     </main>
+    <script>
+      const presetSelect = document.getElementById("iso-preset");
+      const urlInput = document.getElementById("url-input");
+      presetSelect.addEventListener("change", () => {
+        if (presetSelect.value) {
+          urlInput.value = presetSelect.value;
+        }
+      });
+    </script>
   </body>
 </html>

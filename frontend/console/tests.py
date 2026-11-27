@@ -11,6 +11,7 @@ from .models import (
     CloudflareAccountSettings,
     Deployment,
     KubernetesClusterSettings,
+    Machine,
 )
 from .deployment_sync import sync_deployment_records
 from .credential_crypto import decrypt_credentials
@@ -232,3 +233,34 @@ class LinkedAPIsPageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-api-tab="kubernetes"')
         self.assertContains(response, 'data-api-tab="cloudflare"')
+
+
+class DownloadISOPresetTests(TestCase):
+    def setUp(self):
+        self.client.force_login(
+            User.objects.create_user(username="vm-user", password="test-password")
+        )
+        Machine.objects.create(
+            name="test-machine",
+            hostport="localhost:8080",
+            secret_key="test-secret",
+        )
+
+    def test_download_page_renders_frontend_managed_iso_presets(self):
+        response = self.client.get(
+            reverse("download_iso", kwargs={"machine_name": "test-machine"})
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Ubuntu 24.04.3 LTS · Desktop · x86_64")
+        self.assertContains(response, "Debian 13.2 · Net install · x86_64")
+        self.assertContains(response, "Pop!_OS 26.04 · Generic · x86_64")
+        self.assertContains(response, "Manjaro 26.1.3 · KDE minimal · x86_64")
+        self.assertContains(response, "Kali Linux 2026.3 · Installer · x86_64")
+        self.assertContains(response, "Fedora Workstation 45 · x86_64")
+        self.assertContains(response, "Gentoo · Minimal install · x86_64")
+        self.assertContains(response, "OpenBSD 8.0 · Full installer · x86_64")
+        self.assertContains(response, "NetBSD 11.1 · Installer · x86_64")
+        self.assertContains(response, "TurnKey PostgreSQL 19.0.5 appliance · x86_64")
+        self.assertContains(response, "Rocky Linux 9.6 · Minimal · x86_64")
+        self.assertContains(response, "Arch Linux · Latest · x86_64")
