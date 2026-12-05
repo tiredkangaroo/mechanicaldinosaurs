@@ -499,6 +499,15 @@ def update_deployment(request, namespace, deployment_name):
                         "protocol": "TCP",
                     })
 
+            image = request.POST.get("image", "").strip() or container.image
+            if any(char.isspace() for char in image):
+                raise ValueError("image must not contain whitespace")
+            image_pull_policy = request.POST.get(
+                "image_pull_policy", container.image_pull_policy or ""
+            ).strip() or None
+            if image_pull_policy not in {None, "IfNotPresent", "Always", "Never"}:
+                raise ValueError("image pull policy must be IfNotPresent, Always or Never")
+
             env = []
             env_names = set()
             env_raw = request.POST.get("env_vars", "")
@@ -528,6 +537,8 @@ def update_deployment(request, namespace, deployment_name):
         api_client = client.ApiClient()
         container_patch = api_client.sanitize_for_serialization(container)
         container_patch.update({
+            "image": image,
+            "imagePullPolicy": image_pull_policy,
             "resources": {
                 "requests": resource_requests or None,
                 "limits": resource_limits or None,

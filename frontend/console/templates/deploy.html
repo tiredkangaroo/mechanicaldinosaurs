@@ -5,8 +5,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>New deployment</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261205-1" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <script src="{% static 'env-editor.js' %}?v=20261205-1" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -111,11 +112,29 @@
           >
         </div>
 
-        <!-- note: consider making this a table or something down the road -->
-        <div class="form-group">
-          <label for="env_vars">Environment Variables</label>
-          <input type="text" id="env_vars" name="env_vars" placeholder="e.g. ENV=production,DEBUG=false" />
-          <span class="help-text">Comma-separated key-value pairs (key=value).</span>
+        <div class="form-group env-editor" data-env-editor>
+          <div class="env-editor-heading">
+            <span class="env-editor-label" id="env-label">Environment Variables</span>
+            <div class="env-mode-toggle" role="tablist" aria-labelledby="env-label">
+              <button type="button" role="tab" data-env-mode="rows" aria-selected="true">Key / value</button>
+              <button type="button" role="tab" data-env-mode="paste" aria-selected="false">Paste .env</button>
+            </div>
+          </div>
+          <input type="hidden" name="env_vars" data-env-output />
+
+          <div data-env-panel="rows">
+            <div class="env-rows" data-env-rows></div>
+            <p class="env-empty help-text" data-env-empty>No variables yet.</p>
+            <button type="button" class="button-secondary env-add" data-env-add>+ Add variable</button>
+            <span class="help-text">Tip: paste a whole .env file into a name field to fill in several rows at once.</span>
+          </div>
+
+          <div class="hidden" data-env-panel="paste">
+            <textarea class="env-paste" rows="8" spellcheck="false" aria-label="Paste .env file" placeholder="# Paste your .env file&#10;ENV=production&#10;DEBUG=false&#10;DATABASE_URL=&quot;postgres://user:pass@db:5432/app&quot;" data-env-paste></textarea>
+            <span class="help-text">One KEY=value per line. Comments (#), blank lines, quotes and <code>export</code> are fine.</span>
+          </div>
+
+          <div class="error-flash hidden" role="alert" data-env-error></div>
         </div>
 
         <div class="form-group checkbox-group">

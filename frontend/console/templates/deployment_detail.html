@@ -365,11 +365,27 @@
         {% for container in containers %}
         <article class="container-block">
           <h3>{{ container.name }}</h3>
-          <dl class="detail-list">
+          <dl class="detail-list{% if forloop.first %} deployment-readonly{% endif %}">
             <dt>Image</dt><dd><code>{{ container.image }}</code></dd>
             <dt>Pull Policy</dt><dd><code>{{ container.image_pull_policy }}</code></dd>
-            {% if container.command %}<dt>Command</dt><dd><code>{{ container.command }}</code></dd>{% endif %}
           </dl>
+          {% if forloop.first %}
+          <div class="form-row deployment-editable hidden">
+            <div class="form-group">
+              <label for="deployment-image">Image</label>
+              <input id="deployment-image" form="deployment-update-form" name="image" value="{{ container.image }}" placeholder="e.g. nginx:latest" required spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label for="deployment-image-pull-policy">Pull policy</label>
+              <select id="deployment-image-pull-policy" form="deployment-update-form" name="image_pull_policy">
+                <option value="IfNotPresent"{% if container.image_pull_policy == "IfNotPresent" %} selected{% endif %}>IfNotPresent</option>
+                <option value="Always"{% if container.image_pull_policy == "Always" %} selected{% endif %}>Always</option>
+                <option value="Never"{% if container.image_pull_policy == "Never" %} selected{% endif %}>Never</option>
+              </select>
+            </div>
+          </div>
+          {% endif %}
+          {% if container.command %}<dl class="detail-list"><dt>Command</dt><dd><code>{{ container.command }}</code></dd></dl>{% endif %}
           {% if container.ports %}
           <h4>Ports</h4>
           {% for port in container.ports %}
