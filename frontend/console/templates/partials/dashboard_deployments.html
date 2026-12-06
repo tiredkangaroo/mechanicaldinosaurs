@@ -1,3 +1,4 @@
+{% load static %}
 {% if deployment_sync_error %}
 <div class="notice notice-error" role="alert">{{ deployment_sync_error }}</div>
 {% else %}
@@ -7,7 +8,7 @@
   <div class="resource-list">
     {% for deployment in deployments %}
     <a class="resource-row deployment-row" href="{% url 'deployment_detail' deployment.namespace deployment.name %}">
-      <span class="resource-icon resource-icon-letter" aria-hidden="true">K</span>
+      <span class="resource-icon resource-icon-asset"><img src="{% static 'deployment.png' %}" alt="" /></span>
       <span class="resource-name">
         <strong>{{ deployment.display_name }}</strong><small>{{ deployment.image }}</small>
       </span>
