@@ -40,5 +40,6 @@ Alternatively, provide `KUBERNETES_API_URL`, `KUBERNETES_TOKEN`, and
 `KUBERNETES_CA_CERT_FILE` (or `KUBERNETES_CA_CERT`) in the environment. Client
 certificate credentials are also supported with `KUBERNETES_CLIENT_CERT_FILE`
 and `KUBERNETES_CLIENT_KEY_FILE`. Existing `k3s-config.yaml` and
-`KUBECONFIG_FILE` configurations remain supported. Set `DATABASE_URL` to use
-PostgreSQL instead of the local SQLite database.
+`KUBECONFIG_FILE` configurations remain supported. The local launcher ignores
+`DATABASE_URL` by default and uses SQLite; run `USE_DATABASE_URL=true
+./run-local.sh` to use the PostgreSQL URL configured in `.env`.
