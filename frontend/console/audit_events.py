@@ -1,0 +1,316 @@
+"""Which audit event each route records.
+
+``EVENTS`` maps a URL name to either an :class:`Event`, a dict of HTTP method
+to Event (``"*"`` matches any other method), or a callable
+``(request, data) -> Event`` for routes whose meaning depends on the input.
+
+Description and target templates can use the route's URL kwargs, any listed
+``fields`` taken from the request body, and context added by the view with
+``audit.annotate(request, context=...)``. Never list a secret field here.
+
+``console.tests.AuditEventRegistryTests`` fails if a route is missing.
+"""
+
+from .audit import Event
+
+
+def _settings_event(kind, label, fields):
+    def event(request, data):
+        if (data.get("action") or "save") == "test":
+            return Event(
+                f"settings.{kind}.tested",
+                f"Tested the {label} connection",
+                "settings", kind, fields=fields,
+            )
+        return Event(
+            f"settings.{kind}.updated",
+            f"Updated {label} settings",
+            "settings", kind, fields=fields,
+        )
+    return event
+
+
+KUBERNETES_FIELDS = ("action", "api_server", "clear_saved_credentials")
+CLOUDFLARE_FIELDS = ("action", "account_id", "clear_saved_credentials")
+EMAIL_FIELDS = ("action", "email_address", "domain", "test_email", "clear_saved_credentials")
+
+DEPLOYMENT = ("deployment", "{namespace}/{deployment_name}")
+MACHINE = ("machine", "{machine_name}")
+VM = ("vm", "{machine_name}/{vm_name}")
+AUTOMATION = ("automation", "{automation_id}")
+
+DEPLOY_FIELDS = (
+    "name", "namespace", "image", "replicas", "image_pull_policy", "ports",
+    "expose_externally", "health_check_url", "use_persistent_storage",
+    "storage_size", "storage_mount_path", "persistent_storage",
+    "cpuResourceRequest", "memoryResourceRequest", "cpuResourceLimit",
+    "memoryResourceLimit", "resources",
+)
+UPDATE_DEPLOYMENT_FIELDS = (
+    "image", "image_pull_policy", "replicas", "strategy", "ports",
+    "cpuResourceRequest", "memoryResourceRequest", "cpuResourceLimit",
+    "memoryResourceLimit", "resources", "health_check_url",
+)
+DEPLOYMENT_ROUTE_FIELDS = (
+    "machine_name", "tunnel_id", "zone_id", "subdomain", "protocol", "path",
+    "service_port", "hostname", "service_url",
+)
+NETWORK_ROUTE_FIELDS = DEPLOYMENT_ROUTE_FIELDS + ("service_name", "namespace")
+AUTOMATION_FIELDS = (
+    "trigger_type", "trigger_time", "trigger_interval", "enable_condition",
+    "condition_variable_name", "condition_operator", "condition_value",
+    "condition_negate", "action_type", "action_email_to", "action_email_subject",
+    "action_slack_conversation_id",
+    # API (JSON) form
+    "trigger", "condition",
+)
+VM_CREATE_FIELDS = ("vm_name", "name", "vcpus", "memory_mb", "boot_file", "disk_gb", "graphics_type")
+
+EVENTS = {
+    # --- Sign-in -----------------------------------------------------------
+    "login": {
+        "GET": Event("auth.login_page_viewed", "Viewed the sign-in page"),
+        "POST": Event("auth.login", "Signed in as {username}", "user", "{username}", fields=("username",)),
+    },
+    "logout": Event("auth.logout", "Signed out"),
+
+    # --- Dashboard ---------------------------------------------------------
+    "index": Event("dashboard.viewed", "Viewed the dashboard"),
+    "index_data": Event("dashboard.data_loaded", "Loaded machines, VMs and deployments for the dashboard"),
+
+    # --- Settings & API keys ----------------------------------------------
+    "console_settings": Event("settings.viewed", "Viewed settings"),
+    "linked_apis": Event("settings.viewed", "Viewed settings"),
+    "kubernetes_settings": {
+        "GET": Event("settings.kubernetes.viewed", "Viewed Kubernetes settings", "settings", "kubernetes"),
+        "POST": _settings_event("kubernetes", "Kubernetes", KUBERNETES_FIELDS),
+    },
+    "cloudflare_settings": {
+        "GET": Event("settings.cloudflare.viewed", "Viewed Cloudflare settings", "settings", "cloudflare"),
+        "POST": _settings_event("cloudflare", "Cloudflare", CLOUDFLARE_FIELDS),
+    },
+    "email_settings": {
+        "GET": Event("settings.email.viewed", "Viewed email settings", "settings", "email"),
+        "POST": _settings_event("email", "email", EMAIL_FIELDS),
+    },
+    "api_keys": Event("api_key.list_viewed", "Viewed API keys"),
+    "create_api_key": Event(
+        "api_key.created", "Created API key {name}", "api_key", "{key_id}",
+        fields=("name", "permissions"),
+    ),
+    "revoke_api_key": Event("api_key.revoked", "Revoked API key {key_name}", "api_key", "{key_id}"),
+
+    # --- Machines ----------------------------------------------------------
+    "machines": Event("machine.list_viewed", "Viewed machines"),
+    "add_machine": {
+        "GET": Event("machine.create_form_viewed", "Opened the add machine form"),
+        "POST": Event("machine.created", "Added machine {name}", "machine", "{name}", fields=("name", "hostport")),
+    },
+    "machine_detail": Event("machine.viewed", "Viewed machine {machine_name}", *MACHINE),
+    "machine_detail_data": Event("machine.data_loaded", "Loaded status, VMs and sessions for machine {machine_name}", *MACHINE),
+    "machine_delete": Event("machine.deleted", "Deleted machine {machine_name}", *MACHINE),
+    "add_tunnel": Event(
+        "machine.tunnel_linked", "Linked Cloudflare tunnel {tunnel_id} to machine {machine_name}",
+        *MACHINE, fields=("tunnel_id", "name"),
+    ),
+    "remove_tunnel": Event(
+        "machine.tunnel_unlinked", "Unlinked Cloudflare tunnel {tunnel_id} from machine {machine_name}", *MACHINE,
+    ),
+    "download_iso": {
+        "GET": Event("machine.iso_form_viewed", "Opened the ISO download form for machine {machine_name}", *MACHINE),
+        "POST": Event("machine.iso_downloaded", "Started an ISO download on machine {machine_name}", *MACHINE, fields=("url",)),
+    },
+    "shell": Event("machine.shell_opened", "Opened a shell on machine {machine_name}", *MACHINE),
+    "kill_shell_session": Event(
+        "machine.shell_closed", "Closed shell session {session_id} on machine {machine_name}", *MACHINE,
+    ),
+
+    # --- Virtual machines --------------------------------------------------
+    "create_vm": {
+        "GET": Event("vm.create_form_viewed", "Opened the create VM form on machine {machine_name}", *MACHINE),
+        "POST": Event("vm.created", "Created VM {vm_name} on machine {machine_name}", "vm", "{machine_name}/{vm_name}", fields=VM_CREATE_FIELDS),
+    },
+    "vm_detail": Event("vm.viewed", "Viewed VM {vm_name} on machine {machine_name}", *VM),
+    "vm_start": Event("vm.started", "Started VM {vm_name} on machine {machine_name}", *VM),
+    "vm_stop": Event("vm.stopped", "Stopped VM {vm_name} on machine {machine_name}", *VM, fields=("force",)),
+    "vm_restart": Event("vm.restarted", "Restarted VM {vm_name} on machine {machine_name}", *VM, fields=("force",)),
+    "vm_delete": Event("vm.deleted", "Deleted VM {vm_name} on machine {machine_name}", *VM),
+    "vm_connect": Event("vm.session_created", "Created a remote session for VM {vm_name} on machine {machine_name}", *VM),
+    "vm_disconnect": Event(
+        "vm.session_closed", "Closed session {session_id} for VM {vm_name} on machine {machine_name}", *VM,
+    ),
+
+    # --- Deployments -------------------------------------------------------
+    "deploy": {
+        "GET": Event("deployment.create_form_viewed", "Opened the new deployment form"),
+        "POST": Event(
+            "deployment.created", "Created deployment {name} in {namespace}",
+            "deployment", "{namespace}/{deployment_name}", fields=DEPLOY_FIELDS,
+        ),
+    },
+    "deployment_detail": Event("deployment.viewed", "Viewed deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+    "deployment_metrics": Event("deployment.metrics_viewed", "Viewed resource usage for deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+    "update_deployment": Event(
+        "deployment.updated", "Updated deployment {deployment_name} in {namespace}", *DEPLOYMENT,
+        fields=UPDATE_DEPLOYMENT_FIELDS,
+    ),
+    "update_deployment_health_check": Event(
+        "deployment.health_check_updated", "Updated the health check for deployment {deployment_name} in {namespace}",
+        *DEPLOYMENT, fields=("health_check_url",),
+    ),
+    "start_deployment": Event("deployment.started", "Started deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+    "stop_deployment": Event("deployment.stopped", "Stopped deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+    "delete_deployment": Event("deployment.deleted", "Deleted deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+    "pod_logs": Event("pod.logs_viewed", "Viewed logs for pod {pod_name} in {namespace}", "pod", "{namespace}/{pod_name}"),
+    "deployment_public_route_options": Event(
+        "deployment.public_route_options_viewed", "Viewed public route options for deployment {deployment_name} in {namespace}", *DEPLOYMENT,
+    ),
+    "create_deployment_public_route": Event(
+        "deployment.public_route_created", "Created public route {hostname} for deployment {deployment_name} in {namespace}",
+        *DEPLOYMENT, fields=DEPLOYMENT_ROUTE_FIELDS,
+    ),
+    "delete_deployment_public_route": Event(
+        "deployment.public_route_deleted", "Removed public route {hostname} from deployment {deployment_name} in {namespace}",
+        *DEPLOYMENT, fields=DEPLOYMENT_ROUTE_FIELDS,
+    ),
+
+    # --- Automations -------------------------------------------------------
+    "create_automation": {
+        "GET": Event("automation.create_form_viewed", "Opened the new automation form"),
+        "POST": Event("automation.created", "Created automation {automation_id}", "automation", "{automation_id}", fields=AUTOMATION_FIELDS),
+    },
+    "automation_detail": Event("automation.viewed", "Viewed automation {automation_id}", *AUTOMATION),
+    "enable_automation": Event("automation.enabled", "Enabled automation {automation_id}", *AUTOMATION),
+    "disable_automation": Event("automation.disabled", "Disabled automation {automation_id}", *AUTOMATION),
+    "delete_automation": Event("automation.deleted", "Deleted automation {automation_id}", *AUTOMATION),
+    "clear_automation_error_logs": Event("automation.error_logs_cleared", "Cleared error logs for automation {automation_id}", *AUTOMATION),
+
+    # --- Network -----------------------------------------------------------
+    "tunnels": Event("network.viewed", "Viewed the network page"),
+    "tunnels_data": Event("network.data_loaded", "Loaded network routes"),
+    "tunnels_public_route_options": Event(
+        "network.public_route_options_viewed", "Viewed public route options for machine {machine_name}",
+        "machine", "{machine_name}", fields=("machine_name",),
+    ),
+    "create_machine_public_route": Event(
+        "network.public_route_created", "Created public route {hostname} on machine {machine_name}",
+        "machine", "{machine_name}", fields=NETWORK_ROUTE_FIELDS,
+    ),
+    "delete_machine_public_route": Event(
+        "network.public_route_deleted", "Removed public route {hostname} from machine {machine_name}",
+        "machine", "{machine_name}", fields=NETWORK_ROUTE_FIELDS,
+    ),
+}
+
+# --- API (v1) -------------------------------------------------------------
+API_EVENTS = {
+    "api_me": Event("api.identity_viewed", "Viewed the API key's identity"),
+    "api_machines": {
+        "GET": Event("machine.list_viewed", "Listed machines"),
+        "POST": Event("machine.created", "Added machine {name}", "machine", "{name}", fields=("name", "hostport")),
+    },
+    "api_machine": {
+        "GET": Event("machine.viewed", "Viewed machine {machine_name}", *MACHINE),
+        "DELETE": Event("machine.deleted", "Deleted machine {machine_name}", *MACHINE),
+    },
+    "api_machine_tunnels": Event(
+        "machine.tunnel_linked", "Linked Cloudflare tunnel {tunnel_id} to machine {machine_name}",
+        *MACHINE, fields=("tunnel_id", "name"),
+    ),
+    "api_machine_tunnel": EVENTS["remove_tunnel"],
+    "api_machine_isos": Event("machine.iso_downloaded", "Started an ISO download on machine {machine_name}", *MACHINE, fields=("url",)),
+    "api_machine_shell_sessions": {
+        "GET": Event("machine.shell_sessions_viewed", "Listed shell sessions on machine {machine_name}", *MACHINE),
+        "POST": Event("machine.shell_opened", "Opened a shell session {session_id} on machine {machine_name}", *MACHINE),
+    },
+    "api_machine_shell_session": EVENTS["kill_shell_session"],
+    "api_vm_options": Event("vm.create_options_viewed", "Viewed VM creation options on machine {machine_name}", *MACHINE),
+    "api_vms": {
+        "GET": Event("vm.list_viewed", "Listed VMs on machine {machine_name}", *MACHINE),
+        "POST": Event("vm.created", "Created VM {name} on machine {machine_name}", "vm", "{machine_name}/{name}", fields=VM_CREATE_FIELDS),
+    },
+    "api_vm": {
+        "GET": EVENTS["vm_detail"],
+        "DELETE": EVENTS["vm_delete"],
+    },
+    "api_vm_start": EVENTS["vm_start"],
+    "api_vm_stop": EVENTS["vm_stop"],
+    "api_vm_restart": EVENTS["vm_restart"],
+    "api_vm_sessions": {
+        "GET": Event("vm.sessions_viewed", "Listed sessions for VM {vm_name} on machine {machine_name}", *VM),
+        "POST": Event("vm.session_created", "Created remote session {session_id} for VM {vm_name} on machine {machine_name}", *VM),
+    },
+    "api_vm_session": EVENTS["vm_disconnect"],
+    "api_deployments": {
+        "GET": Event("deployment.list_viewed", "Listed deployments"),
+        "POST": EVENTS["deploy"]["POST"],
+    },
+    "api_deployment": {
+        "GET": EVENTS["deployment_detail"],
+        "PATCH": EVENTS["update_deployment"],
+        "DELETE": EVENTS["delete_deployment"],
+    },
+    "api_deployment_start": EVENTS["start_deployment"],
+    "api_deployment_stop": EVENTS["stop_deployment"],
+    "api_restart_deployment": Event("deployment.restarted", "Restarted deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+    "api_deployment_metrics": EVENTS["deployment_metrics"],
+    "api_deployment_public_route_options": EVENTS["deployment_public_route_options"],
+    "api_deployment_public_routes": {
+        "GET": Event("deployment.public_routes_viewed", "Listed public routes for deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+        "POST": EVENTS["create_deployment_public_route"],
+        "DELETE": EVENTS["delete_deployment_public_route"],
+    },
+    "api_pod_logs": EVENTS["pod_logs"],
+    "api_automations": {
+        "GET": Event("automation.list_viewed", "Listed automations"),
+        "POST": EVENTS["create_automation"]["POST"],
+    },
+    "api_automation": {
+        "GET": EVENTS["automation_detail"],
+        "DELETE": EVENTS["delete_automation"],
+    },
+    "api_automation_enable": EVENTS["enable_automation"],
+    "api_automation_disable": EVENTS["disable_automation"],
+    "api_automation_clear_error_logs": EVENTS["clear_automation_error_logs"],
+    "api_network": Event("network.viewed", "Viewed network routes"),
+    "api_network_public_route_options": EVENTS["tunnels_public_route_options"],
+    "api_network_public_routes": {
+        "POST": EVENTS["create_machine_public_route"],
+        "DELETE": EVENTS["delete_machine_public_route"],
+    },
+    "api_settings": Event("settings.viewed", "Viewed settings"),
+    "api_settings_kubernetes": {
+        "GET": EVENTS["kubernetes_settings"]["GET"],
+        "PUT": Event("settings.kubernetes.updated", "Updated Kubernetes settings", "settings", "kubernetes", fields=KUBERNETES_FIELDS),
+    },
+    "api_settings_kubernetes_test": Event("settings.kubernetes.tested", "Tested the Kubernetes connection", "settings", "kubernetes", fields=KUBERNETES_FIELDS),
+    "api_settings_cloudflare": {
+        "GET": EVENTS["cloudflare_settings"]["GET"],
+        "PUT": Event("settings.cloudflare.updated", "Updated Cloudflare settings", "settings", "cloudflare", fields=CLOUDFLARE_FIELDS),
+    },
+    "api_settings_cloudflare_test": Event("settings.cloudflare.tested", "Tested the Cloudflare connection", "settings", "cloudflare", fields=CLOUDFLARE_FIELDS),
+    "api_settings_email": {
+        "GET": EVENTS["email_settings"]["GET"],
+        "PUT": Event("settings.email.updated", "Updated email settings", "settings", "email", fields=EMAIL_FIELDS),
+    },
+    "api_settings_email_test": Event("settings.email.tested", "Sent a test email to {test_email}", "settings", "email", fields=EMAIL_FIELDS),
+    "api_api_keys": {
+        "GET": EVENTS["api_keys"],
+        "POST": EVENTS["create_api_key"],
+    },
+    "api_api_key": {
+        "GET": Event("api_key.viewed", "Viewed API key {key_name}", "api_key", "{key_id}"),
+        "DELETE": EVENTS["revoke_api_key"],
+    },
+    "api_audit_log": Event("audit_log.viewed", "Read the audit log"),
+    "api_audit_log_entry": Event("audit_log.entry_viewed", "Read audit log entry {entry_id}", "audit_log", "{entry_id}"),
+}
+EVENTS.update(API_EVENTS)
+
+
+def fallback_event(match, request):
+    """Used for a route nobody registered yet: still logged, but generic."""
+    return Event(
+        "request.unclassified",
+        f"{request.method} {match.route}",
+    )

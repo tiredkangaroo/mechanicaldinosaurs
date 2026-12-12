@@ -15,11 +15,15 @@ from .cloudflare_credentials import get_cloudflare_credentials
 from .credential_crypto import CredentialEncryptionError
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import copy
+from django.utils.http import url_has_allowed_host_and_scheme
+from . import audit
+from .ops import NotFound, OperationError
 import ipaddress
 import re
 
 PUBLIC_ROUTE_PROTOCOLS = {"http", "https", "tcp", "ssh", "rdp", "smb"}
 
+@login_required
 def tunnels(request):
     return render(request, "tunnels.html", {
         "data_url": reverse("tunnels_data"),
@@ -30,6 +34,7 @@ def tunnels(request):
     })
 
 
+@login_required
 @never_cache
 def tunnels_data(request):
     try:
@@ -51,8 +56,7 @@ def tunnels_data(request):
 def _network_data_context(request):
     # this should connect the externally routed tunnel to the internal service (k3s deployment)
 
-    highlight = request.GET.get("highlight")
-    print(f"highlight: {highlight}") 
+    highlight = request.GET.get("highlight") if request is not None else None
 
     try:
         cloudflare = get_cloudflare_credentials()
@@ -389,7 +393,8 @@ def _cloudflare_tunnels_and_zones(cloudflare):
     return headers, base_url, tunnels, zones
 
 
-def _public_route_options_response(machine_name=None):
+def public_route_options(machine_name=None):
+    """Account zones and the machine-linked tunnels a route can be created on."""
     try:
         cloudflare = get_cloudflare_credentials()
         _, _, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
@@ -414,16 +419,23 @@ def _public_route_options_response(machine_name=None):
                     "tunnels": associated_tunnels,
                 })
 
-        return JsonResponse({
+        return {
             "machines": machines,
             "zones": [
                 {"id": zone["id"], "name": zone["name"]}
                 for zone in zones
                 if zone.get("id") and zone.get("name")
             ],
-        })
+        }
     except Exception as error:
-        return JsonResponse({"error": str(error)}, status=503)
+        raise OperationError(str(error), status=503)
+
+
+def _public_route_options_response(machine_name=None):
+    try:
+        return JsonResponse(public_route_options(machine_name))
+    except OperationError as error:
+        return JsonResponse({"error": error.message}, status=error.status)
 
 
 @never_cache
@@ -630,55 +642,78 @@ def _create_cloudflare_public_route(
         raise
 
 
-@login_required
-@require_POST
-def create_deployment_public_route(request, namespace, deployment_name):
-    redirect_url = reverse(
-        "deployment_detail",
-        kwargs={"namespace": namespace, "deployment_name": deployment_name},
-    )
-    try:
-        machine_name = request.POST.get("machine_name", "").strip()
-        tunnel_id = request.POST.get("tunnel_id", "").strip()
-        zone_id = request.POST.get("zone_id", "").strip()
-        subdomain = request.POST.get("subdomain", "").strip().lower()
-        protocol = request.POST.get("protocol", "").strip().lower()
-        path_regex = _public_route_path_regex(request.POST.get("path", ""))
+def _text(data, key):
+    value = data.get(key)
+    return "" if value is None else str(value).strip()
 
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", subdomain):
-            raise ValueError("Enter a valid subdomain label.")
-        if protocol not in PUBLIC_ROUTE_PROTOCOLS:
-            raise ValueError("Choose a supported Cloudflare service protocol.")
-        if path_regex and protocol not in {"http", "https"}:
-            raise ValueError("Path matching is supported only for HTTP and HTTPS routes.")
+
+def _validate_route_basics(subdomain, protocol, path_regex):
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", subdomain):
+        raise ValueError("Enter a valid subdomain label.")
+    if protocol not in PUBLIC_ROUTE_PROTOCOLS:
+        raise ValueError("Choose a supported Cloudflare service protocol.")
+    if path_regex and protocol not in {"http", "https"}:
+        raise ValueError("Path matching is supported only for HTTP and HTTPS routes.")
+
+
+def _machine_with_tunnel(machine_name, tunnel_id, message):
+    machine = Machine.objects.filter(name=machine_name).first()
+    if not machine or not any(
+        str(association.get("id", "")) == tunnel_id
+        for association in (machine.cf_tunnels or [])
+    ):
+        raise ValueError(message)
+    return machine
+
+
+def _zone_for_hostname(zones, hostname):
+    zone = next(
+        (
+            item for item in sorted(zones, key=lambda item: len(item.get("name", "")), reverse=True)
+            if hostname == item.get("name", "").lower()
+            or hostname.endswith("." + item.get("name", "").lower())
+        ),
+        None,
+    )
+    if not zone:
+        raise ValueError("The route hostname is not in a domain owned by this account.")
+    return zone
+
+
+def _as_operation_error(error):
+    if isinstance(error, OperationError):
+        return error
+    if isinstance(error, ValueError):
+        return OperationError(str(error), status=400)
+    return OperationError(str(error), status=503)
+
+
+def add_deployment_public_route(namespace, deployment_name, data):
+    """Route https://<subdomain>.<zone> through a machine tunnel to a deployment port.
+
+    ``data``: machine_name, tunnel_id, zone_id, subdomain, protocol,
+    service_port and optional path. Returns the new hostname.
+    """
+    try:
+        machine_name = _text(data, "machine_name")
+        tunnel_id = _text(data, "tunnel_id")
+        zone_id = _text(data, "zone_id")
+        subdomain = _text(data, "subdomain").lower()
+        protocol = _text(data, "protocol").lower()
+        path_regex = _public_route_path_regex(_text(data, "path"))
+        _validate_route_basics(subdomain, protocol, path_regex)
 
         cloudflare = get_cloudflare_credentials()
         headers, base_url, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
-        machine = Machine.objects.filter(name=machine_name).first()
-        if not machine or not any(
-            str(association.get("id", "")) == tunnel_id
-            for association in (machine.cf_tunnels or [])
-        ):
-            raise ValueError("Choose a tunnel associated with a registered machine.")
-
-        tunnel = next(
-            (item for item in tunnels if str(item.get("id")) == tunnel_id),
-            None,
-        )
-        if not tunnel:
+        _machine_with_tunnel(machine_name, tunnel_id, "Choose a tunnel associated with a registered machine.")
+        if not any(str(item.get("id")) == tunnel_id for item in tunnels):
             raise ValueError("The selected tunnel is not available in this Cloudflare account.")
         zone = next((item for item in zones if item.get("id") == zone_id), None)
         if not zone:
             raise ValueError("Choose a domain owned by this Cloudflare account.")
 
         hostname = f"{subdomain}.{zone['name']}".lower()
-        service_url = _route_origin_for_port(
-            namespace,
-            deployment_name,
-            request.POST.get("service_port", ""),
-            protocol,
-        )
-
+        service_url = _route_origin_for_port(namespace, deployment_name, _text(data, "service_port"), protocol)
         _create_cloudflare_public_route(
             headers=headers,
             base_url=base_url,
@@ -689,9 +724,25 @@ def create_deployment_public_route(request, namespace, deployment_name):
             service_url=service_url,
             path_regex=path_regex,
         )
-        messages.success(request, f"Created public route https://{hostname}.")
+        return hostname
     except Exception as error:
-        messages.error(request, f"Could not create public route: {error}")
+        raise _as_operation_error(error)
+
+
+@login_required
+@require_POST
+def create_deployment_public_route(request, namespace, deployment_name):
+    redirect_url = reverse(
+        "deployment_detail",
+        kwargs={"namespace": namespace, "deployment_name": deployment_name},
+    )
+    try:
+        hostname = add_deployment_public_route(namespace, deployment_name, request.POST)
+        audit.annotate(request, context={"hostname": hostname})
+        messages.success(request, f"Created public route https://{hostname}.")
+    except OperationError as error:
+        audit.annotate(request, error=error.message)
+        messages.error(request, f"Could not create public route: {error.message}")
 
     return redirect(redirect_url)
 
@@ -755,35 +806,28 @@ def _network_route_origin(machine, port, details, tunnel_id, protocol):
     raise ValueError("This port has no verified service destination.")
 
 
-@login_required
-@require_POST
-def create_machine_public_route(request):
-    try:
-        machine_name = request.POST.get("machine_name", "").strip()
-        tunnel_id = request.POST.get("tunnel_id", "").strip()
-        zone_id = request.POST.get("zone_id", "").strip()
-        protocol = request.POST.get("protocol", "").strip().lower()
-        subdomain = request.POST.get("subdomain", "").strip().lower()
-        path_regex = _public_route_path_regex(request.POST.get("path", ""))
-        service_port = int(request.POST.get("service_port", ""))
-        service_name = request.POST.get("service_name", "").strip()
-        namespace = request.POST.get("namespace", "").strip()
+def add_machine_public_route(data, request=None):
+    """Route a hostname through a machine tunnel to a port exposed on that machine.
 
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", subdomain):
-            raise ValueError("Enter a valid subdomain label.")
-        if protocol not in PUBLIC_ROUTE_PROTOCOLS:
-            raise ValueError("Choose a supported Cloudflare service protocol.")
-        if path_regex and protocol not in {"http", "https"}:
-            raise ValueError("Path matching is supported only for HTTP and HTTPS routes.")
+    ``data``: machine_name, tunnel_id, zone_id, subdomain, protocol,
+    service_port, optional path, and service_name/namespace when the port
+    belongs to a Kubernetes Service. Returns the new hostname.
+    """
+    try:
+        machine_name = _text(data, "machine_name")
+        tunnel_id = _text(data, "tunnel_id")
+        zone_id = _text(data, "zone_id")
+        protocol = _text(data, "protocol").lower()
+        subdomain = _text(data, "subdomain").lower()
+        path_regex = _public_route_path_regex(_text(data, "path"))
+        service_port = int(_text(data, "service_port"))
+        service_name = _text(data, "service_name")
+        namespace = _text(data, "namespace")
+        _validate_route_basics(subdomain, protocol, path_regex)
 
         cloudflare = get_cloudflare_credentials()
         headers, base_url, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
-        machine = Machine.objects.filter(name=machine_name).first()
-        if not machine or not any(
-            str(association.get("id", "")) == tunnel_id
-            for association in (machine.cf_tunnels or [])
-        ):
-            raise ValueError("Choose a tunnel associated with a registered machine.")
+        machine = _machine_with_tunnel(machine_name, tunnel_id, "Choose a tunnel associated with a registered machine.")
         if not any(str(item.get("id")) == tunnel_id for item in tunnels):
             raise ValueError("The selected tunnel is not available in this Cloudflare account.")
         zone = next((item for item in zones if item.get("id") == zone_id), None)
@@ -812,9 +856,21 @@ def create_machine_public_route(request):
             service_url=service_url,
             path_regex=path_regex,
         )
-        messages.success(request, f"Created public route https://{hostname}.")
+        return hostname
     except Exception as error:
-        messages.error(request, f"Could not create public route: {error}")
+        raise _as_operation_error(error)
+
+
+@login_required
+@require_POST
+def create_machine_public_route(request):
+    try:
+        hostname = add_machine_public_route(request.POST, request)
+        audit.annotate(request, context={"hostname": hostname})
+        messages.success(request, f"Created public route https://{hostname}.")
+    except OperationError as error:
+        audit.annotate(request, error=error.message)
+        messages.error(request, f"Could not create public route: {error.message}")
 
     return redirect(reverse("tunnels"))
 
@@ -885,60 +941,34 @@ def _remove_cloudflare_public_route(
         raise
 
 
-@login_required
-@require_POST
-def delete_deployment_public_route(request, namespace, deployment_name):
-    redirect_url = reverse(
-        "deployment_detail",
-        kwargs={"namespace": namespace, "deployment_name": deployment_name},
-    )
+def remove_deployment_public_route(namespace, deployment_name, data):
+    """Remove a deployment's public route (and its DNS record if unused).
+
+    ``data``: machine_name, tunnel_id, hostname, service_url, service_port
+    and the route's path regex (if it has one).
+    """
     try:
-        machine_name = request.POST.get("machine_name", "").strip()
-        tunnel_id = request.POST.get("tunnel_id", "").strip()
-        hostname = request.POST.get("hostname", "").strip().lower()
-        service_url = request.POST.get("service_url", "").strip()
-        requested_path = request.POST.get("path", "").strip() or None
-        service_port = request.POST.get("service_port", "")
+        machine_name = _text(data, "machine_name")
+        tunnel_id = _text(data, "tunnel_id")
+        hostname = _text(data, "hostname").lower()
+        service_url = _text(data, "service_url")
+        requested_path = _text(data, "path") or None
+        service_port = _text(data, "service_port")
 
-        machine = Machine.objects.filter(name=machine_name).first()
-        if not machine or not any(
-            str(association.get("id", "")) == tunnel_id
-            for association in (machine.cf_tunnels or [])
-        ):
-            raise ValueError("The route is not associated with this machine and tunnel.")
-
+        _machine_with_tunnel(machine_name, tunnel_id, "The route is not associated with this machine and tunnel.")
         cloudflare = get_cloudflare_credentials()
         headers, base_url, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
         if not any(str(item.get("id")) == tunnel_id for item in tunnels):
             raise ValueError("The selected tunnel is not available in this Cloudflare account.")
+        zone = _zone_for_hostname(zones, hostname)
 
-        zone = next(
-            (
-                item for item in sorted(
-                    zones,
-                    key=lambda item: len(item.get("name", "")),
-                    reverse=True,
-                )
-                if hostname == item.get("name", "").lower()
-                or hostname.endswith("." + item.get("name", "").lower())
-            ),
-            None,
-        )
-        if not zone:
-            raise ValueError("The route hostname is not in a domain owned by this account.")
-
-        _, selected_port = _deployment_service_port(
-            namespace, deployment_name, service_port
-        )
+        _, selected_port = _deployment_service_port(namespace, deployment_name, service_port)
         try:
             parsed_service = urlparse(service_url)
             service_origin_port = parsed_service.port
         except ValueError:
             raise ValueError("The route has an invalid origin service.")
-        allowed_ports = {
-            selected_port.port,
-            selected_port.node_port,
-        }
+        allowed_ports = {selected_port.port, selected_port.node_port}
         if (
             parsed_service.scheme not in PUBLIC_ROUTE_PROTOCOLS
             or not parsed_service.hostname
@@ -947,41 +977,42 @@ def delete_deployment_public_route(request, namespace, deployment_name):
             raise ValueError("The route does not match the selected deployment port.")
 
         _remove_cloudflare_public_route(
-            headers,
-            base_url,
-            cloudflare["account_id"],
-            tunnel_id,
-            zone["id"],
-            hostname,
-            service_url,
-            requested_path,
+            headers, base_url, cloudflare["account_id"], tunnel_id, zone["id"],
+            hostname, service_url, requested_path,
         )
-
-        messages.success(request, f"Removed public route for {hostname}.")
+        return hostname
     except Exception as error:
-        messages.error(request, f"Could not remove public route: {error}")
-
-    return redirect(redirect_url)
+        raise _as_operation_error(error)
 
 
 @login_required
 @require_POST
-def delete_machine_public_route(request):
+def delete_deployment_public_route(request, namespace, deployment_name):
+    redirect_url = reverse(
+        "deployment_detail",
+        kwargs={"namespace": namespace, "deployment_name": deployment_name},
+    )
     try:
-        machine_name = request.POST.get("machine_name", "").strip()
-        tunnel_id = request.POST.get("tunnel_id", "").strip()
-        hostname = request.POST.get("hostname", "").strip().lower()
-        service_url = request.POST.get("service_url", "").strip()
-        requested_path = request.POST.get("path", "").strip() or None
-        service_port = int(request.POST.get("service_port", ""))
+        hostname = remove_deployment_public_route(namespace, deployment_name, request.POST)
+        messages.success(request, f"Removed public route for {hostname}.")
+    except OperationError as error:
+        audit.annotate(request, error=error.message)
+        messages.error(request, f"Could not remove public route: {error.message}")
 
-        machine = Machine.objects.filter(name=machine_name).first()
-        if not machine or not any(
-            str(association.get("id", "")) == tunnel_id
-            for association in (machine.cf_tunnels or [])
-        ):
-            raise ValueError("The route is not associated with this machine and tunnel.")
+    return redirect(redirect_url)
 
+
+def remove_machine_public_route(data, request=None):
+    """Remove a public route shown on the network page for a machine port."""
+    try:
+        machine_name = _text(data, "machine_name")
+        tunnel_id = _text(data, "tunnel_id")
+        hostname = _text(data, "hostname").lower()
+        service_url = _text(data, "service_url")
+        requested_path = _text(data, "path") or None
+        service_port = int(_text(data, "service_port"))
+
+        _machine_with_tunnel(machine_name, tunnel_id, "The route is not associated with this machine and tunnel.")
         context = _network_data_context(request)
         port_details = (
             context.get("machine_exposed_port_services", {})
@@ -1002,79 +1033,85 @@ def delete_machine_public_route(request):
         headers, base_url, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
         if not any(str(item.get("id")) == tunnel_id for item in tunnels):
             raise ValueError("The selected tunnel is not available in this Cloudflare account.")
-        zone = next(
-            (
-                item for item in sorted(
-                    zones,
-                    key=lambda item: len(item.get("name", "")),
-                    reverse=True,
-                )
-                if hostname == item.get("name", "").lower()
-                or hostname.endswith("." + item.get("name", "").lower())
-            ),
-            None,
-        )
-        if not zone:
-            raise ValueError("The route hostname is not in a domain owned by this account.")
+        zone = _zone_for_hostname(zones, hostname)
 
         _remove_cloudflare_public_route(
-            headers,
-            base_url,
-            cloudflare["account_id"],
-            tunnel_id,
-            zone["id"],
-            hostname,
-            service_url,
-            requested_path,
+            headers, base_url, cloudflare["account_id"], tunnel_id, zone["id"],
+            hostname, service_url, requested_path,
         )
-        messages.success(request, f"Removed public route for {hostname}.")
+        return hostname
     except Exception as error:
-        messages.error(request, f"Could not remove public route: {error}")
+        raise _as_operation_error(error)
+
+
+@login_required
+@require_POST
+def delete_machine_public_route(request):
+    try:
+        hostname = remove_machine_public_route(request.POST, request)
+        messages.success(request, f"Removed public route for {hostname}.")
+    except OperationError as error:
+        audit.annotate(request, error=error.message)
+        messages.error(request, f"Could not remove public route: {error.message}")
 
     return redirect(reverse("tunnels"))
 
 
+def link_tunnel(machine_name, tunnel_id, name=None):
+    """Associate a Cloudflare tunnel with a machine (no-op if already linked)."""
+    tunnel_id = (tunnel_id or "").strip()
+    if not tunnel_id:
+        raise OperationError("tunnel_id is required")
+    try:
+        machine = Machine.objects.get(name=machine_name)
+    except Machine.DoesNotExist:
+        raise NotFound(f"machine {machine_name} does not exist")
+    tunnels = machine.cf_tunnels or []
+    if not any(tunnel.get("id") == tunnel_id for tunnel in tunnels):
+        tunnels.append({"id": tunnel_id, "name": name})
+    machine.cf_tunnels = tunnels
+    machine.save()
+    return machine
+
+
+def unlink_tunnel(machine_name, tunnel_id):
+    try:
+        machine = Machine.objects.get(name=machine_name)
+    except Machine.DoesNotExist:
+        raise NotFound(f"machine {machine_name} does not exist")
+    tunnels = machine.cf_tunnels or []
+    remaining = [tunnel for tunnel in tunnels if tunnel.get("id") != tunnel_id]
+    if len(remaining) == len(tunnels):
+        raise NotFound("That tunnel is not linked to this machine.")
+    machine.cf_tunnels = remaining
+    machine.save()
+    return machine
+
+
+def _back(request):
+    referer = request.META.get("HTTP_REFERER")
+    if referer and url_has_allowed_host_and_scheme(referer, allowed_hosts={request.get_host()}):
+        return redirect(referer)
+    return redirect(reverse("tunnels"))
+
+
+@login_required
+@require_POST
 def add_tunnel(request, machine_name):
-    if request.method == "POST":
-        name = request.POST.get("name")
-        tunnel_id = request.POST.get("tunnel_id")
-        if not tunnel_id:
-            return HttpResponse("tunnel_id is required", status=400)
-        
-        try:
-            machine = Machine.objects.get(name=machine_name)
-        except Machine.DoesNotExist:
-            return HttpResponse(f"machine {machine_name} does not exist", status=404)
-        
-        # associate the machine with this tunnel id
-        tunnels = machine.cf_tunnels if machine.cf_tunnels else []
-        found = False
-        for tunnel in tunnels:
-            if tunnel.get("id") == tunnel_id:
-                found = True
-                break
-        if not found:
-            tunnels.append({"id": tunnel_id, "name": name})
-        machine.cf_tunnels = tunnels
-        machine.save()
+    try:
+        link_tunnel(machine_name, request.POST.get("tunnel_id"), request.POST.get("name"))
+    except OperationError as error:
+        audit.annotate(request, error=error.message)
+        return HttpResponse(error.message, status=error.status)
+    return _back(request)
 
-        return redirect(request.META.get("HTTP_REFERER", reverse("tunnels")))    
-    else:
-        return HttpResponse("method not allowed", status=405)
 
+@login_required
+@require_POST
 def remove_tunnel(request, machine_name, tunnel_id):
-    if request.method == "POST":
-        try:
-            machine = Machine.objects.get(name=machine_name)
-        except Machine.DoesNotExist:
-            return HttpResponse(f"machine {machine_name} does not exist", status=404)
-        
-        # remove the tunnel id from the machine's cf_tunnels
-        tunnels = machine.cf_tunnels if machine.cf_tunnels else []
-        tunnels = [tunnel for tunnel in tunnels if tunnel.get("id") != tunnel_id]
-        machine.cf_tunnels = tunnels
-        machine.save()
-        
-        return redirect(request.META.get("HTTP_REFERER", reverse("tunnels")))
-    else:
-        return HttpResponse("method not allowed", status=405)
+    try:
+        unlink_tunnel(machine_name, tunnel_id)
+    except OperationError as error:
+        audit.annotate(request, error=error.message)
+        return HttpResponse(error.message, status=error.status)
+    return _back(request)

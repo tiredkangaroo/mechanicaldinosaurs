@@ -731,7 +731,14 @@ class DeleteDeploymentTests(TestCase):
             ),
         )
 
-        response = self.client.get(
+        self.client.force_login(User.objects.create_user(username="deleter"))
+        self.assertEqual(self.client.get(
+            reverse(
+                "delete_deployment",
+                kwargs={"namespace": "default", "deployment_name": "example-deployment"},
+            )
+        ).status_code, 405)
+        response = self.client.post(
             reverse(
                 "delete_deployment",
                 kwargs={"namespace": "default", "deployment_name": "example-deployment"},
@@ -865,7 +872,8 @@ class UpdateDeploymentTests(TestCase):
         response = self.client.post(self.url, {"ports": "invalid"})
 
         self.assertEqual(response.status_code, 400)
-        read_deployment.assert_called_once()
+        # Input is validated before anything is sent to Kubernetes.
+        read_deployment.assert_not_called()
 
 
 class DeploymentSyncTests(TestCase):
@@ -1458,8 +1466,8 @@ class APIKeyTests(TestCase):
         api_key.refresh_from_db()
         self.assertIsNone(api_key.revoked_at)
 
-    @patch("console.api_views.k3.kube_app_api.patch_namespaced_deployment")
-    @patch("console.api_views.k3.configure")
+    @patch("console.k3_views.k3.kube_app_api.patch_namespaced_deployment")
+    @patch("console.k3_views.k3.configure")
     def test_restart_endpoint_requires_key_and_permission(
         self, configure, patch_deployment
     ):
@@ -1489,8 +1497,8 @@ class APIKeyTests(TestCase):
         configure.assert_not_called()
         patch_deployment.assert_not_called()
 
-    @patch("console.api_views.k3.kube_app_api.patch_namespaced_deployment")
-    @patch("console.api_views.k3.configure")
+    @patch("console.k3_views.k3.kube_app_api.patch_namespaced_deployment")
+    @patch("console.k3_views.k3.configure")
     def test_restart_endpoint_patches_restart_annotation(
         self, configure, patch_deployment
     ):
@@ -1521,3 +1529,444 @@ class APIKeyTests(TestCase):
         )
         api_key = APIKey.objects.get(name="Image workflow")
         self.assertIsNotNone(api_key.last_used_at)
+
+
+# --- API and audit log ---------------------------------------------------------
+
+from django.http import HttpResponse  # noqa: E402
+from django.urls import get_resolver, URLPattern, URLResolver  # noqa: E402
+
+from .api_key_permissions import VALID_PERMISSIONS  # noqa: E402
+from .audit_events import EVENTS  # noqa: E402
+from .models import AuditLog  # noqa: E402
+
+
+def _make_key(user, permissions, raw_key=None):
+    raw_key = raw_key or f"mdk_test_{user.username}_{len(permissions)}_{APIKey.objects.count()}"
+    APIKey.objects.create(
+        user=user,
+        name=f"key for {user.username}",
+        key_prefix=raw_key[:12],
+        key_hash=hashlib.sha256(raw_key.encode()).hexdigest(),
+        permissions=list(permissions),
+    )
+    return raw_key
+
+
+class APITestCase(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="api-user", password="pw")
+        self.admin = User.objects.create_superuser(username="api-admin", password="pw")
+
+    def call(self, method, url, key=None, data=None, **extra):
+        if key:
+            extra["HTTP_AUTHORIZATION"] = f"Bearer {key}"
+        handler = getattr(self.client, method.lower())
+        if data is not None:
+            return handler(url, data=data, content_type="application/json", **extra)
+        return handler(url, **extra)
+
+    def last_event(self):
+        return AuditLog.objects.order_by("-id").first()
+
+
+class AuditEventRegistryTests(TestCase):
+    def test_every_route_has_an_audit_event(self):
+        def names(patterns):
+            for pattern in patterns:
+                if isinstance(pattern, URLResolver):
+                    if pattern.app_name == "admin":
+                        continue
+                    yield from names(pattern.url_patterns)
+                elif isinstance(pattern, URLPattern) and pattern.name:
+                    yield pattern.name
+
+        missing = sorted(set(names(get_resolver().url_patterns)) - set(EVENTS) - {"health"})
+        self.assertEqual(missing, [], "Add these routes to console/audit_events.py")
+
+
+class UIAuditLogTests(APITestCase):
+    @patch("console.k3_views.deployment_details", return_value={
+        "deployment": {}, "containers": [], "service_ports": [], "pods": [],
+        "service_name": None, "service_cluster_ip": None, "public_routes_status": "available",
+    })
+    @patch("console.k3_views.render", return_value=HttpResponse("ok"))
+    def test_viewing_a_deployment_is_a_semantic_event(self, render, details):
+        self.client.force_login(self.user)
+        self.client.get(reverse("deployment_detail", kwargs={"namespace": "prod", "deployment_name": "web"}))
+
+        entry = self.last_event()
+        self.assertEqual(entry.action, "deployment.viewed")
+        self.assertEqual(entry.description, "Viewed deployment web in prod")
+        self.assertEqual(entry.target_type, "deployment")
+        self.assertEqual(entry.target_id, "prod/web")
+        self.assertEqual(entry.source, AuditLog.SOURCE_UI)
+        self.assertEqual(entry.user, self.user)
+        self.assertEqual(entry.outcome, "success")
+
+    def test_secrets_are_never_logged(self):
+        self.client.force_login(self.user)
+        self.client.post(reverse("add_machine"), {
+            "name": "box", "hostport": "10.0.0.2:8000", "secret_key": "super-secret-value",
+        })
+        entry = self.last_event()
+        self.assertEqual(entry.action, "machine.created")
+        self.assertEqual(entry.description, "Added machine box")
+        self.assertEqual(entry.metadata, {"name": "box", "hostport": "10.0.0.2:8000", "method": "POST"})
+        self.assertNotIn("super-secret-value", str(AuditLog.objects.values_list()))
+
+    def test_failed_and_successful_sign_ins_are_recorded(self):
+        self.client.post(reverse("login"), {"username": "api-user", "password": "wrong"})
+        failed = self.last_event()
+        self.assertEqual(failed.action, "auth.login_failed")
+        self.assertEqual(failed.outcome, "failure")
+        self.assertEqual(failed.actor, "api-user")
+        self.assertIsNone(failed.user)
+        self.assertNotIn("wrong", str(failed.metadata))
+
+        self.client.post(reverse("login"), {"username": "api-user", "password": "pw"})
+        ok = self.last_event()
+        self.assertEqual((ok.action, ok.outcome, ok.user), ("auth.login", "success", self.user))
+
+        self.client.get(reverse("logout"))
+        self.assertEqual((self.last_event().action, self.last_event().user), ("auth.logout", self.user))
+
+    def test_sign_in_rejects_offsite_next_url(self):
+        response = self.client.post(
+            reverse("login"),
+            {"username": "api-user", "password": "pw", "next": "https://evil.example/"},
+        )
+        self.assertEqual(response["Location"], reverse("index"))
+
+    def test_operation_errors_are_recorded_as_failures(self):
+        self.client.force_login(self.user)
+        self.client.post(reverse("add_machine"), {"name": "add", "hostport": "x:1", "secret_key": "s"})
+        entry = self.last_event()
+        self.assertEqual(entry.outcome, "failure")
+        self.assertIn("can't be 'add'", entry.metadata["error"])
+
+    def test_previously_unauthenticated_pages_now_require_sign_in(self):
+        for name, kwargs in (
+            ("deploy", {}),
+            ("tunnels", {}),
+            ("create_automation", {}),
+            ("pod_logs", {"namespace": "default", "pod_name": "p"}),
+            ("download_iso", {"machine_name": "m"}),
+        ):
+            with self.subTest(name=name):
+                response = self.client.get(reverse(name, kwargs=kwargs))
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(response["Location"].startswith("/login/"))
+
+    def test_audit_log_is_read_only_in_django_admin(self):
+        self.client.force_login(self.admin)
+        entry = AuditLog.objects.create(action="x", description="x", ipaddr="1.1.1.1")
+        change_url = reverse("admin:console_auditlog_change", args=[entry.id])
+        self.assertEqual(self.client.get(reverse("admin:console_auditlog_add")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("admin:console_auditlog_delete", args=[entry.id])).status_code, 403)
+        self.client.post(change_url, {"action": "edited", "description": "edited", "ipaddr": "2.2.2.2"})
+        entry.refresh_from_db()
+        self.assertEqual(entry.action, "x")
+
+
+class APIAuthTests(APITestCase):
+    def test_requests_without_a_valid_key_are_rejected_and_audited(self):
+        response = self.call("GET", reverse("api_machines"))
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response["WWW-Authenticate"], "Bearer")
+        entry = self.last_event()
+        self.assertEqual((entry.source, entry.outcome, entry.action), ("api", "denied", "machine.list_viewed"))
+
+        response = self.call("GET", reverse("api_machines"), key="mdk_not_a_real_key")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.last_event().metadata["presented_key_prefix"], "mdk_not_a_re")
+
+    def test_session_cookies_do_not_authenticate_the_api(self):
+        self.client.force_login(self.admin)
+        self.assertEqual(self.call("GET", reverse("api_machines")).status_code, 401)
+
+    def test_revoked_keys_and_inactive_users_are_rejected(self):
+        key = _make_key(self.user, ["machines:read"])
+        self.assertEqual(self.call("GET", reverse("api_machines"), key).status_code, 200)
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(self.call("GET", reverse("api_machines"), key).status_code, 401)
+
+    def test_permissions_are_enforced_per_method(self):
+        key = _make_key(self.user, ["machines:read"])
+        response = self.call("POST", reverse("api_machines"), key, {"name": "a", "hostport": "h:1", "secret_key": "s"})
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("machines:write", response.json()["error"])
+        self.assertFalse(Machine.objects.exists())
+        self.assertEqual(self.last_event().outcome, "denied")
+
+    def test_unsupported_methods_and_bad_json(self):
+        key = _make_key(self.user, ["machines:write", "machines:read"])
+        response = self.call("PUT", reverse("api_machines"), key, {})
+        self.assertEqual(response.status_code, 405)
+        self.assertIn("POST", response["Allow"])
+        response = self.client.post(
+            reverse("api_machines"), data="not json", content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {key}",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_unknown_body_fields_are_rejected(self):
+        key = _make_key(self.user, ["machines:write"])
+        response = self.call("POST", reverse("api_machines"), key, {"name": "a", "hostport": "h:1", "secret_key": "s", "typo": 1})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("typo", response.json()["error"])
+
+    def test_me_works_with_any_permission(self):
+        key = _make_key(self.user, ["vms:read"])
+        response = self.call("GET", reverse("api_me"), key)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["user"]["username"], "api-user")
+        self.assertEqual(response.json()["api_key"]["permissions"], ["vms:read"])
+
+
+class APIEndpointTests(APITestCase):
+    def test_machine_lifecycle_is_audited_and_never_returns_secrets(self):
+        key = _make_key(self.user, ["machines:read", "machines:write"])
+        response = self.call("POST", reverse("api_machines"), key, {
+            "name": "box", "hostport": "10.0.0.2:8000", "secret_key": "daemon-secret",
+        })
+        self.assertEqual(response.status_code, 201)
+        self.assertNotIn("daemon-secret", response.content.decode())
+        created = self.last_event()
+        self.assertEqual(
+            (created.action, created.source, created.user, created.target_id),
+            ("machine.created", "api", self.user, "box"),
+        )
+        self.assertEqual(created.api_key.permissions, ["machines:read", "machines:write"])
+        self.assertNotIn("daemon-secret", str(created.metadata))
+
+        response = self.call("POST", reverse("api_machines"), key, {
+            "name": "box", "hostport": "10.0.0.3:8000", "secret_key": "x",
+        })
+        self.assertEqual(response.status_code, 409)
+
+        listing = self.call("GET", reverse("api_machines"), key).json()
+        self.assertEqual(listing, {"machines": [{"name": "box", "hostport": "10.0.0.2:8000", "tunnels": []}]})
+
+        response = self.call("POST", reverse("api_machine_tunnels", kwargs={"machine_name": "box"}), key, {"tunnel_id": "t1", "name": "main"})
+        self.assertEqual(response.json()["tunnels"], [{"id": "t1", "name": "main"}])
+        response = self.call("DELETE", reverse("api_machine_tunnel", kwargs={"machine_name": "box", "tunnel_id": "t1"}), key)
+        self.assertEqual(response.status_code, 204)
+
+        response = self.call("DELETE", reverse("api_machine", kwargs={"machine_name": "box"}), key)
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(self.last_event().description, "Deleted machine box")
+        self.assertEqual(self.call("DELETE", reverse("api_machine", kwargs={"machine_name": "box"}), key).status_code, 404)
+
+    @patch("console.k3_views.k3.configure")
+    @patch("console.k3_views.k3.kube_core_api.create_namespaced_service")
+    @patch("console.k3_views.k3.kube_app_api.create_namespaced_deployment")
+    def test_create_deployment(self, create_deployment, create_service, configure):
+        key = _make_key(self.user, ["deployments:write"])
+        response = self.call("POST", reverse("api_deployments"), key, {
+            "name": "web",
+            "image": "nginx:1.27",
+            "namespace": "prod",
+            "replicas": 2,
+            "env": {"MODE": "production", "API_TOKEN": "hunter2"},
+            "ports": [{"container_port": 80, "service_port": 8080}],
+            "resources": {"requests": {"cpu": "100m"}},
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(response.json(), {"namespace": "prod", "name": "web-deployment"})
+
+        body = create_deployment.call_args.kwargs["body"]
+        container = body.spec.template.spec.containers[0]
+        self.assertEqual([(e.name, e.value) for e in container.env], [("MODE", "production"), ("API_TOKEN", "hunter2")])
+        self.assertEqual(container.resources.requests, {"cpu": "100m"})
+        self.assertEqual(body.spec.replicas, 2)
+        create_service.assert_called_once()
+        self.assertEqual(Deployment.objects.get(name="web-deployment").service_name, "web-service")
+
+        entry = self.last_event()
+        self.assertEqual(entry.action, "deployment.created")
+        self.assertEqual(entry.target_id, "prod/web-deployment")
+        self.assertNotIn("hunter2", str(entry.metadata))
+
+    def test_create_deployment_validates_input(self):
+        key = _make_key(self.user, ["deployments:write"])
+        for payload in (
+            {"name": "Bad Name", "image": "nginx"},
+            {"name": "web", "image": "nginx", "replicas": 0},
+            {"name": "web", "image": "nginx", "ports": [{"container_port": 99999, "service_port": 1}]},
+            {"name": "web", "image": "nginx", "health_check_url": "file:///etc/passwd"},
+        ):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.call("POST", reverse("api_deployments"), key, payload).status_code, 400)
+
+    @patch("console.k3_views.k3.configure")
+    @patch("console.k3_views.k3.kube_core_api.list_namespaced_service", return_value=SimpleNamespace(items=[]))
+    @patch("console.k3_views.k3.kube_app_api.patch_namespaced_deployment")
+    @patch("console.k3_views.k3.kube_app_api.read_namespaced_deployment")
+    def test_patch_deployment_only_changes_given_fields(self, read_deployment, patch_deployment, list_services, configure):
+        read_deployment.return_value = SimpleNamespace(
+            metadata=SimpleNamespace(name="web-deployment", namespace="prod"),
+            spec=SimpleNamespace(
+                replicas=2,
+                selector=SimpleNamespace(match_labels={"app": "web"}),
+                template=SimpleNamespace(
+                    metadata=SimpleNamespace(labels={"app": "web"}),
+                    spec=SimpleNamespace(containers=[client.V1Container(
+                        name="web-container", image="nginx:1.26",
+                        env=[client.V1EnvVar(name="KEEP", value="me")],
+                        ports=[client.V1ContainerPort(container_port=80)],
+                    )]),
+                ),
+            ),
+        )
+        key = _make_key(self.user, ["deployments:write"])
+        url = reverse("api_deployment", kwargs={"namespace": "prod", "deployment_name": "web-deployment"})
+        response = self.call("PATCH", url, key, {"image": "nginx:1.27", "health_check_url": "https://web.example/health"})
+        self.assertEqual(response.status_code, 200, response.content)
+        container = patch_deployment.call_args.kwargs["body"]["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(container["image"], "nginx:1.27")
+        self.assertEqual(container["env"], [{"name": "KEEP", "value": "me"}])
+        self.assertEqual(container["ports"], [{"containerPort": 80}])
+        self.assertEqual(patch_deployment.call_args.kwargs["body"]["spec"]["replicas"], 2)
+        self.assertEqual(response.json()["health_check_url"], "https://web.example/health")
+        self.assertEqual(self.last_event().action, "deployment.updated")
+
+    @patch("console.k3_views.k3.configure")
+    @patch("console.k3_views.k3.kube_app_api.patch_namespaced_deployment_scale")
+    def test_start_and_stop_deployment(self, scale, configure):
+        Deployment.objects.create(namespace="prod", name="web", replicas_desired=3)
+        key = _make_key(self.user, ["deployments:write"])
+        kwargs = {"namespace": "prod", "deployment_name": "web"}
+        self.assertEqual(self.call("POST", reverse("api_deployment_stop", kwargs=kwargs), key).status_code, 202)
+        self.assertEqual(scale.call_args.kwargs["body"].spec.replicas, 0)
+        response = self.call("POST", reverse("api_deployment_start", kwargs=kwargs), key)
+        self.assertEqual(response.json()["replicas"], 3)
+        self.assertEqual(self.last_event().description, "Started deployment web in prod")
+
+    def test_restart_only_key_cannot_do_anything_else(self):
+        key = _make_key(self.user, ["restart_deployment"])
+        kwargs = {"namespace": "prod", "deployment_name": "web"}
+        self.assertEqual(self.call("POST", reverse("api_deployment_stop", kwargs=kwargs), key).status_code, 403)
+        self.assertEqual(self.call("GET", reverse("api_deployments"), key).status_code, 403)
+
+    @patch("console.automation_views.requests.post")
+    def test_create_automation_sends_engine_format(self, post):
+        post.return_value = SimpleNamespace(status_code=201, text="")
+        key = _make_key(self.user, ["automations:write"])
+        response = self.call("POST", reverse("api_automations"), key, {
+            "trigger": {"type": "time", "time": "2027-01-01T00:00:00+00:00"},
+            "condition": {"variable": "machines_info.box.cpu_temp", "op": "greater than", "value": 80},
+            "action": {"type": "email", "email": {"to": "ops@example.com", "subject": "Hot", "body": "CPU hot"}},
+        })
+        self.assertEqual(response.status_code, 201, response.content)
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["trigger"], {"type": "time", "time": 1798761600})
+        self.assertFalse(sent["enabled"])
+        self.assertEqual(sent["condition"]["not"], False)
+        entry = self.last_event()
+        self.assertEqual(entry.description, f"Created automation {response.json()['id']}")
+
+        bad = self.call("POST", reverse("api_automations"), key, {"trigger": {"type": "never"}, "action": {"type": "email"}})
+        self.assertEqual(bad.status_code, 400)
+
+    def test_settings_never_return_secrets(self):
+        key = Fernet.generate_key().decode("ascii")
+        api_key = _make_key(self.user, ["settings:read", "settings:write"])
+        with patch.dict(os.environ, {"CONSOLE_CREDENTIALS_ENCRYPTION_KEY": key}):
+            response = self.call("PUT", reverse("api_settings_cloudflare"), api_key, {
+                "account_id": "acct", "api_token": "cf-secret-token",
+            })
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()["credentials_configured"], True)
+            everything = self.call("GET", reverse("api_settings"), api_key)
+        self.assertNotIn("cf-secret-token", response.content.decode() + everything.content.decode())
+        self.assertNotIn("cf-secret-token", str(AuditLog.objects.values_list()))
+        self.assertEqual(self.last_event().action, "settings.viewed")
+
+    def test_api_keys_cannot_escalate(self):
+        key = _make_key(self.user, ["api_keys:write", "machines:read"])
+        url = reverse("api_api_keys")
+        response = self.call("POST", url, key, {"name": "ci", "permissions": ["machines:write"]})
+        self.assertEqual(response.status_code, 403)
+        response = self.call("POST", url, key, {"name": "ci", "permissions": ["machines:read"]})
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.json()["key"].startswith("mdk_"))
+        self.assertNotIn(response.json()["key"], str(AuditLog.objects.values_list()))
+
+        new_id = response.json()["id"]
+        self.assertEqual(self.call("DELETE", reverse("api_api_key", kwargs={"key_id": new_id}), key).status_code, 204)
+        self.assertIsNotNone(APIKey.objects.get(id=new_id).revoked_at)
+
+    def test_users_cannot_see_or_revoke_other_users_keys(self):
+        other = User.objects.create_user(username="other")
+        _make_key(other, ["machines:read"])
+        other_id = APIKey.objects.get(user=other).id
+        key = _make_key(self.user, ["api_keys:read", "api_keys:write"])
+        self.assertEqual(len(self.call("GET", reverse("api_api_keys"), key).json()["api_keys"]), 1)
+        self.assertEqual(self.call("DELETE", reverse("api_api_key", kwargs={"key_id": other_id}), key).status_code, 404)
+
+    def test_non_superusers_cannot_grant_audit_log_access(self):
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("create_api_key"), {"name": "x", "permissions": ["audit_log:read"]})
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(APIKey.objects.exists())
+        self.assertNotContains(self.client.get(reverse("api_keys")), 'value="audit_log:read"', status_code=200)
+
+
+class AuditLogAPITests(APITestCase):
+    def test_only_superusers_can_read_the_audit_log(self):
+        user_key = _make_key(self.user, ["audit_log:read"])  # e.g. granted before a demotion
+        response = self.call("GET", reverse("api_audit_log"), user_key)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.last_event().outcome, "denied")
+
+        admin_without_scope = _make_key(self.admin, ["machines:read"])
+        self.assertEqual(self.call("GET", reverse("api_audit_log"), admin_without_scope).status_code, 403)
+
+    def test_superusers_can_read_and_filter_the_audit_log(self):
+        admin_key = _make_key(self.admin, ["audit_log:read", "machines:read"])
+        self.call("GET", reverse("api_machines"), admin_key)
+        self.client.force_login(self.user)
+        self.client.get(reverse("index"))
+
+        response = self.call("GET", reverse("api_audit_log"), admin_key)
+        self.assertEqual(response.status_code, 200)
+        actions = [e["action"] for e in response.json()["entries"]]
+        self.assertEqual(actions[:2], ["dashboard.viewed", "machine.list_viewed"])
+
+        response = self.call("GET", reverse("api_audit_log") + "?source=api&action_prefix=machine.", admin_key)
+        entries = response.json()["entries"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["actor"], "api-admin")
+        self.assertIsNotNone(entries[0]["api_key_id"])
+
+        # Reading the audit log is itself audited.
+        self.assertEqual(self.last_event().action, "audit_log.viewed")
+
+        response = self.call("GET", reverse("api_audit_log_entry", kwargs={"entry_id": entries[0]["id"]}), admin_key)
+        self.assertEqual(response.json()["description"], "Listed machines")
+
+    def test_pagination(self):
+        for i in range(5):
+            AuditLog.objects.create(action="test.event", description=str(i), ipaddr="1.1.1.1")
+        admin_key = _make_key(self.admin, ["audit_log:read"])
+        page = self.call("GET", reverse("api_audit_log") + "?action=test.event&limit=2", admin_key).json()
+        self.assertEqual([e["description"] for e in page["entries"]], ["4", "3"])
+        page = self.call("GET", reverse("api_audit_log") + f"?action=test.event&limit=2&before={page['next_before']}", admin_key).json()
+        self.assertEqual([e["description"] for e in page["entries"]], ["2", "1"])
+
+    def test_the_audit_log_cannot_be_changed_through_the_api(self):
+        entry = AuditLog.objects.create(action="test.event", description="original", ipaddr="1.1.1.1")
+        admin_key = _make_key(self.admin, sorted(VALID_PERMISSIONS))
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            for url in (reverse("api_audit_log"), reverse("api_audit_log_entry", kwargs={"entry_id": entry.id})):
+                with self.subTest(method=method, url=url):
+                    response = self.call(method, url, admin_key, {"description": "tampered"})
+                    self.assertEqual(response.status_code, 405)
+        attempt = self.last_event()
+        self.assertEqual(attempt.action, "request.method_not_allowed")
+        self.assertIn("DELETE request to /api/v1/audit-log/", attempt.description)
+        entry.refresh_from_db()
+        self.assertEqual(entry.description, "original")
+        self.assertTrue(AuditLog.objects.filter(id=entry.id).exists())

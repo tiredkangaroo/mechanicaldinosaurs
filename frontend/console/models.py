@@ -101,14 +101,51 @@ class Automation(models.Model):
     json_data = models.JSONField() # automationcommunicable (automation_engine/automation.go:130, symbol: AutomationCommunicable)
 
 class AuditLog(models.Model):
-    action = models.CharField(max_length=256)
-    detail = models.TextField()
+    """An append-only record of something a person (or API key) did.
+
+    Entries describe *events* ("Viewed deployment web in production"), not raw
+    HTTP requests. Request bodies, headers and secrets are never stored; only
+    whitelisted, non-secret fields end up in ``metadata``.
+    """
+
+    SOURCE_UI = "ui"
+    SOURCE_API = "api"
+    SOURCE_CHOICES = ((SOURCE_UI, "Web console"), (SOURCE_API, "API"))
+
+    OUTCOME_SUCCESS = "success"
+    OUTCOME_FAILURE = "failure"
+    OUTCOME_DENIED = "denied"
+    OUTCOME_CHOICES = (
+        (OUTCOME_SUCCESS, "Succeeded"),
+        (OUTCOME_FAILURE, "Failed"),
+        (OUTCOME_DENIED, "Denied"),
+    )
+
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+    user = models.ForeignKey(User, on_delete=models.PROTECT, null=True, blank=True)
+    # Username at the time of the event (also set for failed sign-ins).
+    actor = models.CharField(max_length=150, blank=True)
+    api_key = models.ForeignKey(
+        "APIKey", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="audit_events",
+    )
+    source = models.CharField(max_length=8, choices=SOURCE_CHOICES, default=SOURCE_UI)
+    action = models.CharField(max_length=64, db_index=True)
+    description = models.CharField(max_length=512)
+    target_type = models.CharField(max_length=32, blank=True, db_index=True)
+    target_id = models.CharField(max_length=512, blank=True)
+    outcome = models.CharField(max_length=16, choices=OUTCOME_CHOICES, default=OUTCOME_SUCCESS)
+    status_code = models.PositiveSmallIntegerField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
     ipaddr = models.CharField(max_length=1024)
-    timestamp = models.DateTimeField(auto_now_add=True)
-    user = models.ForeignKey(User, on_delete=models.PROTECT, null=True)
+    user_agent = models.CharField(max_length=512, blank=True)
+
+    class Meta:
+        ordering = ["-timestamp", "-id"]
 
     def __str__(self):
-        return f"{self.action} from {self.ipaddr} at {self.timestamp} by {self.user}"
+        who = self.actor or "anonymous"
+        return f"[{self.timestamp:%Y-%m-%d %H:%M:%S}] {who}: {self.description} ({self.outcome})"
 
 # class Automation(models.Model):
 #     automation_id = models.CharField(max_length=36, primary_key=True)

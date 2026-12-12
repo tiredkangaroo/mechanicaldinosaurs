@@ -1,0 +1,668 @@
+# Mechanical Dinosaurs console API (v1)
+
+The API can do everything the web console can do, plus read the audit log.
+It is served by the console under `/api/v1/`.
+
+- [Authentication](#authentication)
+- [Permissions](#permissions)
+- [Conventions](#conventions)
+- [Audit logging](#audit-logging)
+- Endpoints: [Identity](#identity) · [Machines](#machines) ·
+  [Virtual machines](#virtual-machines) · [Shell sessions](#shell-sessions) ·
+  [Deployments](#deployments) · [Public routes](#public-routes) ·
+  [Automations](#automations) · [Network](#network) · [Settings](#settings) ·
+  [API keys](#api-keys) · [Audit log](#audit-log)
+- [Endpoint summary](#endpoint-summary)
+
+## Authentication
+
+Every request needs an API key in the `Authorization` header:
+
+```http
+Authorization: Bearer mdk_…
+```
+
+Create a key in the console under **Settings → API keys** (or with
+[`POST /api-keys/`](#create-a-key)). The key is shown once; only its SHA-256
+hash is stored.
+
+A key acts as the user who created it. It stops working when it is revoked or
+when its user is deactivated. Signed-in browser sessions do **not**
+authenticate API requests, so CSRF tokens are not needed.
+
+| Status | Meaning |
+| --- | --- |
+| `401` | No key, an unknown or revoked key, or an inactive user. The response has `WWW-Authenticate: Bearer`. |
+| `403` | The key is valid but lacks the permission for this endpoint, or (audit log) its user isn't a superuser. |
+
+## Permissions
+
+Each key carries a list of permissions. An endpoint lists which permission it
+needs; when two are listed, either is enough.
+
+| Permission | Allows |
+| --- | --- |
+| `machines:read` | List and view machines |
+| `machines:write` | Add and delete machines, link and unlink Cloudflare tunnels |
+| `vms:read` | List and view VMs, VM sessions and VM creation options |
+| `vms:write` | Create, start, stop, restart and delete VMs; open and close VM sessions; download ISOs |
+| `shell` | Open, list and close machine shell sessions |
+| `deployments:read` | List and view deployments, resource metrics and pod logs |
+| `deployments:write` | Create, update, start, stop, restart and delete deployments |
+| `restart_deployment` | Restart a deployment, and nothing else (for CI/image-build workflows) |
+| `automations:read` | List and view automations |
+| `automations:write` | Create, enable, disable, clear errors on and delete automations |
+| `network:read` | View network routes, tunnels and public-route options |
+| `network:write` | Create and remove public routes |
+| `settings:read` | View Kubernetes, Cloudflare and email settings (never secrets) |
+| `settings:write` | Change and test those settings |
+| `api_keys:read` | List your own API keys |
+| `api_keys:write` | Create and revoke your own API keys |
+| `audit_log:read` | Read the audit log. **The key's user must also be a superuser.** Only superusers can grant it. |
+
+A key can't create another key with permissions it doesn't have itself.
+
+## Conventions
+
+- **Base URL:** `https://<console host>/api/v1/`. Every path ends in a slash;
+  a request without one is redirected (and a non-GET redirect fails).
+- **Request bodies** are JSON objects with `Content-Type: application/json`.
+  Unknown fields are rejected with `400` so typos don't go unnoticed.
+- **Responses** are JSON, except pod logs (plain text) and `204 No Content`.
+- **Errors** look like `{"error": "Human-readable message."}`.
+
+| Status | Meaning |
+| --- | --- |
+| `200` / `201` / `202` / `204` | OK / created / accepted (the change is in progress) / done, no body |
+| `400` | Invalid input |
+| `404` | The machine, VM, deployment, automation, key or entry doesn't exist |
+| `405` | The endpoint doesn't support this method (the `Allow` header lists those it does) |
+| `409` | Conflict: the name is taken, an unclaimed session exists, or saved credentials can't be decrypted |
+| `502` / `503` / `504` | A machine daemon, Kubernetes, Cloudflare, Resend or the automation engine failed or is unreachable |
+
+Examples below use:
+
+```sh
+export MD=https://mechanicaldinosaurs.net/api/v1
+export KEY=mdk_…
+```
+
+## Audit logging
+
+Every API call is written to the audit log in the same way as console
+activity, as a named event such as `deployment.created` ("Created deployment web
+in prod"), together with the key, its user, the outcome, the IP address and the
+user agent. Calls that fail authentication or permission checks are recorded
+as `denied`.
+
+Request bodies are never stored in full. Only named, non-secret fields are
+recorded (for example a deployment's image and replica count, but never its
+environment variables, a machine's secret key, tokens or API keys).
+
+---
+
+## Identity
+
+### `GET /me/`
+
+Any permission. Returns the key and its user.
+
+```json
+{
+  "user": {"username": "aji", "is_superuser": false},
+  "api_key": {
+    "id": 4, "name": "CI", "key_prefix": "mdk_AbCdEfGh",
+    "permissions": ["deployments:read", "restart_deployment"],
+    "created_at": "2026-12-01T10:00:00+00:00",
+    "last_used_at": "2026-12-12T09:30:00+00:00",
+    "revoked_at": null
+  }
+}
+```
+
+## Machines
+
+A machine object never includes its daemon secret:
+
+```json
+{"name": "pineapple", "hostport": "10.0.0.5:8000", "tunnels": [{"id": "c0ffee…", "name": "home"}]}
+```
+
+### `GET /machines/` — `machines:read`
+
+```json
+{"machines": [ {…machine…} ]}
+```
+
+### `POST /machines/` — `machines:write`
+
+| Field | Type | |
+| --- | --- | --- |
+| `name` | string | Required. 1–63 letters, digits, `.`, `_` or `-`; not `add`. |
+| `hostport` | string | Required. The machine daemon's `host:port`. |
+| `secret_key` | string | Required. The daemon's bearer secret. Never returned. |
+
+Returns `201` with the machine. `409` if the name is taken.
+
+### `GET /machines/{machine}/` — `machines:read`
+
+Queries the machine daemon and Cloudflare. Each part fails on its own and is
+then `{"error": "…"}`.
+
+```json
+{
+  "name": "pineapple", "hostport": "10.0.0.5:8000", "tunnels": [],
+  "info": {"cpu": "…", "cpu_num": 8, "memory": 17179869184, "memory_used": 4294967296,
+           "storage_capacity": 512110190592, "storage_used": 1073741824, "uptime": 86400, "os": "linux"},
+  "vms_available": true,
+  "vms": [ {…as returned by the daemon…} ],
+  "account_tunnels": [{"id": "c0ffee…", "name": "home"}],
+  "shell_sessions": [ {…session…} ]
+}
+```
+
+### `DELETE /machines/{machine}/` — `machines:write`
+
+Removes the machine from the console (nothing on the machine is touched). `204`.
+
+### `POST /machines/{machine}/tunnels/` — `machines:write`
+
+Links a Cloudflare tunnel to the machine: `{"tunnel_id": "c0ffee…", "name": "home"}`
+(`name` is optional). Returns `201` with the machine. Linking twice is harmless.
+
+### `DELETE /machines/{machine}/tunnels/{tunnel_id}/` — `machines:write`
+
+Unlinks a tunnel. `204`, or `404` if it isn't linked.
+
+### `POST /machines/{machine}/isos/` — `vms:write`
+
+Starts downloading a boot image onto the machine: `{"url": "https://…/image.iso"}`.
+Returns `202 {"status": "downloading", "url": "…"}`.
+
+## Virtual machines
+
+### `GET /machines/{machine}/vm-options/` — `vms:read`
+
+What can be used to create a VM:
+
+```json
+{"boot_files": ["debian-12.iso"], "max_memory_mb": 16384, "max_cpus": 8, "max_disk_gb": 476}
+```
+
+### `GET /machines/{machine}/vms/` — `vms:read`
+
+`{"vms": [ … ]}` as reported by the machine daemon.
+
+### `POST /machines/{machine}/vms/` — `vms:write`
+
+| Field | Type | |
+| --- | --- | --- |
+| `name` | string | Required. No spaces or slashes. |
+| `vcpus` | integer | Required, ≥ 1 |
+| `memory_mb` | number | Required (MB) |
+| `disk_gb` | number | Required (GB) |
+| `boot_file` | string | Required, one of `vm-options.boot_files` |
+| `graphics_type` | string | Optional, e.g. `vnc` |
+
+Waits for the daemon to create the VM, then returns `201 {"machine": "…", "name": "…"}`.
+
+### `GET /machines/{machine}/vms/{vm}/` — `vms:read`
+
+`{"vm": {…daemon VM details…}, "sessions": [ {…session…} ]}`
+
+### `DELETE /machines/{machine}/vms/{vm}/` — `vms:write`
+
+Deletes the VM and its disk. `204`.
+
+### `POST /machines/{machine}/vms/{vm}/start/` · `stop/` · `restart/` — `vms:write`
+
+`stop` and `restart` accept `{"force": true}` (default `false`) to power off
+instead of shutting down cleanly. Returns
+`{"machine": "…", "name": "…", "action": "stop", "force": false}`.
+
+### VM remote sessions
+
+A session lets a client connect to the VM's display through the console's
+proxy. Create one, then connect to `proxy_hostport`: the proxy hands the
+connection to the oldest unclaimed session. Only one unclaimed session can
+exist at a time.
+
+- `GET /machines/{machine}/vms/{vm}/sessions/` — `vms:read` — `{"sessions": [ … ]}`
+- `POST /machines/{machine}/vms/{vm}/sessions/` — `vms:write` — `201`, or `409`
+  if an unclaimed session already exists
+- `DELETE /machines/{machine}/vms/{vm}/sessions/{session_id}/` — `vms:write` —
+  disconnects it if claimed and removes it; `204`
+
+A session object:
+
+```json
+{"session_id": "3f0c…", "claimed": false, "claimed_by": null,
+ "created_at": "2026-12-12T09:30:00+00:00", "proxy_hostport": "proxy.example:7000"}
+```
+
+(`proxy_hostport` is only included when the session is created.)
+
+## Shell sessions
+
+The same flow, for a shell on the machine itself. Needs the console proxy to be
+enabled (`503` otherwise). All need the `shell` permission.
+
+- `GET /machines/{machine}/shell-sessions/` — `{"sessions": [ … ]}`
+- `POST /machines/{machine}/shell-sessions/` — `201` with the session and
+  `proxy_hostport`; connect with a WebSocket to `ws://{proxy_hostport}`
+- `DELETE /machines/{machine}/shell-sessions/{session_id}/` — `204`
+
+## Deployments
+
+Deployments are Kubernetes Deployments. Names created through the console end
+in `-deployment` (creating `web` makes `web-deployment`, plus `web-service` if
+it exposes ports).
+
+### `GET /deployments/` — `deployments:read`
+
+```json
+{
+  "deployments": [
+    {"name": "web-deployment", "namespace": "prod", "replicas_desired": 2, "replicas_ready": 2,
+     "status": "Healthy", "image": "nginx:1.27", "created_at": "2026-12-01T10:00:00+00:00"}
+  ],
+  "warning": null
+}
+```
+
+`status` is one of `Healthy`, `Scaling Up`, `Scaling Down`, `Stopping`,
+`Stopped`, `Critical` or `Unknown` (a failing health check makes a running
+deployment `Critical`). `warning` is set when Services couldn't be loaded.
+Returns `503` when Kubernetes is unreachable.
+
+### `POST /deployments/` — `deployments:write`
+
+| Field | Type | |
+| --- | --- | --- |
+| `name` | string | Required. Lowercase letters, digits and `-`, at most 50 characters. |
+| `image` | string | Required, e.g. `nginx:1.27` |
+| `namespace` | string | Default `default` |
+| `replicas` | integer | Default `1`, at least 1 |
+| `image_pull_policy` | string | `IfNotPresent`, `Always` or `Never` |
+| `resources` | object | `{"requests": {"cpu": "250m", "memory": "256Mi"}, "limits": {"cpu": "1", "memory": "512Mi"}}` |
+| `env` | object or list | `{"KEY": "value"}` or `[{"name": "KEY", "value": "value"}]` |
+| `ports` | list | `[{"container_port": 8080, "service_port": 80}]` (or `[[8080, 80]]`). Creates a Service. |
+| `expose_externally` | boolean | Make that Service a `LoadBalancer` instead of `ClusterIP` |
+| `persistent_storage` | object | `{"size": "1Gi", "mount_path": "/data"}` creates (or reuses) a `ReadWriteOnce` claim |
+| `health_check_url` | string | Optional `http(s)` URL that must return 2xx while the deployment is up |
+
+```sh
+curl -X POST "$MD/deployments/" -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "web", "image": "nginx:1.27", "namespace": "prod", "replicas": 2,
+       "ports": [{"container_port": 80, "service_port": 8080}],
+       "env": {"MODE": "production"}}'
+```
+
+Returns `201 {"namespace": "prod", "name": "web-deployment"}`.
+
+### `GET /deployments/{namespace}/{name}/` — `deployments:read`
+
+```json
+{
+  "deployment": {"name": "web-deployment", "namespace": "prod", "status": "Healthy",
+                 "strategy": "RollingUpdate", "replicas_desired": 2, "replicas_ready": 2,
+                 "replicas_updated": 2, "replicas_available": 2, "replicas_running": 2,
+                 "labels": {}, "created_at": "…", "health_check_url": "", "health_check_healthy": null},
+  "containers": [{"name": "web-container", "image": "nginx:1.27", "image_pull_policy": "IfNotPresent",
+                  "env": {"MODE": "production"}, "resources": {"requests": {}, "limits": {}},
+                  "ports": [{"containerPort": 80}], "command": null, "volume_mounts": null, "…": "…"}],
+  "service_name": "web-service",
+  "service_cluster_ip": "10.43.0.12",
+  "service_ports": [{"name": "port-80", "port": 8080, "target_port": 80, "public_routes": []}],
+  "public_routes_status": "available",
+  "pods": [{"name": "web-deployment-6d…", "status": "Running", "ip": "10.42.0.7", "node": "pineapple",
+            "node_machine_name": "pineapple", "restarts": 0, "created_at": "…", "volumes": […]}]
+}
+```
+
+Environment values are shown as they are in the console; values that come from
+a Secret or ConfigMap show as `[Value From Source]`.
+
+### `PATCH /deployments/{namespace}/{name}/` — `deployments:write`
+
+Changes only the fields you send. Updates the first container.
+
+| Field | |
+| --- | --- |
+| `replicas` | At least 1 |
+| `strategy` | `RollingUpdate` or `Recreate` |
+| `image` | New image |
+| `image_pull_policy` | `IfNotPresent`, `Always`, `Never`, or `null` to unset |
+| `resources` | Same shape as create; an empty string or `null` value removes that entry |
+| `ports` | Replaces all port mappings; `[]` removes the Service |
+| `env` | Replaces all literal variables; ones from Secrets/ConfigMaps are kept unless you set the same name |
+| `health_check_url` | New URL, or `""` to turn the check off |
+
+```sh
+curl -X PATCH "$MD/deployments/prod/web-deployment/" -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -d '{"image": "nginx:1.28"}'
+```
+
+Returns `{"namespace", "name", "replicas_desired", "service_name", "health_check_url"}`.
+
+### `DELETE /deployments/{namespace}/{name}/` — `deployments:write`
+
+Deletes the Deployment and its Service (a persistent volume claim is kept). `204`.
+
+### `POST /deployments/{namespace}/{name}/start/` · `stop/` — `deployments:write`
+
+`stop` scales to 0 and remembers the replica count; `start` scales back to it
+(default 1). Returns `202 {"status": "starting", …, "replicas": 2}` or
+`202 {"status": "stopping", …}`.
+
+### `POST /deployments/{namespace}/{name}/restart/` — `deployments:write` or `restart_deployment`
+
+Rolling restart (like `kubectl rollout restart`). Returns
+`202 {"status": "restarting", "namespace": "prod", "deployment": "web-deployment"}`.
+
+### `GET /deployments/{namespace}/{name}/metrics/` — `deployments:read`
+
+Current resource usage summed over the deployment's pods (needs
+metrics-server; `503` without it):
+
+```json
+{"available": true, "sampled_at": "…", "pod_count": 2,
+ "cpu_millicores": 12, "memory_bytes": 52428800,
+ "cpu_request_millicores": 500, "memory_request_bytes": 536870912,
+ "cpu_limit_millicores": 2000, "memory_limit_bytes": 1073741824}
+```
+
+### `GET /pods/{namespace}/{pod}/logs/` — `deployments:read`
+
+Plain-text pod logs. Query parameters: `tail_lines` (1–10000, default 100) and
+`follow=true` to keep the response open and stream new lines.
+
+## Public routes
+
+A public route publishes `https://<subdomain>.<zone>` through a Cloudflare
+tunnel linked to a machine. Creating one adds an ingress rule to the tunnel and
+a proxied CNAME record; removing the last route for a hostname removes the
+record.
+
+### Route options
+
+- `GET /deployments/{namespace}/{name}/public-route-options/` — `deployments:read` or `network:read`
+- `GET /network/public-route-options/?machine_name={machine}` — `network:read`
+
+```json
+{"machines": [{"name": "pineapple", "tunnels": [{"id": "c0ffee…", "name": "home"}]}],
+ "zones": [{"id": "zone123", "name": "example.com"}]}
+```
+
+### Deployment routes
+
+`GET /deployments/{namespace}/{name}/public-routes/` — `deployments:read` or `network:read`
+
+```json
+{"status": "available",
+ "routes_by_port": {"8080": [{"hostname": "web.example.com", "type": "http", "machine_name": "pineapple",
+                              "tunnel_id": "c0ffee…", "path": null, "service_url": "http://10.43.0.12:8080",
+                              "service_port": 8080}]}}
+```
+
+`status` is `available`, `not_configured` (Cloudflare isn't set up) or `unavailable`.
+
+`POST /deployments/{namespace}/{name}/public-routes/` — `network:write`
+
+| Field | |
+| --- | --- |
+| `machine_name`, `tunnel_id` | Required. A tunnel linked to that machine. |
+| `zone_id` | Required. A zone from the options. |
+| `subdomain` | Required. One DNS label. |
+| `protocol` | Required. `http`, `https`, `tcp`, `ssh`, `rdp` or `smb`. |
+| `service_port` | Required. A port the deployment's Service exposes. |
+| `path` | Optional path prefix such as `/api` (HTTP and HTTPS only). |
+
+Returns `201 {"hostname": "web.example.com", "url": "https://web.example.com"}`.
+
+`DELETE /deployments/{namespace}/{name}/public-routes/` — `network:write` — with
+a JSON body identifying the route, copied from the listing: `machine_name`,
+`tunnel_id`, `hostname`, `service_url`, `service_port` and `path` (the route's
+`path` value, if any). `204`.
+
+### Machine port routes
+
+For ports on a machine that aren't a deployment (from [`GET /network/`](#network)).
+
+- `POST /network/public-routes/` — `network:write` — the same fields as a
+  deployment route, plus `service_name` and `namespace` when the port belongs to
+  a Kubernetes Service (as shown by `GET /network/`). `201`.
+- `DELETE /network/public-routes/` — `network:write` — `machine_name`,
+  `tunnel_id`, `hostname`, `service_url`, `service_port` and `path`. `204`.
+
+## Automations
+
+An automation has a trigger, an optional condition and an action, and is
+created disabled.
+
+### `GET /automations/` — `automations:read`
+
+`{"automations": [ {…automation…} ]}`
+
+### `GET /automations/{id}/` — `automations:read`
+
+```json
+{"id": "8b3e…", "enabled": true,
+ "trigger": {"type": "interval", "every": 300},
+ "condition": {"variable": "machines_info.pineapple.cpu_temp", "op": "greater than", "value": 80, "not": false},
+ "action": {"type": "email", "email": {"to": "ops@example.com", "subject": "Hot", "body": "CPU is hot"}},
+ "last_triggered": "…", "last_action_done": "…", "error_logs": [ … ]}
+```
+
+### `POST /automations/` — `automations:write`
+
+| Field | |
+| --- | --- |
+| `trigger` | Required. `{"type": "time", "time": …}` (Unix seconds, or ISO 8601 with a UTC offset), `{"type": "interval", "every": seconds}` or `{"type": "machines info refresh"}` |
+| `condition` | Optional (`null` for none). `{"variable": "…", "op": "…", "value": …, "not": false}`. `op` is `equals`, `greater than`, `less than`, `greater than or equal`, `less than or equal`, `contains`, `starts with`, `ends with` or `regex match`; `value` is a string, number or boolean. |
+| `action` | Required. `{"type": "email", "email": {"to", "subject", "body"}}` or `{"type": "slack", "slack": {"conversation_id", "message"}}` |
+
+Returns `201 {"id": "…", "enabled": false}`.
+
+### Other automation actions — `automations:write`
+
+- `POST /automations/{id}/enable/` → `{"id": "…", "enabled": true}`
+- `POST /automations/{id}/disable/` → `{"id": "…", "enabled": false}`
+- `POST /automations/{id}/clear-error-logs/` → `{"id": "…", "error_logs": []}`
+- `DELETE /automations/{id}/` → `204`
+
+## Network
+
+### `GET /network/` — `network:read`
+
+The data behind the console's Network page: for each machine, the ports it
+exposes (including Kubernetes Services on the Kubernetes node) and the
+Cloudflare routes pointing at them.
+
+```json
+{
+  "cloudflare_configured": true,
+  "errors": [],
+  "machine_tunnels": {"pineapple": ["c0ffee…"]},
+  "machine_exposed_port_services": {
+    "pineapple": {
+      "8080": {"name": "web-service", "k3_deployment_name": "web-deployment", "k3_namespace": "prod",
+               "k3_service_name": "web-service", "ingress_type": "http",
+               "ingress_rules": [{"tunnel_id": "c0ffee…", "ingress_type": "http",
+                                  "ingress_rule": {"hostname": "web.example.com", "service": "http://10.43.0.12:8080"}}]}
+    }
+  }
+}
+```
+
+## Settings
+
+Secrets (tokens, keys, certificates) can be set but are never returned; the
+response says whether they are configured. They are encrypted with
+`CONSOLE_CREDENTIALS_ENCRYPTION_KEY`. A blank or missing secret field keeps
+the saved value; `"clear_saved_credentials": true` removes saved secrets first.
+If saved secrets can't be decrypted, changes are refused with `409` unless you
+clear them.
+
+### `GET /settings/` — `settings:read`
+
+```json
+{"kubernetes": {"api_server": "https://10.0.0.5:6443", "credentials_configured": true, "error": ""},
+ "cloudflare": {"account_id": "abc123", "credentials_configured": true, "error": ""},
+ "email": {"email_address": "alerts@example.com", "domain": "example.com", "credentials_configured": true, "error": ""}}
+```
+
+Each section is also at `GET /settings/kubernetes/`, `/settings/cloudflare/`
+and `/settings/email/` (`settings:read`).
+
+### Change and test — `settings:write`
+
+`PUT` saves and returns `{"message": "…", …settings…}`. `POST …/test/` checks
+the given values (merged with saved secrets) without saving and returns
+`{"message": "…"}`, or `502` with the reason it failed.
+
+| Endpoint | Fields |
+| --- | --- |
+| `PUT /settings/kubernetes/`, `POST /settings/kubernetes/test/` | `api_server` (required, `https://…:6443`), `token`, `ca_cert`, `client_cert`, `client_key` (cert and key together), `clear_saved_credentials` |
+| `PUT /settings/cloudflare/`, `POST /settings/cloudflare/test/` | `account_id` (required), `api_token`, `clear_saved_credentials` |
+| `PUT /settings/email/`, `POST /settings/email/test/` | `domain` (required), `email_address` (on that domain, or just the part before `@`), `api_key` (Resend), `clear_saved_credentials`; the test also needs `test_email`, the address to send the test to |
+
+## API keys
+
+You can only see and revoke your own keys.
+
+### `GET /api-keys/` — `api_keys:read`
+
+`{"api_keys": [ {…key…} ]}` (the same shape as `api_key` in [`/me/`](#identity), revoked keys included).
+
+### Create a key
+
+`POST /api-keys/` — `api_keys:write`
+
+```json
+{"name": "Image build workflow", "permissions": ["restart_deployment"]}
+```
+
+Returns `201` with the key object plus `"key": "mdk_…"`, the only time the
+raw key is shown. You can only grant permissions the calling key has
+(`403` otherwise), and `audit_log:read` only as a superuser.
+
+### `GET /api-keys/{id}/` — `api_keys:read`
+
+### `DELETE /api-keys/{id}/` — `api_keys:write`
+
+Revokes the key immediately (it can be the calling key). `204`.
+
+## Audit log
+
+Read-only. Needs `audit_log:read` **and** a superuser. There is no endpoint
+that creates, changes or deletes entries; any other method returns `405` and
+is itself logged. (The audit log is also read-only in the Django admin and is
+not shown in the console.) Reading the audit log is recorded as
+`audit_log.viewed`.
+
+### `GET /audit-log/`
+
+Newest first. Query parameters (all optional):
+
+| Parameter | |
+| --- | --- |
+| `action` | Exact event name, e.g. `deployment.deleted` |
+| `action_prefix` | e.g. `deployment.` for every deployment event |
+| `actor` | Username |
+| `source` | `ui` or `api` |
+| `outcome` | `success`, `failure` or `denied` |
+| `target_type`, `target_id` | e.g. `deployment` and `prod/web-deployment` |
+| `api_key_id` | Events made with one key |
+| `since`, `until` | ISO 8601 date-times (`since` inclusive, `until` exclusive) |
+| `limit` | 1–500, default 100 |
+| `before` | Return entries older than this ID (use `next_before` to page) |
+
+```sh
+curl -G "$MD/audit-log/" -H "Authorization: Bearer $KEY" \
+  --data-urlencode "action_prefix=deployment." --data-urlencode "since=2026-12-01T00:00:00Z"
+```
+
+```json
+{
+  "entries": [
+    {"id": 2334, "timestamp": "2026-12-12T20:50:21.310+00:00",
+     "action": "deployment.deleted", "description": "Deleted deployment web-deployment in prod",
+     "outcome": "success", "source": "api", "actor": "aji", "user_id": 1, "api_key_id": 4,
+     "target_type": "deployment", "target_id": "prod/web-deployment", "status_code": 204,
+     "ip_address": "203.0.113.7", "user_agent": "curl/8.7.1", "metadata": {"method": "DELETE"}}
+  ],
+  "next_before": 2310
+}
+```
+
+`next_before` is `null` on the last page. `metadata` holds the non-secret
+input recorded for the event and, for failures, an `error` message.
+
+### `GET /audit-log/{id}/`
+
+One entry.
+
+### Event names
+
+Event names are `<area>.<what happened>`. Common ones:
+
+| Area | Events |
+| --- | --- |
+| `auth` | `login`, `login_failed`, `logout`, `login_page_viewed` |
+| `dashboard` | `viewed`, `data_loaded` |
+| `machine` | `list_viewed`, `viewed`, `data_loaded`, `created`, `deleted`, `tunnel_linked`, `tunnel_unlinked`, `iso_downloaded`, `shell_opened`, `shell_closed`, `shell_sessions_viewed` |
+| `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed` |
+| `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `metrics_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
+| `pod` | `logs_viewed` |
+| `automation` | `list_viewed`, `viewed`, `created`, `enabled`, `disabled`, `deleted`, `error_logs_cleared` |
+| `network` | `viewed`, `data_loaded`, `public_route_created`, `public_route_deleted`, `public_route_options_viewed` |
+| `settings` | `viewed`, `<kubernetes\|cloudflare\|email>.viewed`, `.updated`, `.tested` |
+| `api_key` | `list_viewed`, `viewed`, `created`, `revoked` |
+| `audit_log` | `viewed`, `entry_viewed` |
+| other | `api.identity_viewed`, `admin.used`, `page.not_found`, `request.method_not_allowed`, `legacy.request` (entries from before events existed) |
+
+The full list is in `console/audit_events.py`.
+
+---
+
+## Endpoint summary
+
+| Method | Path | Permission |
+| --- | --- | --- |
+| GET | `/me/` | any |
+| GET, POST | `/machines/` | `machines:read`, `machines:write` |
+| GET, DELETE | `/machines/{m}/` | `machines:read`, `machines:write` |
+| POST | `/machines/{m}/tunnels/` | `machines:write` |
+| DELETE | `/machines/{m}/tunnels/{tunnel_id}/` | `machines:write` |
+| POST | `/machines/{m}/isos/` | `vms:write` |
+| GET, POST | `/machines/{m}/shell-sessions/` | `shell` |
+| DELETE | `/machines/{m}/shell-sessions/{session_id}/` | `shell` |
+| GET | `/machines/{m}/vm-options/` | `vms:read` |
+| GET, POST | `/machines/{m}/vms/` | `vms:read`, `vms:write` |
+| GET, DELETE | `/machines/{m}/vms/{vm}/` | `vms:read`, `vms:write` |
+| POST | `/machines/{m}/vms/{vm}/start/`, `stop/`, `restart/` | `vms:write` |
+| GET, POST | `/machines/{m}/vms/{vm}/sessions/` | `vms:read`, `vms:write` |
+| DELETE | `/machines/{m}/vms/{vm}/sessions/{session_id}/` | `vms:write` |
+| GET, POST | `/deployments/` | `deployments:read`, `deployments:write` |
+| GET, PATCH, DELETE | `/deployments/{ns}/{d}/` | `deployments:read`, `deployments:write` |
+| POST | `/deployments/{ns}/{d}/start/`, `stop/` | `deployments:write` |
+| POST | `/deployments/{ns}/{d}/restart/` | `deployments:write` or `restart_deployment` |
+| GET | `/deployments/{ns}/{d}/metrics/` | `deployments:read` |
+| GET | `/deployments/{ns}/{d}/public-routes/` | `deployments:read` or `network:read` |
+| POST, DELETE | `/deployments/{ns}/{d}/public-routes/` | `network:write` |
+| GET | `/deployments/{ns}/{d}/public-route-options/` | `deployments:read` or `network:read` |
+| GET | `/pods/{ns}/{pod}/logs/` | `deployments:read` |
+| GET, POST | `/automations/` | `automations:read`, `automations:write` |
+| GET, DELETE | `/automations/{id}/` | `automations:read`, `automations:write` |
+| POST | `/automations/{id}/enable/`, `disable/`, `clear-error-logs/` | `automations:write` |
+| GET | `/network/` | `network:read` |
+| GET | `/network/public-route-options/` | `network:read` |
+| POST, DELETE | `/network/public-routes/` | `network:write` |
+| GET | `/settings/` | `settings:read` |
+| GET, PUT | `/settings/kubernetes/`, `/settings/cloudflare/`, `/settings/email/` | `settings:read`, `settings:write` |
+| POST | `/settings/kubernetes/test/`, `/settings/cloudflare/test/`, `/settings/email/test/` | `settings:write` |
+| GET, POST | `/api-keys/` | `api_keys:read`, `api_keys:write` |
+| GET, DELETE | `/api-keys/{id}/` | `api_keys:read`, `api_keys:write` |
+| GET | `/audit-log/`, `/audit-log/{id}/` | `audit_log:read` + superuser |

@@ -6,7 +6,7 @@ proxy_disconnect_port = environ.get("PROXY_DISCONNECT_PORT")
 proxy_disconnect_secret = environ.get("PROXY_DISCONNECT_SECRET")
 
 def disconnect_session(session_id):
-    if len(proxy_disconnect_secret) != 128:
+    if not proxy_disconnect_secret or len(proxy_disconnect_secret) != 128:
         print("error: disconnect secret is not 128 bytes.")
         return
     if len(session_id) != 36:

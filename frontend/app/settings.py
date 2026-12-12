@@ -77,7 +77,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'console.errors.PlainTextErrorPageMiddleware',
-    'console.middleware.AuditLoggerMiddleware'
+    'console.audit.AuditLoggerMiddleware',
 ]
 
 ROOT_URLCONF = 'app.urls'

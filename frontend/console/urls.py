@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from . import views
 from . import auth_views
 from . import machine_views
@@ -12,7 +12,6 @@ from . import cloudflare_views
 from . import email_views
 from . import linked_apis_views
 from . import api_key_views
-from . import api_views
 
 urlpatterns = [
     path('', views.index, name='index'),
@@ -28,11 +27,7 @@ urlpatterns = [
     path('settings/api-keys/', api_key_views.api_keys, name='api_keys'),
     path('settings/api-keys/create/', api_key_views.create_api_key, name='create_api_key'),
     path('settings/api-keys/<int:key_id>/revoke/', api_key_views.revoke_api_key, name='revoke_api_key'),
-    path(
-        'api/v1/deployments/<str:namespace>/<str:deployment_name>/restart/',
-        api_views.restart_deployment,
-        name='api_restart_deployment',
-    ),
+    path('api/v1/', include('console.api.urls')),
 
     path('machines/', machine_views.machines, name='machines'),
     path('machine/add/', machine_views.add_machine, name='add_machine'),

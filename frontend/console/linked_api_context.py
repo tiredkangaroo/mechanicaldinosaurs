@@ -1,6 +1,6 @@
 import os
 
-from .api_key_permissions import API_KEY_PERMISSIONS
+from .api_key_permissions import PERMISSION_LABELS, permissions_for_user
 from .credential_crypto import (
     CredentialEncryptionError,
     decrypt_credentials,
@@ -20,7 +20,8 @@ def linked_api_context(active_tab="kubernetes", user=None, **overrides):
         "api_keys": APIKey.objects.filter(user=user).order_by("-created_at")
         if user is not None
         else [],
-        "available_permissions": API_KEY_PERMISSIONS,
+        "available_permissions": permissions_for_user(user),
+        "permission_labels": PERMISSION_LABELS,
         "api_server": os.environ.get("KUBERNETES_API_URL", ""),
         "kube_credentials_configured": False,
         "kube_encryption_error": "",

@@ -1,210 +1,279 @@
-from django.shortcuts import render, HttpResponse, redirect, reverse
-from django.http import StreamingHttpResponse
-from .models import Machine, ProxySession
-import requests, math, uuid, socket
-from dateutil import parser 
-from django.contrib.auth.decorators import login_required
-from django.contrib.auth import authenticate, login, logout
-from os import environ, path
-from kubernetes import client, config
-from kubernetes.client.rest import ApiException
-from django.conf import settings
-import resend
-from django.views.decorators.clickjacking import xframe_options_exempt
-from .disconnect_session import disconnect_session
+import uuid
 
-proxy_disconnect_host = environ.get("PROXY_DISCONNECT_HOST")
-proxy_disconnect_port = environ.get("PROXY_DISCONNECT_PORT")
-proxy_disconnect_secret = environ.get("PROXY_DISCONNECT_SECRET")
+from django.conf import settings
+from django.contrib.auth.decorators import login_required
+from django.shortcuts import HttpResponse, redirect, render, reverse
+from django.views.decorators.http import require_POST
+
+from . import audit
+from .disconnect_session import disconnect_session
+from .machine_views import get_machine
+from .models import Machine, ProxySession
+from .ops import NotFound, OperationError, daemon_request
+
+GRAPHICS_TYPES = {"vnc", "spice", "none"}
+
+
+# --- shared operations (used by the UI views below and the JSON API) -------
+
+def proxy_url_for_vm(machine, vm_name):
+    return f"http://{machine.hostport}/api/vms/{vm_name}/proxy"
+
+
+def _daemon_json(machine, method, path, *, error_prefix, timeout=settings.DEFAULT_TIMEOUT, **kwargs):
+    try:
+        response = daemon_request(machine, method, path, timeout=timeout, **kwargs)
+    except Exception as error:
+        raise OperationError(f"{error_prefix}: {error}", status=503)
+    if response.status_code != 200:
+        raise OperationError(f"{error_prefix}: {response.text}", status=response.status_code if response.status_code >= 400 else 502)
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
+def machine_info(machine):
+    return _daemon_json(machine, "GET", "/api/info", error_prefix="error fetching machine info")
+
+
+def list_vms(machine):
+    return _daemon_json(machine, "GET", "/api/vms/list", error_prefix="error listing VMs")
+
+
+def get_vm(machine, vm_name):
+    vm = _daemon_json(
+        machine, "GET", "/api/vms/get", params={"name": vm_name},
+        error_prefix="error fetching VM details",
+    )
+    if not isinstance(vm, dict):
+        raise OperationError("error fetching VM details: unexpected response", status=502)
+    if vm.get("error"):
+        raise OperationError(f"error fetching VM details: {vm['error']}", status=503)
+    return vm
+
+
+def vm_create_options(machine):
+    """Boot files and resource limits the create-VM form offers."""
+    info = machine_info(machine) or {}
+    boot_files = _daemon_json(
+        machine, "GET", "/api/vms/boot-files", error_prefix="error fetching boot files",
+    )
+    return {
+        "boot_files": boot_files or [],
+        "max_memory_mb": info.get("memory", 0) // 1024 // 1024,
+        "max_cpus": info.get("cpu_num", 0),
+        "max_disk_gb": info.get("storage_capacity", 0) // 1024 // 1024 // 1024,
+    }
+
+
+def create_vm_on_machine(machine, *, name, vcpus, memory_mb, boot_file, disk_gb, graphics_type):
+    name = (name or "").strip()
+    if not name or "/" in name or any(c.isspace() for c in name):
+        raise OperationError("Enter a VM name without spaces or slashes.")
+    try:
+        vcpus = int(vcpus)
+        memory_mb = float(memory_mb)
+        disk_gb = float(disk_gb)
+    except (TypeError, ValueError):
+        raise OperationError("vcpus, memory_mb and disk_gb must be numbers.")
+    if vcpus < 1 or memory_mb <= 0 or disk_gb <= 0:
+        raise OperationError("vcpus, memory_mb and disk_gb must be positive.")
+    if not boot_file:
+        raise OperationError("Choose a boot file.")
+    _daemon_json(
+        machine, "POST", "/api/vms/create", timeout=None,
+        error_prefix="Failed to create VM",
+        json={
+            'name': name,
+            'vcpus': vcpus,
+            'memory_mib': round(memory_mb * 0.9536743),  # convert to MiB
+            'boot_file': boot_file,
+            'disk_gib': round(disk_gb * 0.9313226),  # convert to GiB
+            'graphics_type': graphics_type,
+        },
+    )
+    return name
+
+
+def vm_power_action(machine, vm_name, action, force=False):
+    """Start, stop or restart a VM. ``force`` applies to stop and restart."""
+    if action not in {"start", "stop", "restart"}:
+        raise OperationError("Unknown VM action.")
+    path = f"/api/vms/{action}"
+    params = None if action == "start" else {"force": "true" if force else "false"}
+    _daemon_json(
+        machine, "POST", path, params=params, json={"name": vm_name}, timeout=None,
+        error_prefix=f"Failed to {action} VM",
+    )
+
+
+def delete_vm(machine, vm_name):
+    _daemon_json(
+        machine, "POST", "/api/vms/delete", json={"name": vm_name}, timeout=None,
+        error_prefix="Failed to delete VM",
+    )
+
+
+def vm_sessions(machine, vm_name):
+    return list(ProxySession.objects.filter(
+        proxy_url=proxy_url_for_vm(machine, vm_name), machine=machine,
+    ))
+
+
+def create_vm_session(machine, vm_name):
+    """Create a remote-display proxy session for a VM; returns it."""
+    unclaimed = ProxySession.objects.filter(claimed=False).select_related("machine").first()
+    if unclaimed is not None:
+        raise OperationError(
+            f"There is an unclaimed session on machine {unclaimed.machine.name}. "
+            "Please claim or disconnect it first.",
+            status=409,
+        )
+    return ProxySession.objects.create(
+        proxy_url=proxy_url_for_vm(machine, vm_name),
+        machine=machine,
+        session_id=str(uuid.uuid4()),
+        initial_req_is_http=False,
+    )
+
+
+def close_session(machine, session_id, proxy_url=None):
+    """Delete a proxy session (VM or shell) and disconnect it if claimed."""
+    sessions = ProxySession.objects.filter(machine=machine, session_id=session_id)
+    if proxy_url is not None:
+        sessions = sessions.filter(proxy_url=proxy_url)
+    session = sessions.first()
+    if session is None:
+        raise NotFound("Session not found.")
+    claimed = session.claimed
+    session.delete()
+    if claimed:
+        disconnect_session(session_id)
+
+
+def start_iso_download(machine, url):
+    url = (url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        raise OperationError("Enter an http(s) URL to download.")
+    try:
+        response = daemon_request(machine, "POST", "/api/vms/download-iso", json={"url": url}, timeout=None)
+    except Exception as error:
+        raise OperationError(f"error downloading ISO: {error}", status=503)
+    if response.status_code != 200:
+        raise OperationError(f"download iso error: {response.text}", status=504)
+
+
+# --- UI views ---------------------------------------------------------------
+
+def _error_response(request, error):
+    audit.annotate(request, error=error.message)
+    return HttpResponse(error.message, status=error.status)
 
 
 @login_required
 def create_vm(request, machine_name):
-    machine = None
     try:
-        machine = Machine.objects.get(name=machine_name)
-        machine.info = requests.get(f'http://{machine.hostport}/api/info', headers={'Authorization': f'Bearer {machine.secret_key}'}, timeout=settings.DEFAULT_TIMEOUT).json()
-    except Machine.DoesNotExist:
-        return HttpResponse("machine not found", status=404)
-    except Exception as e:
-        return HttpResponse(f"error fetching machine info: {str(e)}", status=500)
-    if request.method == 'POST':
-        name = request.POST.get('vm_name')
-        vcpus = int(request.POST.get('vcpus'))
-        memory_mb = float(request.POST.get('memory_mb'))
-        boot_file = request.POST.get('boot_file')
-        disk_gb = float(request.POST.get('disk_gb'))
-        graphics_type = request.POST.get('graphics_type')
+        machine = get_machine(machine_name)
+        if request.method == 'POST':
+            name = create_vm_on_machine(
+                machine,
+                name=request.POST.get('vm_name'),
+                vcpus=request.POST.get('vcpus'),
+                memory_mb=request.POST.get('memory_mb'),
+                boot_file=request.POST.get('boot_file'),
+                disk_gb=request.POST.get('disk_gb'),
+                graphics_type=request.POST.get('graphics_type'),
+            )
+            return redirect('vm_detail', machine_name=machine_name, vm_name=name)
+        options = vm_create_options(machine)
+    except OperationError as error:
+        return _error_response(request, error)
+    return render(request, 'create_vm.html', {'machine_name': machine_name, **options})
 
-        try:
-            resp = requests.post(f"http://{machine.hostport}/api/vms/create", headers={'Authorization': f'Bearer {machine.secret_key}'}, json={
-                'name': name,
-                'vcpus': vcpus,
-                'memory_mib': round(memory_mb * 0.9536743),  # convert to MiB
-                'boot_file': boot_file,
-                'disk_gib': round(disk_gb * 0.9313226), # convert to GiB
-                'graphics_type': graphics_type
-            })
-            if resp.status_code == 200:
-                return redirect('vm_detail', machine_name=machine_name, vm_name=name)
-            else:
-                return HttpResponse(f"Failed to create VM: {resp.text}", status=resp.status_code)
-        except Machine.DoesNotExist:
-            return HttpResponse("Machine not found", status=404)
-    else:
-        boot_files = requests.get(f"http://{machine.hostport}/api/vms/boot-files", headers={'Authorization': f'Bearer {machine.secret_key}'}, timeout=settings.DEFAULT_TIMEOUT).json()
-        return render(request, 'create_vm.html', {'machine_name': machine_name, 'boot_files': boot_files, 'max_memory_mb': machine.info.get('memory', 0) // 1024 // 1024, 'max_cpus': machine.info.get('cpu_num', 0), 'max_disk_gb': machine.info.get('storage_capacity', 0) // 1024 // 1024 // 1024})
 
 @login_required
 def vm_detail(request, machine_name, vm_name):
-    machine = None
     try:
-        machine = Machine.objects.get(name=machine_name)
-    except Machine.DoesNotExist:
-        return HttpResponse("machine not found", status=404)
-    
-    try:
-        vm = requests.get(f"http://{machine.hostport}/api/vms/get?name={vm_name}", headers={'Authorization': f'Bearer {machine.secret_key}'}, timeout=settings.DEFAULT_TIMEOUT).json()
-        if vm.get('error'):
-            return HttpResponse(f"error fetching VM details: {vm['error']}", status=503)
-    except Exception as e:
-        return HttpResponse(f"error fetching VM details: {str(e)}", status=503)
-    
-    sessions = None
-    try:
-        sessions = ProxySession.objects.filter(proxy_url=proxy_url_for_vm(machine, vm_name), machine=machine)
-    except Exception as e:
-        return HttpResponse(f"error fetching sessions: {str(e)}", status=503)
-    
-    proxy_enabled = settings.PROXY_HOSTPORT is not None and len(settings.PROXY_HOSTPORT) > 0
-    return render(request, 'vm_detail.html', {'machine': machine, 'vm': vm, 'sessions': sessions, 'error': request.GET.get('error', ''), 'proxy_enabled': proxy_enabled})
+        machine = get_machine(machine_name)
+        vm = get_vm(machine, vm_name)
+    except OperationError as error:
+        return _error_response(request, error)
+
+    proxy_enabled = bool(settings.PROXY_HOSTPORT)
+    return render(request, 'vm_detail.html', {
+        'machine': machine,
+        'vm': vm,
+        'sessions': vm_sessions(machine, vm_name),
+        'error': request.GET.get('error', ''),
+        'proxy_enabled': proxy_enabled,
+    })
+
+
+def _power_view(action):
+    @login_required
+    @require_POST
+    def view(request, machine_name, vm_name):
+        try:
+            machine = get_machine(machine_name)
+            vm_power_action(machine, vm_name, action, force=request.POST.get('force') == 'true')
+        except OperationError as error:
+            return _error_response(request, error)
+        return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
+    view.__name__ = f"vm_{action}"
+    return view
+
+
+vm_start = _power_view("start")
+vm_stop = _power_view("stop")
+vm_restart = _power_view("restart")
+
 
 @login_required
-def vm_start(request, machine_name, vm_name):
-    machine = None
-    try:
-        machine = Machine.objects.get(name=machine_name)
-    except Machine.DoesNotExist:
-        return HttpResponse("machine not found", status=404)
-    
-    try:
-        resp = requests.post(f"http://{machine.hostport}/api/vms/start", headers={'Authorization': f'Bearer {machine.secret_key}'}, json={'name': vm_name})
-        if resp.status_code == 200:
-            return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
-        else:
-            return HttpResponse(f"Failed to start VM: {resp.text}", status=resp.status_code)
-    except Exception as e:
-        return HttpResponse(f"error starting VM: {str(e)}", status=503)
-
-@login_required
-def vm_stop(request, machine_name, vm_name):
-    machine = None
-    try:
-        machine = Machine.objects.get(name=machine_name)
-    except Machine.DoesNotExist:
-        return HttpResponse("machine not found", status=404)
-    
-    try:
-        force = request.POST.get('force')
-        resp = requests.post(f"http://{machine.hostport}/api/vms/stop?force={force}", headers={'Authorization': f'Bearer {machine.secret_key}'}, json={'name': vm_name})
-        if resp.status_code == 200:
-            return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
-        else:
-            return HttpResponse(f"Failed to stop VM: {resp.text}", status=resp.status_code)
-    except Exception as e:
-        return HttpResponse(f"error stopping VM: {str(e)}", status=503)
-
-@login_required
-def vm_restart(request, machine_name, vm_name):
-    machine = None
-    try:
-        machine = Machine.objects.get(name=machine_name)
-    except Machine.DoesNotExist:
-        return HttpResponse("machine not found", status=404)
-    
-    try:
-        force = request.POST.get('force')
-        resp = requests.post(f"http://{machine.hostport}/api/vms/restart?force={force}", headers={'Authorization': f'Bearer {machine.secret_key}'}, json={'name': vm_name})
-        if resp.status_code == 200:
-            return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
-        else:
-            return HttpResponse(f"Failed to restart VM: {resp.text}", status=resp.status_code)
-    except Exception as e:
-        return HttpResponse(f"error restarting VM: {str(e)}", status=503)
-
-@login_required
+@require_POST
 def vm_delete(request, machine_name, vm_name):
-    machine = None
     try:
-        machine = Machine.objects.get(name=machine_name)
-    except Machine.DoesNotExist:
-        return HttpResponse("machine not found", status=404)
-    
-    try:
-        resp = requests.post(f"http://{machine.hostport}/api/vms/delete", headers={'Authorization': f'Bearer {machine.secret_key}'}, json={'name': vm_name})
-        if resp.status_code == 200:
-            return redirect('machine_detail', machine_name=machine_name)
-        else:
-            return HttpResponse(f"Failed to delete VM: {resp.text}", status=resp.status_code)
-    except Exception as e:
-        return HttpResponse(f"error deleting VM: {str(e)}", status=503)
+        delete_vm(get_machine(machine_name), vm_name)
+    except OperationError as error:
+        return _error_response(request, error)
+    return redirect('machine_detail', machine_name=machine_name)
+
 
 @login_required
+@require_POST
 def vm_connect(request, machine_name, vm_name):
-    machine = None
     try:
-        machine = Machine.objects.get(name=machine_name)
-    except Machine.DoesNotExist:
-        return HttpResponse("machine not found", status=404)
-    
-    try:
-        unclaimedSessions = ProxySession.objects.filter(claimed=False)
-        if unclaimedSessions.exists():
-            return redirect(reverse('vm_detail', kwargs={'machine_name': machine_name, 'vm_name': vm_name}) + f"?error=there is an unclaimed session for VM {unclaimedSessions.first().vm_name} on machine {unclaimedSessions.first().machine.name}. Please claim or disconnect it first.")
-    except Exception as e:
-        return HttpResponse(f"error checking unclaimed sessions: {str(e)}", status=503)
-
-    sessionUUID = str(uuid.uuid4())
-    session = None
-    try:
-        ProxySession(proxy_url=proxy_url_for_vm(machine, vm_name), machine=machine, session_id=sessionUUID, initial_req_is_http=False).save()
-    except Exception as e:
-        return HttpResponse(f"error creating session: {str(e)}", status=503)
-    
+        machine = get_machine(machine_name)
+        session = create_vm_session(machine, vm_name)
+    except OperationError as error:
+        if error.status == 409:
+            audit.annotate(request, error=error.message)
+            return redirect(
+                reverse('vm_detail', kwargs={'machine_name': machine_name, 'vm_name': vm_name})
+                + f"?error={error.message}"
+            )
+        return _error_response(request, error)
+    audit.annotate(request, metadata={"session_id": session.session_id})
     return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
 
+
 @login_required
+@require_POST
 def vm_disconnect(request, machine_name, vm_name, session_id):
     try:
-        session = ProxySession.objects.get(session_id=session_id)
-        if session.claimed:
-            disconnect_session(session_id)
-        session.delete()    
-    except ProxySession.DoesNotExist:
-        return HttpResponse("session not found", status=404)
+        machine = get_machine(machine_name)
+        close_session(machine, session_id, proxy_url=proxy_url_for_vm(machine, vm_name))
+    except OperationError as error:
+        return _error_response(request, error)
     return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
 
 
+@login_required
 def download_iso(request, machine_name):
-    machine = None    
     try:
-        machine = Machine.objects.get(name=machine_name)
-    except Exception as e:
-        return HttpResponse(f"error fetching machine: {str(e)}", status=503)
-    
-    if request.method == 'POST':
-        url = request.POST.get('url')
-        if not url:
-            return HttpResponse("URL is required", status=400)
-        
-        try:
-            resp = requests.post(f"http://{machine.hostport}/api/vms/download-iso", headers={"Content-Type": "application/json", "Authorization": "Bearer " + machine.secret_key}, json={"url": url})
-            if resp.status_code != 200:
-                return HttpResponse(f"download iso error: {resp.text}", status=504)
-        except Exception as e:
-            return HttpResponse(f"error downloading ISO: {str(e)}", status=500)
-
+        machine = get_machine(machine_name)
+        if request.method == 'POST':
+            start_iso_download(machine, request.POST.get('url'))
+    except OperationError as error:
+        return _error_response(request, error)
     return render(request, 'download_iso.html', {"machine": machine})
-
-def proxy_url_for_vm(machine, vm_name):
-    return f"http://{machine.hostport}/api/vms/{vm_name}/proxy"
