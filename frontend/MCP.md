@@ -236,7 +236,8 @@ Each connection appears in the API's `/api-keys/` listing with
   `2024-11-05`. An unsupported `MCP-Protocol-Version` header returns `400`.
 - Capabilities: tools only (no resources, prompts or sampling).
 - One JSON-RPC message per request; batches are refused.
-- Requests with an `Origin` header from another site are refused (`403`), as
-  the transport spec requires.
+- CORS is open (`Access-Control-Allow-Origin: *`), so browser-based clients
+  work from any site. That's safe because the server never uses cookies:
+  every request needs an API key or access token.
 - Every request is authenticated on its own; a revoked key or disconnected
   app stops working immediately.

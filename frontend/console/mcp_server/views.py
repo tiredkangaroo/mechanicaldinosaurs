@@ -71,12 +71,17 @@ def _rpc_error(message_id, code, message, status=200):
     )
 
 
-def _origin_allowed(request):
-    """Refuse cross-site browser requests (the transport spec's DNS-rebinding check)."""
-    origin = request.headers.get("Origin")
-    if origin is None:
-        return True
-    return urlsplit(origin).netloc.lower() == request.get_host().lower()
+def _with_cors(response):
+    """Let browser-based MCP clients on any site call the server.
+
+    Safe because the server never uses cookies: every request must carry an
+    API key or OAuth access token, which another site's page doesn't have.
+    """
+    response["Access-Control-Allow-Origin"] = "*"
+    response["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    response["Access-Control-Allow-Headers"] = "Authorization, Content-Type, MCP-Protocol-Version, Mcp-Session-Id"
+    response["Access-Control-Expose-Headers"] = "WWW-Authenticate, Mcp-Session-Id"
+    return response
 
 
 # --- tools -----------------------------------------------------------------------
@@ -287,18 +292,22 @@ METHODS = {
 
 @csrf_exempt
 def mcp_endpoint(request):
+    return _with_cors(_handle(request))
+
+
+def _handle(request):
     request.audit_source = AuditLog.SOURCE_MCP
     audit.annotate(request, action="mcp.request", description="Sent an MCP request")
 
-    if not _origin_allowed(request):
-        audit.annotate(request, error="Cross-origin request refused.", outcome=AuditLog.OUTCOME_DENIED)
-        return JsonResponse({"error": "Cross-origin requests are not allowed."}, status=403)
+    if request.method == "OPTIONS":
+        request.audit_skip = True  # CORS preflight, not activity
+        return HttpResponse(status=204)
 
     if request.method != "POST":
         # No server-initiated SSE stream and no sessions to delete.
         audit.annotate(request, description=f"Sent a {request.method} request to the MCP endpoint"[:200])
         response = JsonResponse({"error": "Send MCP messages with POST."}, status=405)
-        response["Allow"] = "POST"
+        response["Allow"] = "POST, OPTIONS"
         return response
 
     # A console API key, or an access token from a person's OAuth connection.

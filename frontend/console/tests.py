@@ -2132,7 +2132,13 @@ class MCPServerTests(MCPTestCase):
 
         self.assertEqual(self.rpc("resources/list", key=key).json()["error"]["code"], -32601)
         self.assertEqual(self.client.get("/mcp/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code, 405)
-        self.assertEqual(self.rpc("ping", key=key, HTTP_ORIGIN="https://evil.example").status_code, 403)
+        # Any site may call it (CORS); a credential is still required.
+        cross_site = self.rpc("ping", key=key, HTTP_ORIGIN="https://claude.ai")
+        self.assertEqual((cross_site.status_code, cross_site["Access-Control-Allow-Origin"]), (200, "*"))
+        self.assertEqual(self.rpc("ping", HTTP_ORIGIN="https://claude.ai").status_code, 401)
+        preflight = self.client.options("/mcp", HTTP_ORIGIN="https://claude.ai")
+        self.assertEqual(preflight.status_code, 204)
+        self.assertIn("Authorization", preflight["Access-Control-Allow-Headers"])
         self.assertEqual(self.rpc("ping", key=key, HTTP_MCP_PROTOCOL_VERSION="2000-01-01").status_code, 400)
         self.assertEqual(self.rpc("ping", key=key).json()["result"], {})
 
@@ -2409,3 +2415,25 @@ class OAuthLimitAndAdminTests(OAuthTestCase):
         self.assertEqual(entry.action, "oauth.app_deleted")
         self.assertEqual(entry.description, "Deleted 1 OAuth app (Test App) and 1 connection")
         self.assertEqual(self.rpc("ping", key=tokens["access_token"]).status_code, 401)
+
+
+class OAuthConsentCSRFTests(OAuthTestCase):
+    def test_consent_form_passes_csrf_like_a_browser(self):
+        """Browsers send "Origin: null" on a form POST from a no-referrer page,
+        which fails Django's CSRF check; the consent page must not use it."""
+        from django.test import Client
+        client_id = self.register().json()["client_id"]
+        browser = Client(enforce_csrf_checks=True)
+        browser.force_login(self.user)
+        page = browser.get("/oauth/authorize", self.authorize_params(client_id))
+        self.assertNotContains(page, "no-referrer")
+        token = page.context["csrf_token"]
+
+        data = {**self.authorize_params(client_id), "decision": "approve",
+                "permissions": ["deployments:read"], "csrfmiddlewaretoken": str(token)}
+        response = browser.post("/oauth/authorize", data, HTTP_ORIGIN="http://testserver")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("code=", response["Location"])
+
+        refused = browser.post("/oauth/authorize", data, HTTP_ORIGIN="null")
+        self.assertEqual(refused.status_code, 403)  # what the old page triggered
