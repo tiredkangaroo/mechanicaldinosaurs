@@ -1,0 +1,20 @@
+{% extends "admin/base_site.html" %}
+{% block extrahead %}{{ block.super }}
+<script>
+  // Tell the server this browser's time zone so the admin can show times in it
+  // (see console/admin_timezone.py). Reload once if it changed.
+  (function () {
+    var zone = window.Intl && Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!zone) return;
+    var match = document.cookie.match(/(?:^|; )admin_tz=([^;]*)/);
+    if (match && decodeURIComponent(match[1]) === zone) return;
+    document.cookie = "admin_tz=" + encodeURIComponent(zone) + "; path={% url 'admin:index' %}; max-age=31536000; SameSite=Lax"
+      + (location.protocol === "https:" ? "; Secure" : "");
+    var reloadKey = "admin_tz_reloaded:" + zone;
+    if (document.cookie.indexOf("admin_tz=") !== -1 && !sessionStorage.getItem(reloadKey)) {
+      sessionStorage.setItem(reloadKey, "1");
+      location.reload();
+    }
+  })();
+</script>
+{% endblock %}

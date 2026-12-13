@@ -19,6 +19,7 @@ class AuditLogAdmin(admin.ModelAdmin):
     list_display = ("timestamp", "actor", "source", "description", "outcome", "ipaddr")
     list_filter = ("source", "outcome", "target_type")
     search_fields = ("action", "description", "actor", "target_id")
+    readonly_fields = ("timestamp",)
 
     def has_add_permission(self, request):
         return False

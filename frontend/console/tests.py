@@ -2437,3 +2437,63 @@ class OAuthConsentCSRFTests(OAuthTestCase):
 
         refused = browser.post("/oauth/authorize", data, HTTP_ORIGIN="null")
         self.assertEqual(refused.status_code, 403)  # what the old page triggered
+
+
+class AdminTimezoneTests(TestCase):
+    def setUp(self):
+        from datetime import datetime, timezone as dt_timezone
+        from .models import AuditLog
+
+        self.admin = User.objects.create_superuser(username="tz-admin", password="pw")
+        self.client.force_login(self.admin)
+        entry = AuditLog.objects.create(actor="someone", description="Did a thing")
+        AuditLog.objects.filter(pk=entry.pk).update(
+            timestamp=datetime(2026, 1, 15, 12, 0, tzinfo=dt_timezone.utc),
+        )
+        self.entry = entry
+
+    def test_audit_log_uses_the_browser_time_zone(self):
+        self.client.cookies["admin_tz"] = "America/New_York"
+        page = self.client.get(reverse("admin:console_auditlog_changelist"))
+        self.assertContains(page, "Jan. 15, 2026, 7 a.m. EST")
+        detail = self.client.get(reverse("admin:console_auditlog_change", args=[self.entry.pk]))
+        self.assertContains(detail, "Jan. 15, 2026, 7 a.m. EST")
+        self.assertContains(detail, "[2026-01-15 07:00:00 EST] someone")
+
+    def test_without_the_cookie_times_are_utc_and_labelled(self):
+        page = self.client.get(reverse("admin:console_auditlog_changelist"))
+        self.assertContains(page, "Jan. 15, 2026, noon UTC")
+
+    def test_an_unknown_zone_falls_back_to_utc(self):
+        self.client.cookies["admin_tz"] = "Not/AZone"
+        page = self.client.get(reverse("admin:console_auditlog_changelist"))
+        self.assertContains(page, "Jan. 15, 2026, noon UTC")
+
+    def test_editable_date_and_time_fields_name_the_zone(self):
+        from django.contrib.sessions.models import Session
+        from django.utils import timezone as dj_timezone
+        from datetime import timedelta
+
+        session = Session.objects.create(
+            session_key="k" * 32, session_data="", expire_date=dj_timezone.now() + timedelta(days=1),
+        )
+        self.client.cookies["admin_tz"] = "Asia/Tokyo"
+        page = self.client.get(reverse("admin:sessions_session_change", args=[session.pk]))
+        self.assertContains(page, '<span class="timezonewarning">JST</span>', html=True)
+
+    def test_the_rest_of_the_console_stays_in_utc(self):
+        from django.http import HttpResponse
+        from django.test import RequestFactory
+        from django.utils import timezone as dj_timezone
+        from .admin_timezone import AdminTimezoneMiddleware
+
+        seen = []
+        middleware = AdminTimezoneMiddleware(
+            lambda request: seen.append(dj_timezone.get_current_timezone_name()) or HttpResponse()
+        )
+        factory = RequestFactory()
+        factory.cookies["admin_tz"] = "Asia/Tokyo"
+        middleware(factory.get("/"))
+        middleware(factory.get(reverse("admin:index")))
+        self.assertEqual(seen, ["UTC", "Asia/Tokyo"])
+        self.assertEqual(dj_timezone.get_current_timezone_name(), "UTC")

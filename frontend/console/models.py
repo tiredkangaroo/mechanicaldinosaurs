@@ -1,6 +1,7 @@
 from django.db import models
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.utils import timezone
 
 # Create your models here.
 class Machine(models.Model):
@@ -228,7 +229,8 @@ class AuditLog(models.Model):
 
     def __str__(self):
         who = self.actor or "anonymous"
-        return f"[{self.timestamp:%Y-%m-%d %H:%M:%S}] {who}: {self.description} ({self.outcome})"
+        when = f"{timezone.localtime(self.timestamp):%Y-%m-%d %H:%M:%S %Z}" if self.timestamp else "unsaved"
+        return f"[{when}] {who}: {self.description} ({self.outcome})"
 
 # class Automation(models.Model):
 #     automation_id = models.CharField(max_length=36, primary_key=True)
