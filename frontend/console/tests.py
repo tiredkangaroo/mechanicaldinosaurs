@@ -21,6 +21,8 @@ from .models import (
     EmailSettings,
     KubernetesClusterSettings,
     Machine,
+    OAuthClient,
+    OAuthToken,
 )
 from .deployment_sync import deployment_status, sync_deployment_records
 from .deployment_sync import check_http_health, validate_health_check_url
@@ -2135,7 +2137,7 @@ class MCPServerTests(MCPTestCase):
         self.assertEqual(self.rpc("ping", key=key).json()["result"], {})
 
 
-class OAuthTests(MCPTestCase):
+class OAuthTestCase(MCPTestCase):
     REDIRECT = "https://app.example/callback"
 
     def setUp(self):
@@ -2180,6 +2182,7 @@ class OAuthTests(MCPTestCase):
         tokens = self.exchange(client_id, code).json()
         return client_id, tokens
 
+class OAuthTests(OAuthTestCase):
     def test_discovery(self):
         response = self.rpc("tools/list")
         self.assertEqual(response.status_code, 401)
@@ -2345,3 +2348,64 @@ class OAuthTests(MCPTestCase):
         ])
         for secret in (tokens["access_token"], tokens["refresh_token"], self.verifier, "mdc_"):
             self.assertNotIn(secret, dump)
+
+
+class OAuthLimitAndAdminTests(OAuthTestCase):
+    def test_registration_stops_at_the_limit(self):
+        with self.settings(OAUTH_MAX_REGISTERED_APPS=2):
+            self.assertEqual(self.register().status_code, 201)
+            self.assertEqual(self.register().status_code, 201)
+            blocked = self.register()
+            self.assertEqual(blocked.status_code, 403)
+            self.assertEqual(blocked.json()["error"], "registration_limit_reached")
+            entry = self.last_event()
+            self.assertEqual((entry.action, entry.outcome), ("oauth.client_registered", "denied"))
+            self.assertEqual(OAuthClient.objects.count(), 2)
+
+            OAuthClient.objects.first().delete()
+            self.assertEqual(self.register().status_code, 201)
+
+    def test_admin_can_delete_apps_and_connections(self):
+        client_id, tokens = self.connect()
+        app = OAuthClient.objects.get(client_id=client_id)
+        connection = APIKey.objects.get(oauth_client=app)
+        self.client.force_login(self.admin)
+
+        self.assertContains(self.client.get(reverse("admin:console_oauthclient_changelist")), "Test App")
+        self.assertContains(self.client.get(reverse("admin:console_oauthconnection_changelist")), "Test App")
+        self.assertEqual(self.client.get(reverse("admin:console_oauthclient_add")).status_code, 403)
+        page = self.client.get(reverse("admin:console_oauthclient_change", args=[app.pk]))
+        self.assertNotContains(page, app.client_secret_hash or "never-present")
+
+        # Disconnect keeps the record; delete removes it and its tokens.
+        self.client.post(reverse("admin:console_oauthconnection_changelist"), {
+            "action": "disconnect", "_selected_action": [connection.pk],
+        })
+        connection.refresh_from_db()
+        self.assertIsNotNone(connection.revoked_at)
+        self.assertEqual(self.last_event().action, "oauth.disconnected")
+
+        response = self.client.post(
+            reverse("admin:console_oauthconnection_delete", args=[connection.pk]), {"post": "yes"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(APIKey.objects.filter(pk=connection.pk).exists())
+        self.assertFalse(OAuthToken.objects.filter(api_key_id=connection.pk).exists())
+        entry = self.last_event()
+        self.assertEqual(entry.action, "oauth.connection_deleted")
+        self.assertIn("Test App for api-user", entry.description)
+
+        # Deleting an app removes everyone's connections to it.
+        _client_id, tokens = self.connect()
+        app = OAuthClient.objects.get(client_id=_client_id)
+        self.client.force_login(self.admin)
+        response = self.client.post(reverse("admin:console_oauthclient_changelist"), {
+            "action": "delete_selected", "_selected_action": [app.pk], "post": "yes",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(OAuthClient.objects.filter(pk=app.pk).exists())
+        self.assertFalse(APIKey.objects.filter(oauth_client_id=app.pk).exists())
+        entry = self.last_event()
+        self.assertEqual(entry.action, "oauth.app_deleted")
+        self.assertEqual(entry.description, "Deleted 1 OAuth app (Test App) and 1 connection")
+        self.assertEqual(self.rpc("ping", key=tokens["access_token"]).status_code, 401)

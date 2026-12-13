@@ -158,7 +158,8 @@ The MCP endpoint also records its own events:
 | `oauth.connected` | The app exchanged its code for tokens; the connection is created or updated |
 | `oauth.token_refreshed` | The app refreshed its access token |
 | `oauth.token_revoked` | The app revoked a token |
-| `oauth.disconnected` | Someone disconnected the app in Settings |
+| `oauth.disconnected` | Someone disconnected the app in Settings, or an admin disconnected connections |
+| `oauth.app_deleted` / `oauth.connection_deleted` | An admin deleted apps or connections in the Django admin |
 
 Pings, notifications and the two public discovery documents aren't logged;
 they aren't activity. Codes, tokens, PKCE verifiers and client secrets are
@@ -175,7 +176,7 @@ The console is its own authorization server, following the
 | --- | --- |
 | `/.well-known/oauth-protected-resource/mcp` | Protected resource metadata (RFC 9728). The MCP endpoint's `401` points here in `WWW-Authenticate: Bearer resource_metadata="…"`. |
 | `/.well-known/oauth-authorization-server` | Authorization server metadata (RFC 8414) |
-| `POST /oauth/register` | Dynamic client registration (RFC 7591). Open to anyone: registering an app grants nothing until a person approves it. |
+| `POST /oauth/register` | Dynamic client registration (RFC 7591). Open to anyone: registering an app grants nothing until a person approves it. Refused once the [registration limit](#registration-limit-and-cleanup) is reached. |
 | `/oauth/authorize` | Sign-in and consent screen |
 | `POST /oauth/token` | Authorization code and refresh token grants |
 | `POST /oauth/revoke` | Token revocation (RFC 7009) |
@@ -198,6 +199,30 @@ The console is its own authorization server, following the
   `resource` parameter, RFC 8707) and only work on the MCP endpoint, not on
   the REST API.
 - The authorization response includes `iss` (RFC 9207).
+
+### Registration limit and cleanup
+
+Because anyone can register an app, at most `OAUTH_MAX_REGISTERED_APPS`
+apps (an environment variable, default `50`) can be registered at once. At the
+limit, `POST /oauth/register` returns `403`
+`{"error": "registration_limit_reached", …}` and the attempt is logged as a
+denied `oauth.client_registered`. Already-registered apps keep working.
+
+To make room, delete apps in the Django admin under **Console → OAuth
+clients**. The list shows each app's active connections, so unused ones are
+easy to spot. Deleting an app also deletes everyone's connections to it and
+their tokens.
+
+People's connections are under **Console → OAuth connections**:
+
+- **Disconnect selected connections** (an admin action) revokes them and keeps
+  the record, like Disconnect in Settings.
+- **Delete** removes the connection and its tokens. Audit entries it made
+  keep the person but lose their link to the connection, so prefer Disconnect
+  unless you want it gone.
+
+Apps and connections can't be added or edited in the admin. Deletions are
+logged as `oauth.app_deleted` and `oauth.connection_deleted`.
 
 Each connection appears in the API's `/api-keys/` listing with
 `"kind": "oauth"`, and in the audit log as that key.

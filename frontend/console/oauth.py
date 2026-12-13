@@ -26,6 +26,7 @@ import secrets
 from datetime import timedelta
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.db import transaction
@@ -196,6 +197,20 @@ def register(request):
     def reject(description, error="invalid_client_metadata"):
         audit.annotate(request, error=description)
         return _oauth_error(error, description)
+
+    limit = settings.OAUTH_MAX_REGISTERED_APPS
+    if OAuthClient.objects.count() >= limit:
+        audit.annotate(
+            request,
+            outcome=AuditLog.OUTCOME_DENIED,
+            error=f"The limit of {limit} registered OAuth apps was reached.",
+            description="Tried to register an OAuth app, but the registration limit was reached",
+        )
+        return _oauth_error(
+            "registration_limit_reached",
+            "This console isn't accepting new apps right now. Ask an administrator to remove unused ones.",
+            status=403,
+        )
 
     try:
         data = json.loads(request.body or b"{}")

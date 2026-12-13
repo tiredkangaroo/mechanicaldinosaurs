@@ -29,6 +29,11 @@ DEBUG = environ.get('DEBUG', 'False').lower() == 'true'
 
 PROXY_HOSTPORT = environ.get("PROXY_HOSTPORT")
 
+# How many OAuth apps may register themselves (open dynamic client
+# registration for the MCP server). Registration is refused at this count;
+# delete unused apps in the Django admin to make room.
+OAUTH_MAX_REGISTERED_APPS = int(environ.get("OAUTH_MAX_REGISTERED_APPS", "50"))
+
 if not DEBUG:
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True

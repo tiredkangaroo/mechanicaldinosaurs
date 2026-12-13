@@ -133,6 +133,14 @@ class APIKey(models.Model):
         return f"{self.name} ({self.key_prefix}…)"
 
 
+class OAuthConnection(APIKey):
+    """Admin view of the API keys that are people's OAuth connections."""
+
+    class Meta:
+        proxy = True
+        verbose_name = "OAuth connection"
+
+
 class OAuthAuthorizationCode(models.Model):
     """A one-time code from the consent screen, exchanged for tokens."""
 
