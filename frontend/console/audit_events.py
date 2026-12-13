@@ -306,6 +306,9 @@ API_EVENTS = {
     "api_audit_log_entry": Event("audit_log.entry_viewed", "Read audit log entry {entry_id}", "audit_log", "{entry_id}"),
 }
 EVENTS.update(API_EVENTS)
+# The MCP endpoint names its own events (mcp.connected, mcp.tools_listed, …),
+# and each tool call is recorded as the API endpoint it calls, with source "mcp".
+EVENTS["mcp"] = Event("mcp.request", "Sent an MCP request")
 
 
 def fallback_event(match, request):

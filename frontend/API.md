@@ -3,6 +3,9 @@
 The API can do everything the web console can do, plus read the audit log.
 It is served by the console under `/api/v1/`.
 
+The same operations are available to AI clients through the console's
+[MCP server](MCP.md) at `/mcp`.
+
 - [Authentication](#authentication)
 - [Permissions](#permissions)
 - [Conventions](#conventions)
@@ -571,7 +574,7 @@ Newest first. Query parameters (all optional):
 | `action` | Exact event name, e.g. `deployment.deleted` |
 | `action_prefix` | e.g. `deployment.` for every deployment event |
 | `actor` | Username |
-| `source` | `ui` or `api` |
+| `source` | `ui`, `api` or `mcp` (the [MCP server](MCP.md)) |
 | `outcome` | `success`, `failure` or `denied` |
 | `target_type`, `target_id` | e.g. `deployment` and `prod/web-deployment` |
 | `api_key_id` | Events made with one key |

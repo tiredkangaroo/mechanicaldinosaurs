@@ -1,0 +1,429 @@
+"""The MCP server's tools.
+
+Each tool is a thin wrapper around one v1 API endpoint: calling the tool calls
+that endpoint, so permissions, validation and audit events are exactly the
+API's. Arguments named in the path template fill the URL; the rest become the
+query string (GET) or the JSON body (other methods).
+"""
+
+import re
+
+PATH_PARAM = re.compile(r"{(\w+)}")
+
+
+class Tool:
+    def __init__(self, name, title, description, method, path, *, params=None, required=(),
+                 read_only=None, destructive=False, idempotent=None):
+        self.name = name
+        self.title = title
+        self.description = description
+        self.method = method
+        self.path = path
+        self.params = params or {}
+        self.path_params = PATH_PARAM.findall(path)
+        self.required = tuple(dict.fromkeys((*self.path_params, *required)))
+        self.read_only = method == "GET" if read_only is None else read_only
+        self.destructive = destructive
+        self.idempotent = method in ("GET", "PUT", "DELETE") if idempotent is None else idempotent
+        missing = set(self.required) - set(self.params)
+        if missing:
+            raise ValueError(f"{name}: no schema for {sorted(missing)}")
+
+    def definition(self):
+        annotations = {"title": self.title, "readOnlyHint": self.read_only, "openWorldHint": True}
+        if not self.read_only:
+            annotations["destructiveHint"] = self.destructive
+            annotations["idempotentHint"] = self.idempotent
+        return {
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "inputSchema": {
+                "type": "object",
+                "properties": self.params,
+                "required": list(self.required),
+                "additionalProperties": False,
+            },
+            "annotations": annotations,
+        }
+
+
+# --- schema helpers ---------------------------------------------------------------
+
+def string(description, **extra):
+    return {"type": "string", "description": description, **extra}
+
+
+def integer(description, **extra):
+    return {"type": "integer", "description": description, **extra}
+
+
+def number(description, **extra):
+    return {"type": "number", "description": description, **extra}
+
+
+def boolean(description):
+    return {"type": "boolean", "description": description}
+
+
+MACHINE = string("Machine name, as listed by list_machines.")
+VM = string("VM name, as listed by list_vms.")
+NAMESPACE = string("Kubernetes namespace.")
+DEPLOYMENT = string("Deployment name, e.g. web-deployment (as listed by list_deployments).")
+AUTOMATION_ID = string("Automation ID.")
+SESSION_ID = string("Session ID.")
+FORCE = boolean("Power off immediately instead of shutting down cleanly. Default false.")
+RESOURCES = {
+    "type": "object",
+    "description": 'CPU and memory, e.g. {"requests": {"cpu": "250m", "memory": "256Mi"}, '
+                   '"limits": {"cpu": "1", "memory": "512Mi"}}.',
+    "properties": {
+        section: {
+            "type": ["object", "null"],
+            "properties": {"cpu": {"type": ["string", "null"]}, "memory": {"type": ["string", "null"]}},
+            "additionalProperties": False,
+        }
+        for section in ("requests", "limits")
+    },
+    "additionalProperties": False,
+}
+ENV = {
+    "type": ["object", "array"],
+    "description": 'Environment variables: {"KEY": "value"} or [{"name": "KEY", "value": "value"}].',
+}
+PORTS = {
+    "type": "array",
+    "description": 'Port mappings, e.g. [{"container_port": 8080, "service_port": 80}]. '
+                   "Creates a Kubernetes Service; [] removes it.",
+    "items": {
+        "type": "object",
+        "properties": {"container_port": {"type": "integer"}, "service_port": {"type": "integer"}},
+        "required": ["container_port", "service_port"],
+    },
+}
+PULL_POLICY = {
+    "type": ["string", "null"],
+    "enum": ["IfNotPresent", "Always", "Never", None],
+    "description": "Image pull policy.",
+}
+HEALTH_CHECK_URL = string(
+    "An http(s) URL that must return 2xx while the deployment is up. Empty turns the check off.",
+)
+ROUTE_TARGET = {
+    "machine_name": string("Machine whose linked Cloudflare tunnel carries the route."),
+    "tunnel_id": string("Tunnel ID (from the route options)."),
+}
+ROUTE_CREATE = {
+    **ROUTE_TARGET,
+    "zone_id": string("Cloudflare zone ID (from the route options)."),
+    "subdomain": string("One DNS label; the route is published at <subdomain>.<zone>."),
+    "protocol": string("Protocol.", enum=["http", "https", "tcp", "ssh", "rdp", "smb"]),
+    "service_port": integer("Port to publish."),
+    "path": string("Optional path prefix such as /api (http and https only)."),
+}
+ROUTE_DELETE = {
+    **ROUTE_TARGET,
+    "hostname": string("Route hostname."),
+    "service_url": string("The route's service_url, as listed."),
+    "service_port": integer("The route's service_port, as listed."),
+    "path": string("The route's path, if it has one."),
+}
+CLEAR_CREDENTIALS = boolean("Remove saved secrets first.")
+KUBERNETES_SETTINGS = {
+    "api_server": string("Kubernetes API URL, e.g. https://10.0.0.5:6443."),
+    "token": string("Service account token. Blank keeps the saved one."),
+    "ca_cert": string("CA certificate (PEM). Blank keeps the saved one."),
+    "client_cert": string("Client certificate (PEM), used with client_key."),
+    "client_key": string("Client key (PEM), used with client_cert."),
+    "clear_saved_credentials": CLEAR_CREDENTIALS,
+}
+CLOUDFLARE_SETTINGS = {
+    "account_id": string("Cloudflare account ID."),
+    "api_token": string("Cloudflare API token. Blank keeps the saved one."),
+    "clear_saved_credentials": CLEAR_CREDENTIALS,
+}
+EMAIL_SETTINGS = {
+    "domain": string("Sending domain (verified in Resend)."),
+    "email_address": string("Sender address on that domain, or just the part before @."),
+    "api_key": string("Resend API key. Blank keeps the saved one."),
+    "clear_saved_credentials": CLEAR_CREDENTIALS,
+}
+PERMISSIONS = {
+    "type": "array",
+    "items": {"type": "string"},
+    "description": "Permissions such as deployments:read or restart_deployment. "
+                   "Only permissions the calling key has can be granted.",
+}
+
+
+def _deployment_path(suffix=""):
+    return "/api/v1/deployments/{namespace}/{deployment}/" + suffix
+
+
+DEPLOYMENT_ARGS = {"namespace": NAMESPACE, "deployment": DEPLOYMENT}
+MACHINE_ARGS = {"machine": MACHINE}
+VM_ARGS = {"machine": MACHINE, "vm": VM}
+VM_PATH = "/api/v1/machines/{machine}/vms/{vm}/"
+
+
+TOOLS = [
+    Tool("whoami", "Who am I", "Show the user and API key this MCP connection acts as, and its permissions.",
+         "GET", "/api/v1/me/"),
+
+    # Machines
+    Tool("list_machines", "List machines", "List the registered machines.", "GET", "/api/v1/machines/"),
+    Tool("get_machine", "Get machine",
+         "Get a machine's live info from its daemon (CPU, memory, disks, VMs, linked tunnels, shell sessions).",
+         "GET", "/api/v1/machines/{machine}/", params=MACHINE_ARGS),
+    Tool("add_machine", "Add machine", "Register a machine running the machine daemon.",
+         "POST", "/api/v1/machines/", params={
+             "name": string("Machine name: letters, digits, - and _."),
+             "hostport": string("Daemon address as host:port."),
+             "secret_key": string("The daemon's secret key."),
+         }, required=("name", "hostport", "secret_key"), idempotent=False),
+    Tool("remove_machine", "Remove machine",
+         "Unregister a machine from the console. Doesn't touch the machine itself.",
+         "DELETE", "/api/v1/machines/{machine}/", params=MACHINE_ARGS, destructive=True),
+    Tool("link_machine_tunnel", "Link tunnel to machine",
+         "Link a Cloudflare tunnel (running on the machine) so public routes can use it.",
+         "POST", "/api/v1/machines/{machine}/tunnels/", params={
+             **MACHINE_ARGS,
+             "tunnel_id": string("Cloudflare tunnel ID."),
+             "name": string("Optional display name."),
+         }, required=("tunnel_id",)),
+    Tool("unlink_machine_tunnel", "Unlink tunnel from machine", "Unlink a Cloudflare tunnel from a machine.",
+         "DELETE", "/api/v1/machines/{machine}/tunnels/{tunnel_id}/",
+         params={**MACHINE_ARGS, "tunnel_id": string("Cloudflare tunnel ID.")}, destructive=True),
+    Tool("download_iso", "Download boot image",
+         "Start downloading a boot image (ISO) onto a machine, for creating VMs.",
+         "POST", "/api/v1/machines/{machine}/isos/",
+         params={**MACHINE_ARGS, "url": string("http(s) URL of the image.")}, required=("url",)),
+
+    # Shell sessions
+    Tool("list_shell_sessions", "List shell sessions", "List shell sessions on a machine.",
+         "GET", "/api/v1/machines/{machine}/shell-sessions/", params=MACHINE_ARGS),
+    Tool("create_shell_session", "Create shell session",
+         "Create a shell session on a machine. Connect a WebSocket to ws://<proxy_hostport> to use it.",
+         "POST", "/api/v1/machines/{machine}/shell-sessions/", params=MACHINE_ARGS),
+    Tool("close_shell_session", "Close shell session", "Disconnect and remove a shell session.",
+         "DELETE", "/api/v1/machines/{machine}/shell-sessions/{session_id}/",
+         params={**MACHINE_ARGS, "session_id": SESSION_ID}, destructive=True),
+
+    # Virtual machines
+    Tool("get_vm_options", "Get VM options",
+         "What a new VM on this machine can use: boot files and CPU, memory and disk limits.",
+         "GET", "/api/v1/machines/{machine}/vm-options/", params=MACHINE_ARGS),
+    Tool("list_vms", "List VMs", "List the VMs on a machine.",
+         "GET", "/api/v1/machines/{machine}/vms/", params=MACHINE_ARGS),
+    Tool("get_vm", "Get VM", "Get a VM's details and remote sessions.", "GET", VM_PATH, params=VM_ARGS),
+    Tool("create_vm", "Create VM", "Create a VM on a machine. Waits until the daemon has created it.",
+         "POST", "/api/v1/machines/{machine}/vms/", params={
+             **MACHINE_ARGS,
+             "name": string("VM name, no spaces or slashes."),
+             "vcpus": integer("Number of virtual CPUs.", minimum=1),
+             "memory_mb": number("Memory in MB."),
+             "disk_gb": number("Disk size in GB."),
+             "boot_file": string("Boot image, one of get_vm_options' boot_files."),
+             "graphics_type": string("Optional display type, e.g. vnc."),
+         }, required=("name", "vcpus", "memory_mb", "disk_gb", "boot_file"), idempotent=False),
+    Tool("delete_vm", "Delete VM", "Delete a VM and its disk. This can't be undone.",
+         "DELETE", VM_PATH, params=VM_ARGS, destructive=True),
+    Tool("start_vm", "Start VM", "Start a VM.", "POST", VM_PATH + "start/", params=VM_ARGS, idempotent=True),
+    Tool("stop_vm", "Stop VM", "Shut down a VM.", "POST", VM_PATH + "stop/",
+         params={**VM_ARGS, "force": FORCE}, destructive=True, idempotent=True),
+    Tool("restart_vm", "Restart VM", "Restart a VM.", "POST", VM_PATH + "restart/",
+         params={**VM_ARGS, "force": FORCE}, destructive=True),
+    Tool("list_vm_sessions", "List VM sessions", "List remote display sessions for a VM.",
+         "GET", VM_PATH + "sessions/", params=VM_ARGS),
+    Tool("create_vm_session", "Create VM session",
+         "Create a remote display session for a VM; connect to proxy_hostport to use it.",
+         "POST", VM_PATH + "sessions/", params=VM_ARGS),
+    Tool("close_vm_session", "Close VM session", "Disconnect and remove a VM remote session.",
+         "DELETE", VM_PATH + "sessions/{session_id}/",
+         params={**VM_ARGS, "session_id": SESSION_ID}, destructive=True),
+
+    # Deployments
+    Tool("list_deployments", "List deployments", "List Kubernetes deployments with their status.",
+         "GET", "/api/v1/deployments/"),
+    Tool("get_deployment", "Get deployment",
+         "Get a deployment's containers, environment, ports, service, pods and health.",
+         "GET", _deployment_path(), params=DEPLOYMENT_ARGS),
+    Tool("create_deployment", "Create deployment",
+         "Create a Kubernetes deployment (named <name>-deployment), and a Service if ports are given.",
+         "POST", "/api/v1/deployments/", params={
+             "name": string("Lowercase letters, digits and -, at most 50 characters."),
+             "image": string("Container image, e.g. nginx:1.27."),
+             "namespace": string("Kubernetes namespace. Default: default."),
+             "replicas": integer("Number of pods. Default 1.", minimum=1),
+             "image_pull_policy": PULL_POLICY,
+             "resources": RESOURCES,
+             "env": ENV,
+             "ports": PORTS,
+             "expose_externally": boolean("Make the Service a LoadBalancer instead of ClusterIP."),
+             "persistent_storage": {
+                 "type": "object",
+                 "description": 'Persistent volume, e.g. {"size": "1Gi", "mount_path": "/data"}.',
+                 "properties": {"size": {"type": "string"}, "mount_path": {"type": "string"}},
+             },
+             "health_check_url": HEALTH_CHECK_URL,
+         }, required=("name", "image"), idempotent=False),
+    Tool("update_deployment", "Update deployment",
+         "Change a deployment. Only the fields given change; ports and env replace the existing lists.",
+         "PATCH", _deployment_path(), params={
+             **DEPLOYMENT_ARGS,
+             "replicas": integer("Number of pods.", minimum=1),
+             "strategy": string("Rollout strategy.", enum=["RollingUpdate", "Recreate"]),
+             "image": string("New container image."),
+             "image_pull_policy": PULL_POLICY,
+             "resources": RESOURCES,
+             "ports": PORTS,
+             "env": ENV,
+             "health_check_url": HEALTH_CHECK_URL,
+         }, idempotent=True),
+    Tool("delete_deployment", "Delete deployment",
+         "Delete a deployment and its Service (a persistent volume claim is kept).",
+         "DELETE", _deployment_path(), params=DEPLOYMENT_ARGS, destructive=True),
+    Tool("start_deployment", "Start deployment", "Scale a stopped deployment back to its previous replica count.",
+         "POST", _deployment_path("start/"), params=DEPLOYMENT_ARGS, idempotent=True),
+    Tool("stop_deployment", "Stop deployment", "Scale a deployment to 0 pods, remembering its replica count.",
+         "POST", _deployment_path("stop/"), params=DEPLOYMENT_ARGS, destructive=True, idempotent=True),
+    Tool("restart_deployment", "Restart deployment", "Rolling restart of a deployment's pods.",
+         "POST", _deployment_path("restart/"), params=DEPLOYMENT_ARGS),
+    Tool("get_deployment_metrics", "Get deployment metrics",
+         "Current CPU and memory use summed over the deployment's pods (needs metrics-server).",
+         "GET", _deployment_path("metrics/"), params=DEPLOYMENT_ARGS),
+    Tool("get_pod_logs", "Get pod logs", "Get the last lines of a pod's logs.",
+         "GET", "/api/v1/pods/{namespace}/{pod}/logs/", params={
+             "namespace": NAMESPACE,
+             "pod": string("Pod name, as listed by get_deployment."),
+             "tail_lines": integer("Lines to return, 1 to 10000. Default 100.", minimum=1, maximum=10000),
+         }),
+
+    # Public routes
+    Tool("list_deployment_public_routes", "List deployment public routes",
+         "List the public (Cloudflare tunnel) routes of a deployment, by service port.",
+         "GET", _deployment_path("public-routes/"), params=DEPLOYMENT_ARGS),
+    Tool("get_deployment_public_route_options", "Get public route options",
+         "Machines with linked tunnels, and Cloudflare zones, that a deployment route can use.",
+         "GET", _deployment_path("public-route-options/"), params=DEPLOYMENT_ARGS),
+    Tool("add_deployment_public_route", "Add deployment public route",
+         "Publish a deployment's service port at https://<subdomain>.<zone> through a Cloudflare tunnel.",
+         "POST", _deployment_path("public-routes/"), params={**DEPLOYMENT_ARGS, **ROUTE_CREATE},
+         required=("machine_name", "tunnel_id", "zone_id", "subdomain", "protocol", "service_port"),
+         idempotent=False),
+    Tool("remove_deployment_public_route", "Remove deployment public route",
+         "Remove a deployment's public route. Copy the fields from list_deployment_public_routes.",
+         "DELETE", _deployment_path("public-routes/"), params={**DEPLOYMENT_ARGS, **ROUTE_DELETE},
+         required=("machine_name", "tunnel_id", "hostname", "service_url", "service_port"), destructive=True),
+    Tool("get_network", "Get network", "Machines, their open ports and Kubernetes services, and public routes.",
+         "GET", "/api/v1/network/"),
+    Tool("get_network_public_route_options", "Get machine route options",
+         "Tunnels and zones a route for one machine's port can use.",
+         "GET", "/api/v1/network/public-route-options/",
+         params={"machine_name": string("Machine name.")}, required=("machine_name",)),
+    Tool("add_network_public_route", "Add machine public route",
+         "Publish a port on a machine (not a deployment) through a Cloudflare tunnel.",
+         "POST", "/api/v1/network/public-routes/", params={
+             **ROUTE_CREATE,
+             "service_name": string("Kubernetes Service name, if the port belongs to one (see get_network)."),
+             "namespace": string("That Service's namespace."),
+         }, required=("machine_name", "tunnel_id", "zone_id", "subdomain", "protocol", "service_port"),
+         idempotent=False),
+    Tool("remove_network_public_route", "Remove machine public route",
+         "Remove a machine port's public route. Copy the fields from get_network.",
+         "DELETE", "/api/v1/network/public-routes/", params=ROUTE_DELETE,
+         required=("machine_name", "tunnel_id", "hostname", "service_url", "service_port"), destructive=True),
+
+    # Automations
+    Tool("list_automations", "List automations", "List automations.", "GET", "/api/v1/automations/"),
+    Tool("get_automation", "Get automation", "Get an automation, including its error logs.",
+         "GET", "/api/v1/automations/{automation_id}/", params={"automation_id": AUTOMATION_ID}),
+    Tool("create_automation", "Create automation",
+         "Create an automation (it starts disabled). Trigger: "
+         '{"type": "time", "time": <unix seconds or ISO 8601>}, {"type": "interval", "every": <seconds>} '
+         'or {"type": "machines info refresh"}. Condition (optional): '
+         '{"variable": "machines_info.<machine>.<field>", "op": "equals"|"greater than"|"less than"|'
+         '"greater than or equal"|"less than or equal"|"contains"|"starts with"|"ends with"|"regex match", '
+         '"value": <string, number or boolean>, "not": false}. Action: '
+         '{"type": "email", "email": {"to", "subject", "body"}} or '
+         '{"type": "slack", "slack": {"conversation_id", "message"}}.',
+         "POST", "/api/v1/automations/", params={
+             "trigger": {"type": "object", "description": "When it runs."},
+             "condition": {"type": ["object", "null"], "description": "Optional check before acting."},
+             "action": {"type": "object", "description": "What it does."},
+         }, required=("trigger", "action"), idempotent=False),
+    Tool("enable_automation", "Enable automation", "Enable an automation.",
+         "POST", "/api/v1/automations/{automation_id}/enable/", params={"automation_id": AUTOMATION_ID},
+         idempotent=True),
+    Tool("disable_automation", "Disable automation", "Disable an automation.",
+         "POST", "/api/v1/automations/{automation_id}/disable/", params={"automation_id": AUTOMATION_ID},
+         idempotent=True),
+    Tool("clear_automation_error_logs", "Clear automation errors", "Clear an automation's error logs.",
+         "POST", "/api/v1/automations/{automation_id}/clear-error-logs/",
+         params={"automation_id": AUTOMATION_ID}, destructive=True, idempotent=True),
+    Tool("delete_automation", "Delete automation", "Delete an automation.",
+         "DELETE", "/api/v1/automations/{automation_id}/", params={"automation_id": AUTOMATION_ID},
+         destructive=True),
+
+    # Settings
+    Tool("get_settings", "Get settings",
+         "Kubernetes, Cloudflare and email settings. Secrets are never returned, only whether they're set.",
+         "GET", "/api/v1/settings/"),
+    Tool("update_kubernetes_settings", "Update Kubernetes settings", "Save the Kubernetes connection.",
+         "PUT", "/api/v1/settings/kubernetes/", params=KUBERNETES_SETTINGS, required=("api_server",),
+         destructive=True),
+    Tool("test_kubernetes_settings", "Test Kubernetes settings",
+         "Check a Kubernetes connection without saving it (blank secrets use the saved ones).",
+         "POST", "/api/v1/settings/kubernetes/test/", params=KUBERNETES_SETTINGS, required=("api_server",),
+         read_only=True, idempotent=True),
+    Tool("update_cloudflare_settings", "Update Cloudflare settings", "Save the Cloudflare account.",
+         "PUT", "/api/v1/settings/cloudflare/", params=CLOUDFLARE_SETTINGS, required=("account_id",),
+         destructive=True),
+    Tool("test_cloudflare_settings", "Test Cloudflare settings",
+         "Check Cloudflare credentials without saving them (a blank token uses the saved one).",
+         "POST", "/api/v1/settings/cloudflare/test/", params=CLOUDFLARE_SETTINGS, required=("account_id",),
+         read_only=True, idempotent=True),
+    Tool("update_email_settings", "Update email settings", "Save the email (Resend) settings.",
+         "PUT", "/api/v1/settings/email/", params=EMAIL_SETTINGS, required=("domain",), destructive=True),
+    Tool("test_email_settings", "Send test email",
+         "Send a test email with the given settings (blank key uses the saved one) without saving them.",
+         "POST", "/api/v1/settings/email/test/",
+         params={**EMAIL_SETTINGS, "test_email": string("Address to send the test email to.")},
+         required=("domain", "test_email"), read_only=False, idempotent=False),
+
+    # API keys
+    Tool("list_api_keys", "List API keys", "List your API keys, revoked ones included.",
+         "GET", "/api/v1/api-keys/"),
+    Tool("get_api_key", "Get API key", "Get one of your API keys.",
+         "GET", "/api/v1/api-keys/{key_id}/", params={"key_id": integer("API key ID.")}),
+    Tool("create_api_key", "Create API key",
+         "Create an API key for your account. The raw key is returned only once.",
+         "POST", "/api/v1/api-keys/", params={"name": string("What the key is for."), "permissions": PERMISSIONS},
+         required=("name", "permissions"), idempotent=False),
+    Tool("revoke_api_key", "Revoke API key",
+         "Revoke one of your API keys immediately. Revoking the key this connection uses ends its access.",
+         "DELETE", "/api/v1/api-keys/{key_id}/", params={"key_id": integer("API key ID.")}, destructive=True),
+
+    # Audit log (read-only; superusers with audit_log:read)
+    Tool("list_audit_log", "Read audit log",
+         "Read the audit log, newest first. Pass next_before from a result as before to get older entries.",
+         "GET", "/api/v1/audit-log/", params={
+             "action": string("Exact event name, e.g. deployment.viewed."),
+             "action_prefix": string("Event name prefix, e.g. deployment."),
+             "actor": string("Username."),
+             "source": string("Where it came from.", enum=["ui", "api", "mcp"]),
+             "outcome": string("Outcome.", enum=["success", "failure", "denied"]),
+             "target_type": string("Target type, e.g. deployment or machine."),
+             "target_id": string("Target ID, e.g. prod/web-deployment."),
+             "api_key_id": integer("API key ID."),
+             "since": string("Only entries at or after this ISO 8601 time."),
+             "until": string("Only entries before this ISO 8601 time."),
+             "before": integer("Only entries with a smaller ID (for paging)."),
+             "limit": integer("Entries to return, 1 to 500. Default 100.", minimum=1, maximum=500),
+         }),
+    Tool("get_audit_log_entry", "Get audit log entry", "Get one audit log entry.",
+         "GET", "/api/v1/audit-log/{entry_id}/", params={"entry_id": integer("Entry ID.")}),
+]
+
+TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
+AUDIT_LOG_TOOLS = {"list_audit_log", "get_audit_log_entry"}

@@ -1,4 +1,4 @@
-from django.urls import include, path
+from django.urls import include, path, re_path
 from . import views
 from . import auth_views
 from . import machine_views
@@ -12,6 +12,7 @@ from . import cloudflare_views
 from . import email_views
 from . import linked_apis_views
 from . import api_key_views
+from .mcp_server import views as mcp_views
 
 urlpatterns = [
     path('', views.index, name='index'),
@@ -28,6 +29,8 @@ urlpatterns = [
     path('settings/api-keys/create/', api_key_views.create_api_key, name='create_api_key'),
     path('settings/api-keys/<int:key_id>/revoke/', api_key_views.revoke_api_key, name='revoke_api_key'),
     path('api/v1/', include('console.api.urls')),
+    # MCP server (Streamable HTTP). Both spellings, since APPEND_SLASH can't redirect a POST.
+    re_path(r'^mcp/?$', mcp_views.mcp_endpoint, name='mcp'),
 
     path('machines/', machine_views.machines, name='machines'),
     path('machine/add/', machine_views.add_machine, name='add_machine'),

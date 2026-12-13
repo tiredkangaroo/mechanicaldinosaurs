@@ -164,6 +164,9 @@ def _event_for(match, request):
 
 
 def record_request(request, response):
+    if getattr(request, "audit_skip", False):
+        # Already recorded as a more specific event (an MCP tool call).
+        return None
     try:
         match = resolve(request.path_info)
     except Resolver404:

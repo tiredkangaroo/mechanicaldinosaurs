@@ -1970,3 +1970,159 @@ class AuditLogAPITests(APITestCase):
         entry.refresh_from_db()
         self.assertEqual(entry.description, "original")
         self.assertTrue(AuditLog.objects.filter(id=entry.id).exists())
+
+
+class MCPServerTests(APITestCase):
+    DEPLOYMENT = {
+        "deployment": {"name": "web-deployment"}, "containers": [], "service_ports": [], "pods": [],
+        "service_name": None, "service_cluster_ip": None, "public_routes_status": "available",
+    }
+
+    def rpc(self, method, params=None, key=None, message_id=1, **extra):
+        message = {"jsonrpc": "2.0", "method": method}
+        if message_id is not None:
+            message["id"] = message_id
+        if params is not None:
+            message["params"] = params
+        if key:
+            extra["HTTP_AUTHORIZATION"] = f"Bearer {key}"
+        return self.client.post("/mcp", data=message, content_type="application/json", **extra)
+
+    def tool_names(self, key):
+        return {tool["name"] for tool in self.rpc("tools/list", key=key).json()["result"]["tools"]}
+
+    def test_requires_an_api_key(self):
+        response = self.rpc("tools/list")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response["WWW-Authenticate"], "Bearer")
+        entry = self.last_event()
+        self.assertEqual((entry.source, entry.outcome), ("mcp", "denied"))
+
+    def test_initialize_negotiates_and_is_audited(self):
+        key = _make_key(self.user, ["deployments:read"])
+        result = self.rpc("initialize", {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "claude-code", "version": "2.0"},
+        }, key=key).json()["result"]
+        self.assertEqual(result["protocolVersion"], "2025-06-18")
+        self.assertIn("tools", result["capabilities"])
+        entry = self.last_event()
+        self.assertEqual((entry.action, entry.source, entry.user), ("mcp.connected", "mcp", self.user))
+        self.assertEqual(entry.description, "Connected MCP client claude-code")
+
+        unknown = self.rpc("initialize", {"protocolVersion": "1999-01-01"}, key=key).json()["result"]
+        self.assertEqual(unknown["protocolVersion"], "2025-11-25")
+
+    def test_notifications_are_accepted_without_a_log_entry(self):
+        key = _make_key(self.user, ["deployments:read"])
+        before = AuditLog.objects.count()
+        response = self.rpc("notifications/initialized", key=key, message_id=None)
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(AuditLog.objects.count(), before)
+
+    def test_tools_are_filtered_by_permission(self):
+        read_only = self.tool_names(_make_key(self.user, ["deployments:read"]))
+        self.assertIn("get_deployment", read_only)
+        self.assertNotIn("delete_deployment", read_only)
+        self.assertNotIn("list_machines", read_only)
+        self.assertIn("whoami", read_only)
+
+        self.assertEqual(
+            self.tool_names(_make_key(self.user, ["restart_deployment"])),
+            {"whoami", "restart_deployment"},
+        )
+        self.assertNotIn("list_audit_log", self.tool_names(_make_key(self.user, ["audit_log:read"])))
+        self.assertIn("list_audit_log", self.tool_names(_make_key(self.admin, ["audit_log:read"])))
+
+    def test_tool_definitions_are_valid(self):
+        tools = self.rpc("tools/list", key=_make_key(self.admin, sorted(VALID_PERMISSIONS))).json()["result"]["tools"]
+        self.assertGreater(len(tools), 50)
+        for tool in tools:
+            schema = tool["inputSchema"]
+            self.assertEqual(schema["type"], "object")
+            self.assertTrue(set(schema["required"]) <= set(schema["properties"]), tool["name"])
+        by_name = {tool["name"]: tool for tool in tools}
+        self.assertTrue(by_name["get_deployment"]["annotations"]["readOnlyHint"])
+        self.assertTrue(by_name["delete_deployment"]["annotations"]["destructiveHint"])
+
+    @patch("console.api.views.deployment_details")
+    def test_tool_call_runs_the_api_and_logs_its_event(self, details):
+        details.return_value = self.DEPLOYMENT
+        key = _make_key(self.user, ["deployments:read"])
+        before = AuditLog.objects.count()
+        result = self.rpc("tools/call", {
+            "name": "get_deployment", "arguments": {"namespace": "prod", "deployment": "web-deployment"},
+        }, key=key).json()["result"]
+
+        self.assertFalse(result.get("isError"))
+        self.assertEqual(result["structuredContent"]["deployment"]["name"], "web-deployment")
+        details.assert_called_once_with("prod", "web-deployment")
+        self.assertEqual(AuditLog.objects.count(), before + 1)  # one event per call, not two
+        entry = self.last_event()
+        self.assertEqual(
+            (entry.action, entry.description, entry.source, entry.user, entry.target_id),
+            ("deployment.viewed", "Viewed deployment web-deployment in prod", "mcp", self.user, "prod/web-deployment"),
+        )
+        self.assertEqual(entry.metadata["mcp_tool"], "get_deployment")
+        self.assertEqual(entry.api_key.permissions, ["deployments:read"])
+
+    def test_tool_call_without_permission_is_denied(self):
+        key = _make_key(self.user, ["deployments:read"])
+        result = self.rpc("tools/call", {
+            "name": "delete_deployment", "arguments": {"namespace": "prod", "deployment": "web-deployment"},
+        }, key=key).json()["result"]
+        self.assertTrue(result["isError"])
+        self.assertIn("403", result["content"][0]["text"])
+        entry = self.last_event()
+        self.assertEqual((entry.action, entry.outcome, entry.source), ("deployment.deleted", "denied", "mcp"))
+
+    def test_audit_log_tool_needs_a_superuser(self):
+        result = self.rpc("tools/call", {"name": "list_audit_log", "arguments": {}},
+                          key=_make_key(self.user, ["audit_log:read"])).json()["result"]
+        self.assertTrue(result["isError"])
+
+        result = self.rpc("tools/call", {"name": "list_audit_log", "arguments": {"limit": 5, "source": "mcp"}},
+                          key=_make_key(self.admin, ["audit_log:read"])).json()["result"]
+        self.assertFalse(result.get("isError"))
+        self.assertTrue(all(e["source"] == "mcp" for e in result["structuredContent"]["entries"]))
+        self.assertEqual(self.last_event().action, "audit_log.viewed")
+
+    def test_body_arguments_and_text_results(self):
+        key = _make_key(self.user, ["machines:read", "machines:write", "deployments:read"])
+        result = self.rpc("tools/call", {"name": "add_machine", "arguments": {
+            "name": "box", "hostport": "10.0.0.2:8000", "secret_key": "daemon-secret",
+        }}, key=key).json()["result"]
+        self.assertEqual(result["structuredContent"]["name"], "box")
+        self.assertEqual(self.last_event().action, "machine.created")
+        self.assertNotIn("daemon-secret", str(self.last_event().metadata))
+
+        result = self.rpc("tools/call", {"name": "remove_machine", "arguments": {"machine": "box"}}, key=key).json()["result"]
+        self.assertEqual(result["structuredContent"], {"ok": True})
+
+        with patch("console.api.views.stream_pod_logs", return_value=iter([b"line 1\n", b"line 2\n"])) as logs:
+            result = self.rpc("tools/call", {"name": "get_pod_logs", "arguments": {
+                "namespace": "prod", "pod": "web-1", "tail_lines": 5,
+            }}, key=key).json()["result"]
+        self.assertEqual(result["content"][0]["text"], "line 1\nline 2\n")
+        logs.assert_called_once_with("prod", "web-1", tail_lines=5, follow=False)
+
+    def test_bad_calls(self):
+        key = _make_key(self.user, ["deployments:read"])
+        response = self.rpc("tools/call", {"name": "nope", "arguments": {}}, key=key).json()
+        self.assertEqual(response["error"]["code"], -32602)
+
+        result = self.rpc("tools/call", {"name": "get_deployment", "arguments": {"namespace": "prod"}}, key=key).json()["result"]
+        self.assertTrue(result["isError"])
+        self.assertIn("deployment", result["content"][0]["text"])
+        self.assertEqual(self.last_event().action, "mcp.tool_call_rejected")
+
+        result = self.rpc("tools/call", {"name": "get_deployment", "arguments": {
+            "namespace": "prod", "deployment": "../../machines",
+        }}, key=key).json()["result"]
+        self.assertTrue(result["isError"])
+
+        self.assertEqual(self.rpc("resources/list", key=key).json()["error"]["code"], -32601)
+        self.assertEqual(self.client.get("/mcp/", HTTP_AUTHORIZATION=f"Bearer {key}").status_code, 405)
+        self.assertEqual(self.rpc("ping", key=key, HTTP_ORIGIN="https://evil.example").status_code, 403)
+        self.assertEqual(self.rpc("ping", key=key, HTTP_MCP_PROTOCOL_VERSION="2000-01-01").status_code, 400)
+        self.assertEqual(self.rpc("ping", key=key).json()["result"], {})

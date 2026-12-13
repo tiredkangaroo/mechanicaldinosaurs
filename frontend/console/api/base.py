@@ -158,4 +158,6 @@ def endpoint(**methods):
             audit.annotate(request, error=f"{type(error).__name__}: {error}")
             return error_response("An unexpected error occurred.", 500)
 
+    # Read by the MCP server to show each key only the tools it can use.
+    view.api_methods = methods
     return view

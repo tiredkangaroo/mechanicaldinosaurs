@@ -110,7 +110,8 @@ class AuditLog(models.Model):
 
     SOURCE_UI = "ui"
     SOURCE_API = "api"
-    SOURCE_CHOICES = ((SOURCE_UI, "Web console"), (SOURCE_API, "API"))
+    SOURCE_MCP = "mcp"
+    SOURCE_CHOICES = ((SOURCE_UI, "Web console"), (SOURCE_API, "API"), (SOURCE_MCP, "MCP server"))
 
     OUTCOME_SUCCESS = "success"
     OUTCOME_FAILURE = "failure"
