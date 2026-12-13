@@ -29,6 +29,8 @@
               {% if active_tab == 'email' %}aria-current="page"{% endif %}>Email</a>
             <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=api_keys"
               {% if active_tab == 'api_keys' %}aria-current="page"{% endif %}>API keys</a>
+            <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=connected_apps"
+              {% if active_tab == 'connected_apps' %}aria-current="page"{% endif %}>Connected apps</a>
           </nav>
         </aside>
 
@@ -166,6 +168,45 @@
             </div>
           </dialog>
         </form>
+      </section>
+
+      {% elif active_tab == 'connected_apps' %}
+      <section class="panel settings-section" id="connected-apps">
+        <div class="settings-section-heading">
+          <div>
+            <h2>Connected apps</h2>
+            <p>Apps you connected to the console's MCP server by signing in with OAuth.
+              They act as you, with only the permissions you approved.</p>
+          </div>
+        </div>
+        <div class="settings-key-list">
+          {% for app in connected_apps %}
+          <article class="settings-key-item">
+            <div class="settings-key-item-heading">
+              <div>
+                <h4>{{ app.name }}</h4>
+                {% if app.oauth_client.redirect_uris %}<code>{{ app.oauth_client.redirect_uris.0 }}</code>{% endif %}
+              </div>
+              <span class="status-pill status-running"><i></i>Connected</span>
+            </div>
+            <p>Connected {{ app.created_at }} · Last used:
+              {% if app.last_used_at %}{{ app.last_used_at }}{% else %}Never{% endif %}
+            </p>
+            <p>Permissions:
+              {% for permission in app.permissions %}
+                {{ permission_labels|get_item:permission|default:permission }}{% if not forloop.last %}, {% endif %}
+              {% endfor %}
+            </p>
+            <form method="post" action="{% url 'disconnect_app' app.id %}">
+              {% csrf_token %}
+              <button class="button-dangerous" type="submit">Disconnect</button>
+            </form>
+          </article>
+          {% empty %}
+          <p class="settings-empty-keys">No connected apps. To connect one, add this console's MCP server
+            ({{ request.scheme }}://{{ request.get_host }}/mcp) to an app such as Claude and sign in when asked.</p>
+          {% endfor %}
+        </div>
       </section>
 
       {% else %}

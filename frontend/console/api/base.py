@@ -25,11 +25,22 @@ class APIError(OperationError):
     pass
 
 
-def authenticate_api_key(request):
-    """Return the active, unrevoked APIKey of an active user, or None."""
+def bearer_token(request):
     authorization = request.headers.get("Authorization", "")
     scheme, separator, token = authorization.partition(" ")
     if not separator or scheme.lower() != "bearer" or not token or " " in token:
+        return None
+    return token
+
+
+def authenticate_api_key(request):
+    """Return the active, unrevoked APIKey of an active user, or None.
+
+    Only keys people created work here; OAuth connections use access tokens,
+    which are only accepted by the MCP endpoint.
+    """
+    token = bearer_token(request)
+    if token is None:
         return None
 
     key_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -37,6 +48,7 @@ def authenticate_api_key(request):
         key_hash=key_hash,
         revoked_at__isnull=True,
         user__is_active=True,
+        oauth_client__isnull=True,
     ).first()
     if api_key:
         APIKey.objects.filter(pk=api_key.pk).update(last_used_at=timezone.now())
@@ -102,7 +114,9 @@ def endpoint(**methods):
 
     @csrf_exempt
     def view(request, **kwargs):
-        api_key = authenticate_api_key(request)
+        # The MCP server authenticates its caller (API key or OAuth token)
+        # before calling an endpoint on its behalf.
+        api_key = getattr(request, "preauthenticated_api_key", None) or authenticate_api_key(request)
         audit.set_api_identity(request, api_key)
         if api_key is None:
             prefix = _presented_key_prefix(request)

@@ -118,7 +118,8 @@ Any permission. Returns the key and its user.
     "permissions": ["deployments:read", "restart_deployment"],
     "created_at": "2026-12-01T10:00:00+00:00",
     "last_used_at": "2026-12-12T09:30:00+00:00",
-    "revoked_at": null
+    "revoked_at": null,
+    "kind": "key"
   }
 }
 ```
@@ -533,7 +534,9 @@ the given values (merged with saved secrets) without saving and returns
 
 ## API keys
 
-You can only see and revoke your own keys.
+You can only see and revoke your own keys. Apps you connected to the
+[MCP server](MCP.md#sign-in-with-oauth-per-person) with OAuth are listed too,
+with `"kind": "oauth"` (and `key_prefix` `oauth`); revoking one disconnects the app.
 
 ### `GET /api-keys/` — `api_keys:read`
 

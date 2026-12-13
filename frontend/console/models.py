@@ -75,6 +75,34 @@ class EmailSettings(models.Model):
         return f"Automation email from {self.email_address}"
 
 
+class OAuthClient(models.Model):
+    """An app registered (usually by itself, through dynamic client registration)
+    to ask people to connect it to the console's MCP server with OAuth."""
+
+    AUTH_NONE = "none"
+    AUTH_SECRET_POST = "client_secret_post"
+    AUTH_SECRET_BASIC = "client_secret_basic"
+    AUTH_METHOD_CHOICES = (
+        (AUTH_NONE, "Public client (PKCE only)"),
+        (AUTH_SECRET_POST, "Client secret in the request body"),
+        (AUTH_SECRET_BASIC, "Client secret with HTTP Basic"),
+    )
+
+    client_id = models.CharField(max_length=64, unique=True)
+    # SHA-256 of the client secret; blank for public clients.
+    client_secret_hash = models.CharField(max_length=64, blank=True)
+    name = models.CharField(max_length=100)
+    client_uri = models.CharField(max_length=512, blank=True)
+    redirect_uris = models.JSONField(default=list)
+    token_endpoint_auth_method = models.CharField(
+        max_length=32, choices=AUTH_METHOD_CHOICES, default=AUTH_NONE,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.client_id})"
+
+
 class APIKey(models.Model):
     """A user-owned API credential. The raw key is only shown at creation."""
 
@@ -90,9 +118,55 @@ class APIKey(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+    # Set when this "key" is a person's OAuth connection to an app rather than
+    # a key they created. Its key_hash is random and never handed out; the app
+    # uses short-lived OAuthToken access tokens instead.
+    oauth_client = models.ForeignKey(
+        OAuthClient, on_delete=models.CASCADE, null=True, blank=True, related_name="grants",
+    )
+
+    @property
+    def is_oauth_connection(self):
+        return self.oauth_client_id is not None
 
     def __str__(self):
         return f"{self.name} ({self.key_prefix}…)"
+
+
+class OAuthAuthorizationCode(models.Model):
+    """A one-time code from the consent screen, exchanged for tokens."""
+
+    code_hash = models.CharField(max_length=64, unique=True)
+    client = models.ForeignKey(OAuthClient, on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    redirect_uri = models.CharField(max_length=2048)
+    code_challenge = models.CharField(max_length=128)
+    resource = models.CharField(max_length=512, blank=True)
+    permissions = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    # The tokens it was exchanged for (revoked if the code is replayed).
+    token = models.ForeignKey("OAuthToken", on_delete=models.SET_NULL, null=True, blank=True)
+
+
+class OAuthToken(models.Model):
+    """An access token and its refresh token, for one OAuth connection.
+
+    Only SHA-256 hashes are stored. Refreshing replaces the pair (the old one
+    is revoked), and replaying an old refresh token revokes the connection's
+    tokens.
+    """
+
+    api_key = models.ForeignKey(APIKey, on_delete=models.CASCADE, related_name="oauth_tokens")
+    access_token_hash = models.CharField(max_length=64, unique=True)
+    refresh_token_hash = models.CharField(max_length=64, unique=True)
+    resource = models.CharField(max_length=512, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    access_expires_at = models.DateTimeField()
+    refresh_expires_at = models.DateTimeField()
+    refreshed_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
 
 
 # going with json bc easier

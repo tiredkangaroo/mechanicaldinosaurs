@@ -21,7 +21,8 @@ from django.urls import Resolver404, resolve
 from django.views.decorators.csrf import csrf_exempt
 
 from .. import audit
-from ..api.base import authenticate_api_key
+from ..api.base import authenticate_api_key, bearer_token
+from ..oauth import authenticate_access_token, protected_resource_metadata_url
 from ..api_key_permissions import AUDIT_LOG_READ_PERMISSION
 from ..models import AuditLog
 from .tools import AUDIT_LOG_TOOLS, TOOLS, TOOLS_BY_NAME
@@ -154,6 +155,7 @@ def _call_api(request, tool, arguments):
         body = rest
 
     inner = _inner_request(request, tool.method, path, query, body)
+    inner.preauthenticated_api_key = request.mcp_api_key
     try:
         match = resolve(path)
     except Resolver404:
@@ -299,13 +301,22 @@ def mcp_endpoint(request):
         response["Allow"] = "POST"
         return response
 
-    api_key = authenticate_api_key(request)
+    # A console API key, or an access token from a person's OAuth connection.
+    token = bearer_token(request)
+    api_key = authenticate_api_key(request) or (token and authenticate_access_token(request, token)) or None
     audit.set_api_identity(request, api_key)
     request.audit_source = AuditLog.SOURCE_MCP
+    request.mcp_api_key = api_key
     if api_key is None:
-        audit.annotate(request, error="Missing or invalid API key.", outcome=AuditLog.OUTCOME_DENIED)
-        response = _rpc_error(None, INVALID_REQUEST, "A valid console API key is required.", status=401)
-        response["WWW-Authenticate"] = "Bearer"
+        audit.annotate(
+            request, error="Missing or invalid API key or access token.", outcome=AuditLog.OUTCOME_DENIED,
+        )
+        response = _rpc_error(None, INVALID_REQUEST, "Sign in with OAuth or send a console API key.", status=401)
+        # Points clients at the OAuth discovery documents (MCP authorization spec).
+        challenge = f'Bearer resource_metadata="{protected_resource_metadata_url(request)}"'
+        if token:
+            challenge += ', error="invalid_token"'
+        response["WWW-Authenticate"] = challenge
         return response
 
     header_version = request.headers.get("MCP-Protocol-Version")

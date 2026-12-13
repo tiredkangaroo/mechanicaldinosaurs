@@ -13,6 +13,7 @@ from . import email_views
 from . import linked_apis_views
 from . import api_key_views
 from .mcp_server import views as mcp_views
+from . import oauth
 
 urlpatterns = [
     path('', views.index, name='index'),
@@ -31,6 +32,22 @@ urlpatterns = [
     path('api/v1/', include('console.api.urls')),
     # MCP server (Streamable HTTP). Both spellings, since APPEND_SLASH can't redirect a POST.
     re_path(r'^mcp/?$', mcp_views.mcp_endpoint, name='mcp'),
+    # OAuth for the MCP server (see console/oauth.py).
+    re_path(
+        r'^\.well-known/oauth-protected-resource(?:/mcp)?/?$',
+        oauth.protected_resource_metadata,
+        name='oauth_protected_resource',
+    ),
+    re_path(
+        r'^\.well-known/oauth-authorization-server/?$',
+        oauth.authorization_server_metadata,
+        name='oauth_authorization_server',
+    ),
+    path('oauth/register', oauth.register, name='oauth_register'),
+    path('oauth/authorize', oauth.authorize, name='oauth_authorize'),
+    path('oauth/token', oauth.token, name='oauth_token'),
+    path('oauth/revoke', oauth.revoke, name='oauth_revoke'),
+    path('settings/connected-apps/<int:key_id>/disconnect/', oauth.disconnect_app, name='disconnect_app'),
 
     path('machines/', machine_views.machines, name='machines'),
     path('machine/add/', machine_views.add_machine, name='add_machine'),

@@ -13,26 +13,47 @@ what the API can, with the same permissions, validation and audit logging.
 
 ## Connecting
 
-Authenticate with a console API key, exactly as for the API
-([creating a key](API.md#authentication)). Give the key only the permissions
-the assistant should have: a read-only key (`deployments:read`,
-`machines:read`, …) is a good start.
+There are two ways to connect. Both act as one person's account, limited to
+the permissions they chose.
 
-Claude Code:
+### Sign in with OAuth (per person)
+
+Add `https://<console host>/mcp` to the app as a remote MCP server, without any
+headers. The app finds the console's sign-in on its own, sends you to the
+console to sign in, and shows a consent screen where you pick what it may do
+(read permissions are pre-selected). After you approve, the app acts as you.
+
+This works with apps that only support OAuth, such as claude.ai custom
+connectors, and with Claude Code:
+
+```sh
+claude mcp add --transport http mechanical-dinosaurs https://<console host>/mcp
+```
+
+(then run `/mcp` in Claude Code and choose **Authenticate**).
+
+Your connections are listed under **Settings → Connected apps**, with what
+each may do and when it was last used. **Disconnect** stops an app at once.
+Connecting the same app again replaces its permissions rather than adding a
+second connection. Deactivating a user disconnects all their apps.
+
+### API key
+
+Send a console API key, exactly as for the API
+([creating a key](API.md#authentication)). Useful for scripts and for clients
+that can set headers but can't do OAuth:
 
 ```sh
 claude mcp add --transport http mechanical-dinosaurs https://<console host>/mcp \
   --header "Authorization: Bearer mdk_…"
 ```
 
-Any client that supports the Streamable HTTP transport with a custom
-`Authorization` header works the same way. The server does not offer OAuth, so
-clients that can only connect with OAuth (such as claude.ai custom connectors)
-can't use it.
+Give the key only the permissions the assistant should have: a read-only key
+(`deployments:read`, `machines:read`, …) is a good start.
 
 ## Tools
 
-`tools/list` only shows the tools the key's permissions allow, so a read-only
+`tools/list` only shows the tools the key's (or connection's) permissions allow, so a read-only
 key sees no tools that change anything. The audit log tools are listed only
 for a superuser's key with `audit_log:read`. Tools carry the standard
 `readOnlyHint` / `destructiveHint` annotations, so clients can ask before
@@ -131,10 +152,55 @@ The MCP endpoint also records its own events:
 | `mcp.tools_listed` | A client listed tools |
 | `mcp.tool_call_rejected` | A tool call named an unknown tool or had invalid arguments |
 | `mcp.request` | Anything else: a missing or invalid key (`denied`), a bad message, an unsupported method |
+| `oauth.client_registered` | An app registered itself |
+| `oauth.consent_viewed` | Someone opened the consent screen (or was sent to sign in first) |
+| `oauth.authorized` / `oauth.denied` | They approved (with the permissions chosen) or declined |
+| `oauth.connected` | The app exchanged its code for tokens; the connection is created or updated |
+| `oauth.token_refreshed` | The app refreshed its access token |
+| `oauth.token_revoked` | The app revoked a token |
+| `oauth.disconnected` | Someone disconnected the app in Settings |
 
-Pings and notifications aren't logged; they're keep-alives and
-acknowledgements, not activity. Filter MCP activity in the audit log with
+Pings, notifications and the two public discovery documents aren't logged;
+they aren't activity. Codes, tokens, PKCE verifiers and client secrets are
+never recorded. Filter MCP activity in the audit log with
 `GET /api/v1/audit-log/?source=mcp`.
+
+## OAuth details
+
+The console is its own authorization server, following the
+[MCP authorization spec](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)
+(OAuth 2.1). Clients normally discover all of this themselves.
+
+| Endpoint | |
+| --- | --- |
+| `/.well-known/oauth-protected-resource/mcp` | Protected resource metadata (RFC 9728). The MCP endpoint's `401` points here in `WWW-Authenticate: Bearer resource_metadata="…"`. |
+| `/.well-known/oauth-authorization-server` | Authorization server metadata (RFC 8414) |
+| `POST /oauth/register` | Dynamic client registration (RFC 7591). Open to anyone: registering an app grants nothing until a person approves it. |
+| `/oauth/authorize` | Sign-in and consent screen |
+| `POST /oauth/token` | Authorization code and refresh token grants |
+| `POST /oauth/revoke` | Token revocation (RFC 7009) |
+
+- **Grant:** authorization code with PKCE (`S256` only). No implicit or
+  password grants.
+- **Scopes** are the [API key permissions](API.md#permissions). An app's
+  `scope` only pre-selects boxes on the consent screen; the person decides.
+  `audit_log:read` can only be granted by a superuser.
+- **Redirect URIs** must be `https`, or `http` to `localhost`/`127.0.0.1`
+  (any port, RFC 8252). An unregistered redirect URI is shown as an error
+  page, never redirected to.
+- **Clients** can be public (`token_endpoint_auth_method: none`) or
+  confidential (`client_secret_basic` or `client_secret_post`; the secret is
+  returned once at registration).
+- **Tokens:** access tokens (`mdo_…`) last 1 hour, refresh tokens (`mdr_…`)
+  30 days. Refreshing replaces both, and using a refresh token twice revokes
+  the connection's tokens (it may have leaked). Only hashes are stored.
+- **Audience:** tokens are issued for `https://<console host>/mcp` (the
+  `resource` parameter, RFC 8707) and only work on the MCP endpoint, not on
+  the REST API.
+- The authorization response includes `iss` (RFC 9207).
+
+Each connection appears in the API's `/api-keys/` listing with
+`"kind": "oauth"`, and in the audit log as that key.
 
 ## Protocol details
 
@@ -147,5 +213,5 @@ acknowledgements, not activity. Filter MCP activity in the audit log with
 - One JSON-RPC message per request; batches are refused.
 - Requests with an `Origin` header from another site are refused (`403`), as
   the transport spec requires.
-- Every request is authenticated on its own; a revoked key stops working
-  immediately.
+- Every request is authenticated on its own; a revoked key or disconnected
+  app stops working immediately.

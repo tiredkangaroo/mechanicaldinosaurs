@@ -96,6 +96,8 @@ def _api_key(api_key):
         "created_at": api_key.created_at,
         "last_used_at": api_key.last_used_at,
         "revoked_at": api_key.revoked_at,
+        # "oauth" for an app someone connected through the MCP server's OAuth.
+        "kind": "oauth" if api_key.oauth_client_id else "key",
     }
 
 

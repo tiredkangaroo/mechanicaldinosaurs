@@ -17,7 +17,12 @@ from .models import (
 def linked_api_context(active_tab="kubernetes", user=None, **overrides):
     context = {
         "active_tab": active_tab,
-        "api_keys": APIKey.objects.filter(user=user).order_by("-created_at")
+        "api_keys": APIKey.objects.filter(user=user, oauth_client__isnull=True).order_by("-created_at")
+        if user is not None
+        else [],
+        "connected_apps": APIKey.objects.filter(
+            user=user, oauth_client__isnull=False, revoked_at__isnull=True,
+        ).select_related("oauth_client").order_by("-created_at")
         if user is not None
         else [],
         "available_permissions": permissions_for_user(user),

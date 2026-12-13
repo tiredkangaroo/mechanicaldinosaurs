@@ -26,10 +26,14 @@ SECRET_FIELD_NAMES = {
     "password", "secret_key", "token", "api_token", "api_key", "ca_cert",
     "client_cert", "client_key", "authorization", "key", "raw_key",
     "csrfmiddlewaretoken", "env_vars", "env",
+    # OAuth
+    "code", "code_verifier", "code_challenge", "refresh_token", "access_token",
+    "client_secret", "state",
 }
 
-# Routes that are not user activity (load-balancer health probes).
-SKIPPED_URL_NAMES = {"health"}
+# Routes that are not user activity: load-balancer health probes, and the
+# public OAuth discovery documents that MCP clients fetch before connecting.
+SKIPPED_URL_NAMES = {"health", "oauth_protected_resource", "oauth_authorization_server"}
 
 MAX_VALUE_LENGTH = 500
 

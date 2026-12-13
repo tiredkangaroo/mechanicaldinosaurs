@@ -310,6 +310,23 @@ EVENTS.update(API_EVENTS)
 # and each tool call is recorded as the API endpoint it calls, with source "mcp".
 EVENTS["mcp"] = Event("mcp.request", "Sent an MCP request")
 
+# OAuth connections to the MCP server (console/oauth.py). The views fill in
+# client_name/client_id/app_name; secrets (codes, tokens, client secrets)
+# are never recorded.
+OAUTH_CLIENT = ("oauth_client", "{client_id}")
+EVENTS.update({
+    "oauth_register": Event("oauth.client_registered", "Registered OAuth app {client_name}", *OAUTH_CLIENT),
+    "oauth_authorize": {
+        "GET": Event("oauth.consent_viewed", "Viewed the request to connect {client_name}", *OAUTH_CLIENT),
+        "POST": Event("oauth.authorized", "Approved connecting {client_name}", *OAUTH_CLIENT),
+    },
+    "oauth_token": Event(
+        "oauth.token_requested", "Requested tokens for {client_name}", "api_key", fields=("grant_type",),
+    ),
+    "oauth_revoke": Event("oauth.token_revoked", "Revoked a token for {client_name}", "api_key"),
+    "disconnect_app": Event("oauth.disconnected", "Disconnected {app_name}", "api_key", "{key_id}"),
+})
+
 
 def fallback_event(match, request):
     """Used for a route nobody registered yet: still logged, but generic."""

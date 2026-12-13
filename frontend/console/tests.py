@@ -1,7 +1,10 @@
 from unittest.mock import patch
 from types import SimpleNamespace
 import os
+import base64
 import hashlib
+import json
+from urllib.parse import parse_qsl, urlsplit
 import requests
 
 from cryptography.fernet import Fernet
@@ -1581,7 +1584,8 @@ class AuditEventRegistryTests(TestCase):
                 elif isinstance(pattern, URLPattern) and pattern.name:
                     yield pattern.name
 
-        missing = sorted(set(names(get_resolver().url_patterns)) - set(EVENTS) - {"health"})
+        from .audit import SKIPPED_URL_NAMES
+        missing = sorted(set(names(get_resolver().url_patterns)) - set(EVENTS) - SKIPPED_URL_NAMES)
         self.assertEqual(missing, [], "Add these routes to console/audit_events.py")
 
 
@@ -1972,7 +1976,7 @@ class AuditLogAPITests(APITestCase):
         self.assertTrue(AuditLog.objects.filter(id=entry.id).exists())
 
 
-class MCPServerTests(APITestCase):
+class MCPTestCase(APITestCase):
     DEPLOYMENT = {
         "deployment": {"name": "web-deployment"}, "containers": [], "service_ports": [], "pods": [],
         "service_name": None, "service_cluster_ip": None, "public_routes_status": "available",
@@ -1991,10 +1995,13 @@ class MCPServerTests(APITestCase):
     def tool_names(self, key):
         return {tool["name"] for tool in self.rpc("tools/list", key=key).json()["result"]["tools"]}
 
+
+class MCPServerTests(MCPTestCase):
+
     def test_requires_an_api_key(self):
         response = self.rpc("tools/list")
         self.assertEqual(response.status_code, 401)
-        self.assertEqual(response["WWW-Authenticate"], "Bearer")
+        self.assertTrue(response["WWW-Authenticate"].startswith("Bearer resource_metadata="))
         entry = self.last_event()
         self.assertEqual((entry.source, entry.outcome), ("mcp", "denied"))
 
@@ -2126,3 +2133,215 @@ class MCPServerTests(APITestCase):
         self.assertEqual(self.rpc("ping", key=key, HTTP_ORIGIN="https://evil.example").status_code, 403)
         self.assertEqual(self.rpc("ping", key=key, HTTP_MCP_PROTOCOL_VERSION="2000-01-01").status_code, 400)
         self.assertEqual(self.rpc("ping", key=key).json()["result"], {})
+
+
+class OAuthTests(MCPTestCase):
+    REDIRECT = "https://app.example/callback"
+
+    def setUp(self):
+        super().setUp()
+        self.verifier = "v" * 64
+        digest = hashlib.sha256(self.verifier.encode()).digest()
+        self.challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+    def register(self, **overrides):
+        body = {"client_name": "Test App", "redirect_uris": [self.REDIRECT], "token_endpoint_auth_method": "none"}
+        body.update(overrides)
+        return self.client.post("/oauth/register", data=body, content_type="application/json")
+
+    def authorize_params(self, client_id, **overrides):
+        params = {
+            "response_type": "code", "client_id": client_id, "redirect_uri": self.REDIRECT,
+            "state": "xyz", "code_challenge": self.challenge, "code_challenge_method": "S256",
+            "resource": "http://testserver/mcp", "scope": "deployments:read machines:read",
+        }
+        params.update(overrides)
+        return params
+
+    def approve(self, client_id, permissions=("deployments:read",), **overrides):
+        self.client.force_login(self.user)
+        data = {**self.authorize_params(client_id, **overrides), "decision": "approve",
+                "permissions": list(permissions)}
+        response = self.client.post("/oauth/authorize", data=data)
+        self.assertEqual(response.status_code, 302, getattr(response, "content", b"")[:300])
+        query = dict(parse_qsl(urlsplit(response["Location"]).query))
+        return query
+
+    def exchange(self, client_id, code, **overrides):
+        data = {"grant_type": "authorization_code", "code": code, "client_id": client_id,
+                "redirect_uri": self.REDIRECT, "code_verifier": self.verifier}
+        data.update(overrides)
+        return self.client.post("/oauth/token", data=data)
+
+    def connect(self, permissions=("deployments:read",)):
+        client_id = self.register().json()["client_id"]
+        code = self.approve(client_id, permissions)["code"]
+        self.client.logout()
+        tokens = self.exchange(client_id, code).json()
+        return client_id, tokens
+
+    def test_discovery(self):
+        response = self.rpc("tools/list")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(
+            response["WWW-Authenticate"],
+            'Bearer resource_metadata="http://testserver/.well-known/oauth-protected-resource/mcp"',
+        )
+        resource = self.client.get("/.well-known/oauth-protected-resource/mcp").json()
+        self.assertEqual(resource["resource"], "http://testserver/mcp")
+        self.assertEqual(resource["authorization_servers"], ["http://testserver"])
+        server = self.client.get("/.well-known/oauth-authorization-server").json()
+        self.assertEqual(server["issuer"], "http://testserver")
+        self.assertEqual(server["token_endpoint"], "http://testserver/oauth/token")
+        self.assertEqual(server["code_challenge_methods_supported"], ["S256"])
+        self.assertIn("deployments:read", server["scopes_supported"])
+
+    def test_registration(self):
+        response = self.register()
+        self.assertEqual(response.status_code, 201)
+        self.assertNotIn("client_secret", response.json())
+        self.assertEqual(self.last_event().action, "oauth.client_registered")
+
+        confidential = self.register(token_endpoint_auth_method="client_secret_basic").json()
+        self.assertTrue(confidential["client_secret"])
+        self.assertTrue(self.register(redirect_uris=["http://localhost:4567/cb"]).status_code == 201)
+        for bad in (["http://evil.example/cb"], ["https://a.example/cb#frag"], [], "nope", ["javascript:alert(1)"]):
+            self.assertEqual(self.register(redirect_uris=bad).status_code, 400, bad)
+
+    def test_full_flow(self):
+        client_id = self.register().json()["client_id"]
+
+        response = self.client.get("/oauth/authorize", self.authorize_params(client_id))
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/login/?next="))
+
+        self.client.force_login(self.user)
+        page = self.client.get("/oauth/authorize", self.authorize_params(client_id))
+        self.assertContains(page, "Connect Test App?")
+        self.assertContains(page, "app.example")
+        self.assertNotContains(page, 'value="audit_log:read"')  # not a superuser
+        self.assertEqual(self.last_event().action, "oauth.consent_viewed")
+
+        query = self.approve(client_id, ["deployments:read", "audit_log:read"])
+        self.assertEqual((query["state"], query["iss"]), ("xyz", "http://testserver"))
+        self.client.logout()
+
+        response = self.exchange(client_id, query["code"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Cache-Control"], "no-store")
+        tokens = response.json()
+        self.assertEqual(tokens["scope"], "deployments:read")  # audit_log:read was dropped
+        connection = APIKey.objects.get(oauth_client__client_id=client_id)
+        self.assertEqual((connection.user, connection.permissions), (self.user, ["deployments:read"]))
+        entry = self.last_event()
+        self.assertEqual((entry.action, entry.user, entry.api_key), ("oauth.connected", self.user, connection))
+
+        # The code works once; replaying it revokes the tokens it bought.
+        self.assertEqual(self.exchange(client_id, query["code"]).json()["error"], "invalid_grant")
+        self.assertEqual(self.rpc("tools/list", key=tokens["access_token"]).status_code, 401)
+
+    @patch("console.api.views.deployment_details")
+    def test_access_token_works_on_mcp_only(self, details):
+        details.return_value = self.DEPLOYMENT
+        _client_id, tokens = self.connect()
+        access = tokens["access_token"]
+
+        self.assertIn("get_deployment", self.tool_names(access))
+        self.assertNotIn("delete_deployment", self.tool_names(access))
+        result = self.rpc("tools/call", {
+            "name": "get_deployment", "arguments": {"namespace": "prod", "deployment": "web-deployment"},
+        }, key=access).json()["result"]
+        self.assertFalse(result.get("isError"))
+        entry = self.last_event()
+        self.assertEqual((entry.action, entry.source, entry.user), ("deployment.viewed", "mcp", self.user))
+        self.assertTrue(entry.api_key.is_oauth_connection)
+
+        self.assertEqual(self.call("GET", reverse("api_me"), access).status_code, 401)
+
+    def test_refresh_rotates_and_detects_reuse(self):
+        client_id, tokens = self.connect()
+        refresh = {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": tokens["refresh_token"]}
+        new = self.client.post("/oauth/token", data=refresh).json()
+        self.assertNotEqual(new["access_token"], tokens["access_token"])
+        self.assertEqual(self.rpc("ping", key=tokens["access_token"]).status_code, 401)
+        self.assertEqual(self.rpc("ping", key=new["access_token"]).status_code, 200)
+
+        reused = self.client.post("/oauth/token", data=refresh)
+        self.assertEqual(reused.json()["error"], "invalid_grant")
+        self.assertEqual(self.rpc("ping", key=new["access_token"]).status_code, 401)
+
+    def test_rejected_authorization_requests(self):
+        client_id = self.register().json()["client_id"]
+        self.client.force_login(self.user)
+
+        page = self.client.get("/oauth/authorize", self.authorize_params(client_id, redirect_uri="https://evil.example/cb"))
+        self.assertEqual(page.status_code, 400)  # shown, never redirected
+        page = self.client.get("/oauth/authorize", self.authorize_params("unknown"))
+        self.assertEqual(page.status_code, 400)
+
+        for overrides, error in (
+            ({"code_challenge_method": "plain"}, "invalid_request"),
+            ({"code_challenge": ""}, "invalid_request"),
+            ({"response_type": "token"}, "unsupported_response_type"),
+            ({"resource": "https://other.example/mcp"}, "invalid_target"),
+        ):
+            response = self.client.get("/oauth/authorize", self.authorize_params(client_id, **overrides))
+            self.assertEqual(response.status_code, 302, overrides)
+            self.assertEqual(dict(parse_qsl(urlsplit(response["Location"]).query))["error"], error)
+
+        response = self.client.post("/oauth/authorize", {**self.authorize_params(client_id), "decision": "deny"})
+        self.assertEqual(dict(parse_qsl(urlsplit(response["Location"]).query))["error"], "access_denied")
+        self.assertEqual(self.last_event().action, "oauth.denied")
+
+        code = self.approve(client_id)["code"]
+        response = self.exchange(client_id, code, code_verifier="w" * 64)
+        self.assertEqual(response.json()["error"], "invalid_grant")
+        # A failed exchange burns the code.
+        self.assertEqual(self.exchange(client_id, code).json()["error"], "invalid_grant")
+
+    def test_confidential_client_must_authenticate(self):
+        registered = self.register(token_endpoint_auth_method="client_secret_basic").json()
+        client_id, secret = registered["client_id"], registered["client_secret"]
+        code = self.approve(client_id)["code"]
+        self.client.logout()
+        self.assertEqual(self.exchange(client_id, code).status_code, 401)
+
+        code = self.approve(client_id)["code"]
+        basic = base64.b64encode(f"{client_id}:{secret}".encode()).decode()
+        response = self.client.post("/oauth/token", data={
+            "grant_type": "authorization_code", "code": code, "redirect_uri": self.REDIRECT,
+            "code_verifier": self.verifier,
+        }, HTTP_AUTHORIZATION=f"Basic {basic}")
+        self.assertEqual(response.status_code, 200)
+
+    def test_disconnect_and_revoke(self):
+        client_id, tokens = self.connect()
+        connection = APIKey.objects.get(oauth_client__client_id=client_id)
+
+        self.client.force_login(self.user)
+        page = self.client.get(reverse("console_settings") + "?tab=connected_apps")
+        self.assertContains(page, "Test App")
+        api_keys_page = self.client.get(reverse("console_settings") + "?tab=api_keys")
+        self.assertNotContains(api_keys_page, "Test App")
+
+        response = self.client.post(reverse("disconnect_app", kwargs={"key_id": connection.id}))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.last_event().description, "Disconnected Test App")
+        self.assertEqual(self.rpc("ping", key=tokens["access_token"]).status_code, 401)
+        refresh = {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": tokens["refresh_token"]}
+        self.assertEqual(self.client.post("/oauth/token", data=refresh).status_code, 400)
+
+        _client_id, tokens = self.connect()
+        response = self.client.post("/oauth/revoke", data={"client_id": _client_id, "token": tokens["access_token"]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.rpc("ping", key=tokens["access_token"]).status_code, 401)
+
+    def test_secrets_never_reach_the_audit_log(self):
+        client_id, tokens = self.connect()
+        refresh = {"grant_type": "refresh_token", "client_id": client_id, "refresh_token": tokens["refresh_token"]}
+        self.client.post("/oauth/token", data=refresh)
+        dump = json.dumps([
+            [e.description, e.metadata, e.target_id] for e in AuditLog.objects.all()
+        ])
+        for secret in (tokens["access_token"], tokens["refresh_token"], self.verifier, "mdc_"):
+            self.assertNotIn(secret, dump)

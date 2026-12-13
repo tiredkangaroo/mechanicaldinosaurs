@@ -1,0 +1,74 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Connect an app</title>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-19" />
+    <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <style>
+      .oauth-consent { width: min(560px, 100%); }
+      .oauth-consent h1 { margin: 0; font-size: 22px; }
+      .oauth-consent p { margin: 0; line-height: 1.5; }
+      .oauth-consent fieldset { display: flex; flex-direction: column; gap: 8px; }
+      .oauth-consent .checkbox-group { flex-wrap: nowrap; align-items: flex-start; gap: 9px; }
+      .oauth-consent .checkbox-group input { margin-top: 3px; flex: none; }
+      .oauth-consent .form-actions { display: flex; gap: 10px; }
+    </style>
+  </head>
+  <body class="login-page">
+    <main class="login-shell">
+      <a class="console-brand login-brand" href="{% url 'index' %}">
+        <img class="brand-logo" src="{% static 'favicon.png' %}" alt="" /><span>mechanical dinosaurs</span>
+      </a>
+      {% if fatal_error %}
+      <section class="login-card">
+        <h1>Can't connect this app</h1>
+        <div class="error-flash" role="alert">{{ fatal_error }}</div>
+        <p>Go back to the app and try connecting again.</p>
+      </section>
+      {% else %}
+      <form class="form-card oauth-consent" method="post" action="{% url 'oauth_authorize' %}">
+        {% csrf_token %}
+        <h1>Connect {{ client.name }}?</h1>
+        <p>
+          <strong>{{ client.name }}</strong> wants to use the console as
+          <strong>{{ request.user.get_username }}</strong> through the MCP server. It will be
+          able to do what you allow below, and everything it does is recorded in the audit log.
+        </p>
+        <p>
+          After you approve, you'll be sent to <strong>{{ redirect_host }}</strong>.
+          The app's name is chosen by the app itself: only continue if you just started
+          connecting it and you recognize that address.
+        </p>
+        {% if already_connected %}
+        <p class="notice-success" role="status">This app is already connected. Approving replaces its permissions.</p>
+        {% endif %}
+        {% if error %}<div class="error-flash" role="alert">{{ error }}</div>{% endif %}
+
+        <fieldset class="form-group">
+          <legend>Permissions</legend>
+          {% for value, label, checked in permissions %}
+          <label class="checkbox-group">
+            <input type="checkbox" name="permissions" value="{{ value }}" {% if checked %}checked{% endif %} />
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </fieldset>
+
+        {% for name, value in params.items %}{% if value %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}" />
+        {% endif %}{% endfor %}
+
+        <div class="form-actions">
+          <button type="submit" name="decision" value="approve">Connect</button>
+          <button class="button-secondary" type="submit" name="decision" value="deny" formnovalidate>Cancel</button>
+        </div>
+        <p>You can disconnect it any time under Settings → Connected apps.</p>
+      </form>
+      {% endif %}
+    </main>
+  </body>
+</html>
