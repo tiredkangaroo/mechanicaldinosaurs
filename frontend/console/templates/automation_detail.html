@@ -4,114 +4,131 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Automation {{ automation.id }}</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
+    <title>{{ automation.name }}</title>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261216-1" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
     <main class="page-wrap">
-      <a class="back-link" href="{% url 'index' %}">← Overview</a>
+      <a class="back-link" href="{% url 'index' %}#automations">← Overview</a>
       <header class="page-heading">
-        <div><h1>Automation {{ automation.id }}</h1></div>
+        <div>
+          <h1>{{ automation.name }}</h1>
+          {% if automation.description %}<p>{{ automation.description }}</p>{% endif %}
+        </div>
         <div class="action-row">
           <div class="automation-switch-row">
-            <span id="toggle_{{ automation.id }}_text">{{ automation.enabled|yesno:"Enabled,Disabled" }}</span>
+            <span id="toggle-text">{{ automation.enabled|yesno:"Enabled,Disabled" }}</span>
             <label class="switch-container" aria-label="Enable automation">
-              <input data-checked="{{ automation.enabled }}" type="checkbox" id="toggle_{{ automation.id }}"
-                class="switch-input" onchange="toggleAutomation()" />
+              <input type="checkbox" id="toggle" class="switch-input" {% if automation.enabled %}checked{% endif %} />
               <span class="slider"></span>
             </label>
           </div>
-          <form action="{% url 'delete_automation' automation.id %}" method="POST">
+          <a class="button button-secondary" href="{% url 'edit_automation' automation.id %}">Edit</a>
+          <form action="{% url 'delete_automation' automation.id %}" method="POST"
+            onsubmit="return confirm('Delete this automation and its history?')">
             {% csrf_token %}<button class="button-dangerous" type="submit">Delete</button>
           </form>
         </div>
       </header>
 
+      {% if not engine_configured %}<div class="error-flash">The automation engine is not configured (AUTOMATION_ENGINE_URL), so nothing runs.</div>{% endif %}
+      {% if notice == "started" %}<div class="notice-success page-section">Started. Reload to see how the run went.</div>{% endif %}
+      {% if notice == "dry-run" %}<div class="notice-success page-section">Dry run done: see the top of the history. Nothing was changed.</div>{% endif %}
+      <div id="toggle-error" class="error-flash hidden" role="alert"></div>
+
       <section class="page-grid">
+        <div class="panel">
+          <h2>What it does</h2>
+          <ul class="automation-flow">
+            <li><span class="flow-label">When</span><span>{{ automation.trigger_summary }}</span></li>
+            {% if automation.condition_summaries %}
+            <li><span class="flow-label">Only if</span>
+              <span>{% if automation.condition_summaries|length > 1 %}{% if automation.conditions.match == "any" %}Any of:{% else %}All of:{% endif %}{% endif %}
+                <ol>{% for c in automation.condition_summaries %}<li><code>{{ c }}</code></li>{% endfor %}</ol></span></li>
+            {% endif %}
+            <li><span class="flow-label">Then</span>
+              <span><ol>{% for a in automation.action_summaries %}<li>{{ a }}</li>{% endfor %}</ol></span></li>
+            {% if automation.cooldown_summary %}<li><span class="flow-label">Limit</span><span>{{ automation.cooldown_summary }}</span></li>{% endif %}
+          </ul>
+        </div>
         <div class="panel">
           <h2>Activity</h2>
           <dl class="detail-list">
             <dt>Last triggered</dt>
-            <dd>{% if automation.last_triggered != "0001-01-01T00:00:00Z" %}{{ automation.last_triggered|human_readable_datetime }}{% else %}Never{% endif %}</dd>
-            <dt>Last action</dt>
-            <dd>{% if automation.last_action_done != "0001-01-01T00:00:00Z" %}{{ automation.last_action_done|human_readable_datetime }}{% else %}Never{% endif %}</dd>
+            <dd>{% if automation.last_triggered %}{{ automation.last_triggered|human_readable_datetime }}{% else %}Never{% endif %}</dd>
+            <dt>Last run</dt>
+            <dd>{% if automation.last_run %}{{ automation.last_run|human_readable_datetime }}{% else %}Never{% endif %}</dd>
+            {% if automation.last_skip %}<dt>Last skipped</dt><dd>{{ automation.last_skip }}</dd>{% endif %}
+            {% if webhook_url %}
+            <dt>Webhook URL</dt>
+            <dd><code>{{ webhook_url }}</code><br /><small class="list-row-meta">Keep it secret: anyone with it can run this automation. POST JSON or text; it is <code>{% templatetag openvariable %} event.payload {% templatetag closevariable %}</code>.</small></dd>
+            {% endif %}
           </dl>
-        </div>
-        <div class="panel">
-          <h2>Workflow</h2>
-          <dl class="detail-list">
-            <dt>Trigger</dt><dd>{{ automation.trigger.name }}</dd>
-            <dt>Condition</dt><dd>{% if automation.condition %}{{ automation.condition.name }}{% else %}None{% endif %}</dd>
-            <dt>Action</dt><dd>{{ automation.action.name }}</dd>
-          </dl>
-        </div>
-      </section>
-
-      {% if automation.action.type == "email" and automation.action.email %}
-      <section class="panel page-section">
-        <h2>Email payload</h2>
-        <dl class="detail-list">
-          <dt>Recipients</dt><dd><code>{{ automation.action.email.to }}</code></dd>
-          <dt>Subject</dt><dd>{{ automation.action.email.subject }}</dd>
-          <dt>Message</dt><dd><pre>{{ automation.action.email.body }}</pre></dd>
-        </dl>
-      </section>
-      {% endif %}
-      {% if automation.action.type == "slack" and automation.action.slack %}
-      <section class="panel page-section">
-        <h2>Slack payload</h2>
-        <dl class="detail-list">
-          <dt>Conversation</dt><dd><code>{{ automation.action.slack.conversation_id }}</code></dd>
-          <dt>Message</dt><dd><pre>{{ automation.action.slack.message }}</pre></dd>
-        </dl>
-      </section>
-      {% endif %}
-
-      <section class="panel page-section">
-        <div class="page-section-heading"><h2>Error logs</h2></div>
-        {% if automation.error_logs %}
-        <form method="post" action="{% url 'clear_automation_error_logs' automation.id %}" style="margin-bottom: 12px">
-          {% csrf_token %}<button class="button-secondary" type="submit">Clear logs</button>
-        </form>
-        <div class="list-rows">
-          {% for log in automation.error_logs %}
-          <div class="list-row">
-            <code>{{ log.message }}</code>
-            <span class="list-row-meta">{{ log.timestamp|human_readable_datetime }}</span>
+          <div class="form-actions" style="margin-top: 14px">
+            <form method="POST" action="{% url 'run_automation' automation.id %}"
+              onsubmit="return confirm('Run the actions now? This skips the trigger, conditions and cooldown.')">
+              {% csrf_token %}<button type="submit" class="button-primary">Run now</button>
+            </form>
+            <form method="POST" action="{% url 'dry_run_automation' automation.id %}">
+              {% csrf_token %}<button type="submit" class="button-secondary">Dry run</button>
+            </form>
           </div>
-          {% endfor %}
+          <p class="list-row-meta">A dry run checks the conditions against what is happening now and says what each action would do, without doing it.</p>
         </div>
-        {% else %}
-        <p class="list-row-meta">No errors recorded.</p>
-        {% endif %}
+      </section>
+
+      <section class="panel page-section">
+        <div class="page-section-heading">
+          <h2>History</h2>
+          {% if runs %}
+          <form method="post" action="{% url 'clear_automation_error_logs' automation.id %}">
+            {% csrf_token %}<button class="button-secondary" type="submit">Clear history</button>
+          </form>
+          {% endif %}
+        </div>
+        {% for run in runs %}
+        <div class="run-row">
+          <div>
+            <strong class="outcome-{{ run.outcome }}">{% if run.dry_run %}Dry run{% elif run.outcome == "succeeded" %}Succeeded{% elif run.outcome == "failed" %}Failed{% elif run.outcome == "running" %}Running…{% else %}{{ run.outcome|capfirst }}{% endif %}</strong>
+            · {{ run.cause }}
+            {% if run.conditions %}<span class="list-row-meta">· conditions {{ run.conditions }}</span>{% endif %}
+          </div>
+          <span class="list-row-meta">{{ run.started_at|human_readable_datetime }}</span>
+          <ol class="run-steps">
+            {% for step in run.steps %}
+            <li class="step-{{ step.outcome }}">{{ step.message|default:step.type }}{% if step.outcome == "failed" %} (failed){% endif %}</li>
+            {% empty %}
+            {% if run.outcome == "running" %}<li class="step-skipped">In progress</li>{% endif %}
+            {% endfor %}
+          </ol>
+        </div>
+        {% empty %}
+        <p class="list-row-meta">It hasn't run yet.</p>
+        {% endfor %}
       </section>
     </main>
     <script>
-      document.getElementById("toggle_{{ automation.id }}").checked = {{ automation.enabled|yesno:"true,false" }};
-      function toggleAutomation() {
-        const checkbox = document.getElementById("toggle_{{ automation.id }}");
-        const isChecked = checkbox.checked;
-        const url = isChecked
-          ? "{% url 'enable_automation' automation.id %}"
-          : "{% url 'disable_automation' automation.id %}";
-        fetch(url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRFToken": "{{ csrf_token }}",
-          },
-        })
-          .then((response) => {
-            if (!response.ok) throw new Error("Network response was not ok");
-            document.getElementById("toggle_{{ automation.id }}_text").innerText = isChecked ? "Enabled" : "Disabled";
-          })
-          .catch((error) => {
-            console.error("Error:", error);
-            checkbox.checked = !isChecked;
-          });
-      }
+      (function () {
+        const checkbox = document.getElementById("toggle");
+        const text = document.getElementById("toggle-text");
+        const errorBox = document.getElementById("toggle-error");
+        checkbox.addEventListener("change", async () => {
+          const on = checkbox.checked;
+          const url = on ? "{% url 'enable_automation' automation.id %}" : "{% url 'disable_automation' automation.id %}";
+          errorBox.classList.add("hidden");
+          try {
+            const response = await fetch(url, { method: "POST", headers: { "X-CSRFToken": "{{ csrf_token }}" }, redirect: "manual" });
+            if (response.type !== "opaqueredirect" && !response.ok) throw new Error(await response.text());
+            text.textContent = on ? "Enabled" : "Disabled";
+          } catch (error) {
+            checkbox.checked = !on;
+            errorBox.textContent = error.message || "Could not change it.";
+            errorBox.classList.remove("hidden");
+          }
+        });
+      })();
     </script>
   </body>
 </html>

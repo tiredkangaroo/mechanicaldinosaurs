@@ -1,0 +1,15 @@
+<section class="panel page-section">
+  <div class="page-section-heading">
+    <h2>Automations</h2>
+    <a class="button button-secondary" href="{% url 'create_automation' %}?{{ automation_target_query }}">Create automation</a>
+  </div>
+  {% for automation in related_automations %}
+  <div class="list-row">
+    <span><a href="{% url 'automation_detail' automation.id %}"><strong>{{ automation.name }}</strong></a>
+      <span class="list-row-meta">· {{ automation.trigger_summary }} → {{ automation.action_summaries|join:", then " }}</span></span>
+    <span class="status-pill {% if automation.enabled %}status-running{% else %}status-stopped{% endif %}"><i></i>{{ automation.enabled|yesno:"Enabled,Disabled" }}</span>
+  </div>
+  {% empty %}
+  <p class="list-row-meta">No automation watches or changes this yet.</p>
+  {% endfor %}
+</section>

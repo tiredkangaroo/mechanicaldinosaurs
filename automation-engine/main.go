@@ -2,78 +2,101 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	_ "time/tzdata" // schedules and time windows take IANA time zones even where the OS has none
 )
 
 var DATABASE_URL = os.Getenv("DATABASE_URL")
 var pool *pgxpool.Pool
 
 func main() {
-	defer pool.Close()
-	if err := loadSave(); err != nil {
+	// server.Call (machine daemons) uses the default client; never wait forever on one
+	http.DefaultClient.Timeout = 10 * time.Second
+
+	if err := load(); err != nil {
 		slog.Error("failed to load automations from database", "error", err)
 		return
 	}
-	slog.Info("loaded automations from database", "count", len(automations))
+	defer pool.Close()
+	slog.Info("loaded automations from database", "count", len(registry.list()))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watch(ctx)
 	serve()
 }
 
-func loadSave() error {
-	automations = []*Automation{} // reset to empty slice; ts is a global var
-
-	var err error
+func load() error {
 	pgxconfig, err := pgxpool.ParseConfig(DATABASE_URL)
 	if err != nil {
 		return fmt.Errorf("parse database URL: %w", err)
 	}
-
 	pool, err = pgxpool.NewWithConfig(context.Background(), pgxconfig)
 	if err != nil {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 
-	rows, err := pool.Query(context.Background(), "SELECT json_data FROM console_automation")
+	rows, err := pool.Query(context.Background(), "SELECT automation_id, json_data FROM console_automation")
 	if err != nil {
 		return fmt.Errorf("query automations from database: %w", err)
 	}
-	defer rows.Close()
-
-	var automationsCommunicable []AutomationCommunicable
-
-	for rows.Next() {
-		var d AutomationCommunicable
-		if err := rows.Scan(&d); err != nil {
-			slog.Error("failed to scan automation from database", "error", err)
-		}
-		automationsCommunicable = append(automationsCommunicable, d)
+	type row struct {
+		id   string
+		data []byte
 	}
-
-	for _, ac := range automationsCommunicable {
-		automation, err := ac.ToAutomation()
-		if err != nil {
-			slog.Error("failed to convert automation from communicable to internal representation", "automation_id", ac.ID, "error", err)
+	var loaded []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.data); err != nil {
+			slog.Error("failed to scan automation from database", "error", err)
+			continue
 		}
-		automations = append(automations, automation)
+		loaded = append(loaded, r)
+	}
+	rows.Close()
 
-		if automation.Enabled { // this automation is enabled, so we should register its trigger
-			err = automation.Trigger.Register(automation.OnTriggered)
-			if err != nil {
-				slog.Error("failed to register trigger for automation", "automation_id", automation.ID, "error", err)
+	for _, r := range loaded {
+		var d AutomationData
+		if err := json.Unmarshal(r.data, &d); err != nil || d.Version != SchemaVersion {
+			// older automations are converted by the console's migrations; run them first
+			slog.Error("skipping automation in an unknown format (run the console migrations)", "automation_id", r.id, "error", err)
+			continue
+		}
+		a := newAutomation(d)
+		registry.add(a)
+		if d.Enabled {
+			a.d.Enabled = false
+			if err := a.Enable(); err != nil {
+				slog.Error("could not enable automation; it is now disabled", "automation_id", d.ID, "error", err)
+				a.mu.Lock()
+				a.d.LastSkip = "Disabled when the engine started: " + err.Error()
+				a.mu.Unlock()
+				a.save()
 			}
-			automation.Enabled = err == nil // if registration failed, we should mark the automation as disabled
 		}
 	}
 	return nil
 }
 
-func saveAutomation(automation *Automation) {
-	ac := automation.ToCommunicable()
-	pool.Exec(context.Background(), "INSERT INTO console_automation (automation_id, json_data) VALUES ($1, $2) ON CONFLICT (automation_id) DO UPDATE SET json_data = EXCLUDED.json_data", automation.ID, ac)
+var saveAutomation = func(d AutomationData) {
+	_, err := pool.Exec(context.Background(),
+		"INSERT INTO console_automation (automation_id, json_data) VALUES ($1, $2) ON CONFLICT (automation_id) DO UPDATE SET json_data = EXCLUDED.json_data",
+		d.ID, d)
+	if err != nil {
+		slog.Error("failed to save automation", "automation_id", d.ID, "error", err)
+	}
 }
-func deleteAutomation(automation *Automation) {
-	pool.Exec(context.Background(), "DELETE FROM console_automation WHERE automation_id = $1", automation.ID)
+
+var deleteAutomationRow = func(id string) {
+	if _, err := pool.Exec(context.Background(), "DELETE FROM console_automation WHERE automation_id = $1", id); err != nil {
+		slog.Error("failed to delete automation", "automation_id", id, "error", err)
+	}
 }

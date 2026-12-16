@@ -89,10 +89,16 @@ urlpatterns = [
 
     path('automations/create/', automation_views.create_automation, name='create_automation'),
     path('automations/<str:automation_id>/', automation_views.automation_detail, name='automation_detail'),
+    path('automations/<str:automation_id>/edit/', automation_views.edit_automation, name='edit_automation'),
+    path('automations/<str:automation_id>/run/', automation_views.run_automation_now, name='run_automation'),
+    path('automations/<str:automation_id>/dry-run/', automation_views.dry_run_automation, name='dry_run_automation'),
     path('automations/<str:automation_id>/enable/', automation_views.enable_automation, name='enable_automation'),
     path('automations/<str:automation_id>/disable/', automation_views.disable_automation, name='disable_automation'),
     path('automations/<str:automation_id>/delete/', automation_views.delete_automation, name='delete_automation'),
     path('automations/<str:automation_id>/clear-error-logs', automation_views.clear_automation_error_logs, name='clear_automation_error_logs'),
+    path('hooks/automations/<str:token>/', automation_views.automation_webhook, name='automation_webhook'),
+    path('internal/automations/state/', automation_views.engine_state, name='automation_engine_state'),
+    path('internal/automations/actions/', automation_views.engine_action, name='automation_engine_action'),
 
     path('tunnels/', tunnels_views.tunnels, name='tunnels'),
     path('tunnels/data/', tunnels_views.tunnels_data, name='tunnels_data'),

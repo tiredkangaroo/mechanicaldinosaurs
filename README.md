@@ -41,21 +41,17 @@ the UI for the whole thing. you can manage multiple machines from the console. y
 
 ## automation-engine
 
-optional! does automations. the console must be able to connect to the automation engine. if you intend to use the `machines info data refresh` trigger, the automation engine must be able to reach the daemons.
+optional! does automations. the console must be able to reach the automation engine, and the automation engine must be able to reach the console (`CONSOLE_URL`) and the daemons.
 
-the three-steps to an automation:
+an automation is: **when** (a trigger) → **only if** (conditions, optional) → **then** (actions, in order), plus a cooldown.
 
-#### step 1. trigger: time, interval, machine info data refresh
+- triggers: a schedule (once, every so often, cron), a deployment's status changing, its CPU/memory use crossing a threshold, its health check failing or recovering, pods restarting/OOM-killed/crash-looping, rollouts starting/completing/failing, deployments being created or deleted, a machine going offline/online, a machine metric crossing a threshold, a machine rebooting, a VM's status changing, a webhook URL being called, another automation finishing, or by hand.
+- conditions: compare any value (the event, any deployment, machine or VM, the time) or only run within a time window.
+- actions: email, slack, webhook, wait, turn another automation on/off, scale a deployment (set/increase/decrease within min and max), change its CPU/memory requests and limits, restart/stop/start it, roll it back to the previous image, set an environment variable, and start/stop/restart a VM.
 
-#### step 2: condition: ==, >, <, >=, <=, contains, regex match (negation available)
+the engine polls the console for deployment state every 20 seconds and the daemons every 30 seconds, and turns changes into events. deployment and VM actions are carried out by the console, so they're in the audit log. every automation keeps its last 50 runs, and you can run it by hand or do a dry run from its page. see `frontend/API.md` for the full format.
 
-#### step 3: action: send email (slack coming soon)
-
-on a trigger, a condition (optional) is checked and if it returns true, the automation engine will perform the action. there is a context available to check in conditions.
-
-the machine info data refresh trigger is a trigger that triggers whenever the automation engine has refreshed the machine info (see the type [here](https://github.com/tiredkangaroo/mechanicaldinosaurs/blob/3fd2d6fc3f704e7758d4dc93d2eb240584d91a5c/server/server.go#L13-L38)). the automation engine automatically refreshes the info on all registered machines at a set interval.
-
-conditions have context, so you can, for example, make an automation with trigger `machine info data refresh` that has a conditional that checks the temperature of the CPU of a certain machine, and sends an email if it's too high.
+after upgrading from the old automation format, run `python manage.py migrate` (it converts existing automations) and then restart the automation engine.
 
 ## proxy
 

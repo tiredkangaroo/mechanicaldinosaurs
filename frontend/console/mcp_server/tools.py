@@ -71,6 +71,39 @@ VM = string("VM name, as listed by list_vms.")
 NAMESPACE = string("Kubernetes namespace.")
 DEPLOYMENT = string("Deployment name, e.g. web-deployment (as listed by list_deployments).")
 AUTOMATION_ID = string("Automation ID.")
+AUTOMATION_FORMAT = (
+    "Empty deployment/machine/VM targets in a trigger mean any; in an action they mean the one that fired "
+    "the trigger. Triggers: schedule.once {at: unix or ISO 8601}; schedule.interval {every: seconds >= 10}; "
+    "schedule.cron {cron, timezone}; deployment.status {namespace, deployment, from: [], to: [] of Healthy, "
+    "Scaling Up, Scaling Down, Critical, Stopping, Stopped}; deployment.metric {namespace, deployment, metric: "
+    "cpu_percent_of_limit|cpu_percent_of_request|cpu_millicores|memory_percent_of_limit|memory_percent_of_request|"
+    "memory_mib|ready_replicas|unavailable_replicas, op: above|below, threshold, for_seconds, repeat}; "
+    "deployment.health {namespace, deployment, event: failing|healthy, for_seconds}; deployment.pods {event: "
+    "restarted|oom_killed|crash_loop|''}; deployment.rollout {event: started|completed|failed|''}; "
+    "deployment.lifecycle {event: created|deleted|''}; machine.connectivity {machine, event: offline|online, "
+    "for_seconds}; machine.metric {machine, metric: cpu_usage|cpu_temp|memory_percent|storage_percent, op, "
+    "threshold, for_seconds, repeat}; machine.rebooted {machine}; vm.status {machine, vm, from, to of running|"
+    "paused|stopped|unknown}; webhook {}; manual {}; automation.finished {automation_id, outcome: "
+    "succeeded|failed|''}. Conditions: {match: all|any, items: [{type: compare, variable (e.g. event.to, "
+    "deployments.<ns>.<name>.ready_replicas, machines.<name>.cpu_temp, vms.<machine>.<vm>.status), op: equals|"
+    "greater than|less than|greater than or equal|less than or equal|contains|starts with|ends with|regex match, "
+    "value, not} or {type: time_window, from: 'HH:MM', to: 'HH:MM', weekdays: [1-7], timezone}]}. Actions: "
+    "email {to, subject, body}; slack {conversation_id, message}; webhook {url, method, body}; deployment.scale "
+    "{namespace, deployment, mode: set|increase|decrease, amount, min, max}; deployment.resources {namespace, "
+    "deployment, resources: [{resource: cpu|memory, kind: requests|limits, mode: set|multiply, value: quantity "
+    "or factor, max}]}; deployment.restart|stop|start|rollback {namespace, deployment}; deployment.set_env "
+    "{namespace, deployment, name, value}; vm.power {machine, vm, operation: start|stop|restart, force}; wait "
+    "{seconds <= 3600}; automation.toggle {automation_id, operation: enable|disable}. Texts may use "
+    "{{ event.<field> }} templates."
+)
+AUTOMATION_PARAMS = {
+    "name": string("Short name."),
+    "description": string("Optional notes."),
+    "trigger": {"type": "object", "description": "When it runs: {type, ...}."},
+    "conditions": {"type": "object", "description": "Optional: {match, items}."},
+    "actions": {"type": "array", "items": {"type": "object"}, "description": "What it does, in order: [{type, ...}]."},
+    "cooldown_seconds": number("Least time between two triggered runs (default 0)."),
+}
 SESSION_ID = string("Session ID.")
 FORCE = boolean("Power off immediately instead of shutting down cleanly. Default false.")
 RESOURCES = {
@@ -336,29 +369,35 @@ TOOLS = [
 
     # Automations
     Tool("list_automations", "List automations", "List automations.", "GET", "/api/v1/automations/"),
-    Tool("get_automation", "Get automation", "Get an automation, including its error logs.",
+    Tool("get_automation", "Get automation", "Get an automation, including its recent runs.",
          "GET", "/api/v1/automations/{automation_id}/", params={"automation_id": AUTOMATION_ID}),
     Tool("create_automation", "Create automation",
-         "Create an automation (it starts disabled). Trigger: "
-         '{"type": "time", "time": <unix seconds or ISO 8601>}, {"type": "interval", "every": <seconds>} '
-         'or {"type": "machines info refresh"}. Condition (optional): '
-         '{"variable": "machines_info.<machine>.<field>", "op": "equals"|"greater than"|"less than"|'
-         '"greater than or equal"|"less than or equal"|"contains"|"starts with"|"ends with"|"regex match", '
-         '"value": <string, number or boolean>, "not": false}. Action: '
-         '{"type": "email", "email": {"to", "subject", "body"}} or '
-         '{"type": "slack", "slack": {"conversation_id", "message"}}.',
+         "Create an automation: when the trigger fires and the conditions hold, run the actions in order. "
+         + AUTOMATION_FORMAT,
          "POST", "/api/v1/automations/", params={
-             "trigger": {"type": "object", "description": "When it runs."},
-             "condition": {"type": ["object", "null"], "description": "Optional check before acting."},
-             "action": {"type": "object", "description": "What it does."},
-         }, required=("trigger", "action"), idempotent=False),
+             **AUTOMATION_PARAMS,
+             "enabled": boolean("Turn it on straight away (default false)."),
+         }, required=("name", "trigger", "actions"), idempotent=False),
+    Tool("update_automation", "Update automation",
+         "Replace an automation's name, trigger, conditions, actions and cooldown, keeping its history "
+         "and whether it is enabled. Send every field, as for create_automation. " + AUTOMATION_FORMAT,
+         "PUT", "/api/v1/automations/{automation_id}/", params={
+             "automation_id": AUTOMATION_ID, **AUTOMATION_PARAMS,
+         }, required=("automation_id", "name", "trigger", "actions"), idempotent=True),
+    Tool("run_automation", "Run automation",
+         "Run an automation's actions now, skipping its trigger, conditions and cooldown. With dry_run, "
+         "check the conditions and describe what each action would do without doing it, and return that run.",
+         "POST", "/api/v1/automations/{automation_id}/run/", params={
+             "automation_id": AUTOMATION_ID,
+             "dry_run": boolean("Only describe what would happen."),
+         }, required=("automation_id",), idempotent=False),
     Tool("enable_automation", "Enable automation", "Enable an automation.",
          "POST", "/api/v1/automations/{automation_id}/enable/", params={"automation_id": AUTOMATION_ID},
          idempotent=True),
     Tool("disable_automation", "Disable automation", "Disable an automation.",
          "POST", "/api/v1/automations/{automation_id}/disable/", params={"automation_id": AUTOMATION_ID},
          idempotent=True),
-    Tool("clear_automation_error_logs", "Clear automation errors", "Clear an automation's error logs.",
+    Tool("clear_automation_error_logs", "Clear automation history", "Clear an automation's run history.",
          "POST", "/api/v1/automations/{automation_id}/clear-error-logs/",
          params={"automation_id": AUTOMATION_ID}, destructive=True, idempotent=True),
     Tool("delete_automation", "Delete automation", "Delete an automation.",

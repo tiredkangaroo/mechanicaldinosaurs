@@ -43,6 +43,7 @@ urlpatterns = [
     path("automations/", views.api_automations, name="api_automations"),
     path(f"{A}/", views.api_automation, name="api_automation"),
     path(f"{A}/enable/", views.api_automation_enable, name="api_automation_enable"),
+    path(f"{A}/run/", views.api_automation_run, name="api_automation_run"),
     path(f"{A}/disable/", views.api_automation_disable, name="api_automation_disable"),
     path(f"{A}/clear-error-logs/", views.api_automation_clear_error_logs, name="api_automation_clear_error_logs"),
 

@@ -1856,22 +1856,26 @@ class APIEndpointTests(APITestCase):
         self.assertEqual(self.call("POST", reverse("api_deployment_stop", kwargs=kwargs), key).status_code, 403)
         self.assertEqual(self.call("GET", reverse("api_deployments"), key).status_code, 403)
 
-    @patch("console.automation_views.requests.post")
-    def test_create_automation_sends_engine_format(self, post):
-        post.return_value = SimpleNamespace(status_code=201, text="")
+    @patch("console.automation_views.automation_engine_url", "http://engine")
+    @patch("console.automation_views.requests.request")
+    def test_create_automation_sends_engine_format(self, request):
+        request.return_value = SimpleNamespace(status_code=201, text="", json=lambda: {})
         key = _make_key(self.user, ["automations:write"])
+        # the version 1 body is still accepted, and converted
         response = self.call("POST", reverse("api_automations"), key, {
             "trigger": {"type": "time", "time": "2027-01-01T00:00:00+00:00"},
             "condition": {"variable": "machines_info.box.cpu_temp", "op": "greater than", "value": 80},
             "action": {"type": "email", "email": {"to": "ops@example.com", "subject": "Hot", "body": "CPU hot"}},
         })
         self.assertEqual(response.status_code, 201, response.content)
-        sent = post.call_args.kwargs["json"]
-        self.assertEqual(sent["trigger"], {"type": "time", "time": 1798761600})
+        sent = request.call_args.kwargs["json"]
+        self.assertEqual(sent["version"], 2)
+        self.assertEqual(sent["trigger"], {"type": "schedule.once", "at": 1798761600})
         self.assertFalse(sent["enabled"])
-        self.assertEqual(sent["condition"]["not"], False)
+        self.assertEqual(sent["conditions"]["items"][0]["not"], False)
+        self.assertEqual(sent["actions"], [{"type": "email", "to": "ops@example.com", "subject": "Hot", "body": "CPU hot"}])
         entry = self.last_event()
-        self.assertEqual(entry.description, f"Created automation {response.json()['id']}")
+        self.assertEqual(entry.description, f"Created automation {sent['id']}")
 
         bad = self.call("POST", reverse("api_automations"), key, {"trigger": {"type": "never"}, "action": {"type": "email"}})
         self.assertEqual(bad.status_code, 400)

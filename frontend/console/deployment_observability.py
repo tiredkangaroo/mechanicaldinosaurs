@@ -43,6 +43,22 @@ def deployment_resource_snapshot(namespace, deployment_name):
         _request_timeout=8,
     )
 
+    totals, pod_count = aggregate_usage(deployment, metrics.get("items", []))
+    metric_pods = metrics.get("items", [])
+    sampled_at = metric_pods[0].get("timestamp") if metric_pods else None
+    return {
+        "available": True,
+        "sampled_at": sampled_at,
+        "pod_count": pod_count,
+        **{key: int(value) for key, value in totals.items()},
+    }
+
+
+def aggregate_usage(deployment, metric_pods):
+    """Sum usage and the matching requests/limits over a deployment's pod metrics.
+
+    Returns ``(totals, pod_count)``; totals are Decimals in millicores and bytes.
+    """
     containers_by_name = {
         container.name: container
         for container in (deployment.spec.template.spec.containers or [])
@@ -56,7 +72,7 @@ def deployment_resource_snapshot(namespace, deployment_name):
         "memory_limit_bytes": Decimal(0),
     }
     pod_count = 0
-    for pod in metrics.get("items", []):
+    for pod in metric_pods:
         pod_count += 1
         for metric_container in pod.get("containers", []):
             usage = metric_container.get("usage") or {}
@@ -68,18 +84,8 @@ def deployment_resource_snapshot(namespace, deployment_name):
             resources = container.resources
             requests = getattr(resources, "requests", None) or {}
             limits = getattr(resources, "limits", None) or {}
-            totals["cpu_request_millicores"] += (
-                _quantity(requests.get("cpu")) * 1000
-            )
+            totals["cpu_request_millicores"] += _quantity(requests.get("cpu")) * 1000
             totals["memory_request_bytes"] += _quantity(requests.get("memory"))
             totals["cpu_limit_millicores"] += _quantity(limits.get("cpu")) * 1000
             totals["memory_limit_bytes"] += _quantity(limits.get("memory"))
-
-    metric_pods = metrics.get("items", [])
-    sampled_at = metric_pods[0].get("timestamp") if metric_pods else None
-    return {
-        "available": True,
-        "sampled_at": sampled_at,
-        "pod_count": pod_count,
-        **{key: int(value) for key, value in totals.items()},
-    }
+    return totals, pod_count

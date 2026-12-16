@@ -22,7 +22,7 @@ from django.utils.safestring import mark_safe
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import k3
-from . import automation_views
+from . import automation_schema
 # note: organize imports
 
 # Create your views here.
@@ -37,34 +37,6 @@ def index(request):
     machines = list(Machine.objects.all())
     automations = _dashboard_automations()
 
-    operation_to_symbol = {
-        "greater than": ">",
-        "less than": "<",
-        "equals": "==",
-        "greater than or equal": ">=",
-        "less than or equal": "<=",
-    }
-    for automation in automations:
-        if automation["trigger"]["type"] == "time":
-            automation["trigger"]["name"] = mark_safe(f"<b>at</b> {automation['trigger']['time']}")
-        elif automation["trigger"]["type"] == "interval":
-            automation["trigger"]["name"] = mark_safe(f"<b>every</b> {automation['trigger']['every']} <b>seconds</b>")
-        elif automation["trigger"]["type"] == "machines info refresh":
-            automation["trigger"]["name"] = mark_safe("<b>on</b> machine info refresh")
-        automation["condition"]["name"] = mark_safe(
-            f"<div style='display: flex; flex-direction: row; gap: 2px; width: 100%;'>"
-            f"{'<b>NOT</b> ' if automation['condition']['not'] else ''}"
-            f"<pre>{automation['condition']['variable']}</pre> "
-            f"<p>{operation_to_symbol.get(automation['condition']['op'], automation['condition']['op'])} "
-            f"{automation['condition']['value']}</p></div>"
-        )
-        if automation["action"]["type"] == "email":
-            automation["action"]["name"] = mark_safe(f"<b>send email to</b> {automation['action']['email']['to']}")
-        if automation["action"]["type"] == "slack":
-            automation["action"]["name"] = mark_safe(
-                f"<b>send slack message to </b><code>{automation['action']['slack']['conversation_id']}</code>"
-            )
-
     return render(request, 'index.html', {
         'machines': machines,
         'automations': automations,
@@ -75,10 +47,18 @@ def index(request):
 
 def _dashboard_automations():
     try:
-        return [automation.json_data for automation in Automation.objects.all()]
+        records = [automation.json_data or {} for automation in Automation.objects.all()]
     except Exception as error:
         print(f"error fetching automations: {str(error)}")
         return []
+    names = {a.get("id"): a.get("name") for a in records}
+    described = []
+    for record in records:
+        if automation_schema.is_v1(record):
+            # not migrated yet (run the console migrations)
+            record = automation_schema.upgrade_v1(record)
+        described.append(automation_schema.describe(record, names))
+    return sorted(described, key=lambda a: (not a.get("enabled"), (a.get("name") or "").lower()))
 
 
 def _dashboard_deployments():

@@ -13,11 +13,11 @@ from kubernetes.client.rest import ApiException
 from django.conf import settings
 import resend
 from django.views.decorators.clickjacking import xframe_options_exempt
-from . import automation_views
 from .cloudflare_credentials import get_cloudflare_credentials
 from .credential_crypto import CredentialEncryptionError
 from concurrent.futures import ThreadPoolExecutor
 import re
+from urllib.parse import urlencode
 from django.views.decorators.http import require_POST
 from . import audit
 from .ops import NotFound, OperationError
@@ -177,12 +177,16 @@ def machine_detail(request, machine_name):
     except Machine.DoesNotExist:
         return HttpResponse("Machine not found", status=404)
     machine.tunnels = machine.cf_tunnels if machine.cf_tunnels else []
+    from .automation_views import automations_for  # here: automation_views imports this module
+
     proxy_enabled = settings.PROXY_HOSTPORT is not None and len(settings.PROXY_HOSTPORT) > 0
     return render(request, 'machine_detail.html', {
         'machine': machine,
         'proxy_enabled': proxy_enabled,
         'data_url': reverse("machine_detail_data", kwargs={"machine_name": machine.name}),
         'cache_key': f"machine:{request.user.pk}:{machine.pk}",
+        'related_automations': automations_for(machine=machine.name),
+        'automation_target_query': urlencode({"machine": machine.name}),
     })
 
 

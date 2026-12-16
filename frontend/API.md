@@ -54,7 +54,7 @@ needs; when two are listed, either is enough.
 | `deployments:write` | Create, update, start, stop, restart and delete deployments |
 | `restart_deployment` | Restart a deployment, and nothing else (for CI/image-build workflows) |
 | `automations:read` | List and view automations |
-| `automations:write` | Create, enable, disable, clear errors on and delete automations |
+| `automations:write` | Create, edit, run, enable, disable, clear the history of and delete automations |
 | `network:read` | View network routes, tunnels and public-route options |
 | `network:write` | Create and remove public routes |
 | `settings:read` | View Kubernetes, Cloudflare and email settings (never secrets) |
@@ -442,8 +442,12 @@ For ports on a machine that aren't a deployment (from [`GET /network/`](#network
 
 ## Automations
 
-An automation has a trigger, an optional condition and an action, and is
-created disabled.
+An automation has a **trigger**, optional **conditions** and one or more
+**actions**, which run in order. The automation engine watches deployments
+(every 20 seconds), machines and VMs (every 30 seconds) and turns what changes
+into trigger events. Changes to deployments and VMs are made by the console,
+so they show in the audit log with source `auto` and actor
+`automation: <name>`.
 
 ### `GET /automations/` — `automations:read`
 
@@ -452,28 +456,110 @@ created disabled.
 ### `GET /automations/{id}/` — `automations:read`
 
 ```json
-{"id": "8b3e…", "enabled": true,
- "trigger": {"type": "interval", "every": 300},
- "condition": {"variable": "machines_info.pineapple.cpu_temp", "op": "greater than", "value": 80, "not": false},
- "action": {"type": "email", "email": {"to": "ops@example.com", "subject": "Hot", "body": "CPU is hot"}},
- "last_triggered": "…", "last_action_done": "…", "error_logs": [ … ]}
+{"id": "8b3e…", "version": 2, "name": "Scale web when busy", "description": "",
+ "enabled": true, "cooldown_seconds": 600,
+ "trigger": {"type": "deployment.metric", "namespace": "prod", "deployment": "web",
+             "metric": "cpu_percent_of_limit", "op": "above", "threshold": 80, "for_seconds": 180},
+ "conditions": {"match": "all", "items": [
+   {"type": "time_window", "from": "08:00", "to": "22:00", "weekdays": [1,2,3,4,5], "timezone": "Europe/London"}]},
+ "actions": [
+   {"type": "deployment.scale", "mode": "increase", "amount": 1, "max": 6},
+   {"type": "slack", "conversation_id": "C0123", "message": "Scaled {{ event.deployment }} to {{ deployments.prod.web.replicas }}"}],
+ "last_triggered": "…", "last_run": "…", "last_skip": null,
+ "runs": [{"id": "…", "cause": "…", "outcome": "succeeded", "dry_run": false,
+           "started": "…", "finished": "…", "event": {…}, "steps": [{"type": "…", "outcome": "…", "message": "…"}]}]}
 ```
+
+`runs` holds the last 50 runs, newest first. `last_skip` says why the last
+event did not run the automation (cooldown or conditions).
+
+### Triggers
+
+| `type` | Fields | Fires when |
+| --- | --- | --- |
+| `schedule.once` | `at` (Unix seconds or ISO 8601 with an offset) | Once at that time, then the automation turns itself off |
+| `schedule.interval` | `every` (seconds, at least 10) | Every so often |
+| `schedule.cron` | `cron` (5 fields or `@hourly`, `@daily`, …), `timezone` | On the cron schedule |
+| `deployment.status` | `namespace`, `deployment`, `from` [], `to` [] (`Healthy`, `Scaling Up`, `Scaling Down`, `Critical`, `Stopping`, `Stopped`) | The status changes |
+| `deployment.metric` | `namespace`, `deployment`, `metric`, `op` (`above`/`below`), `threshold`, `for_seconds`, `repeat` | A metric crosses the threshold and stays there `for_seconds` |
+| `deployment.health` | `namespace`, `deployment`, `event` (`failing`/`healthy`), `for_seconds` | The health check starts failing or recovers |
+| `deployment.pods` | `namespace`, `deployment`, `event` (empty for any, `restarted`, `oom_killed`, `crash_loop`) | A container restarts, is OOM-killed or crash-loops |
+| `deployment.rollout` | `namespace`, `deployment`, `event` (empty for any, `started`, `completed`, `failed`) | A rollout starts, completes or stalls |
+| `deployment.lifecycle` | `namespace`, `event` (empty for any, `created`, `deleted`) | A deployment appears or disappears |
+| `machine.connectivity` | `machine`, `event` (`offline`/`online`), `for_seconds` | A machine's daemon stops or starts answering |
+| `machine.metric` | `machine`, `metric` (`cpu_usage`, `cpu_temp`, `memory_percent`, `storage_percent`), `op`, `threshold`, `for_seconds`, `repeat` | As for `deployment.metric` |
+| `machine.rebooted` | `machine` | Uptime goes down |
+| `vm.status` | `machine`, `vm`, `from` [], `to` [] (`running`, `paused`, `stopped`, `unknown`) | A VM's status changes |
+| `webhook` | (`token` is made for you) | `POST /hooks/automations/{token}/` is called; its JSON body is `event.payload` |
+| `manual` | | Only when run by hand |
+| `automation.finished` | `automation_id`, `outcome` (empty for any, `succeeded`, `failed`) | Another automation finishes a run |
+
+Deployment metrics: `cpu_percent_of_limit`, `cpu_percent_of_request`,
+`cpu_millicores`, `memory_percent_of_limit`, `memory_percent_of_request`,
+`memory_mib`, `ready_replicas`, `unavailable_replicas`. `from`/`to` lists
+left empty match any status. Leave `namespace`,
+`deployment`, `machine` or `vm` empty to watch all of them. Without `repeat` a
+threshold trigger fires once per crossing.
+
+### Conditions
+
+`{"match": "all" | "any", "items": [ … ]}`, each item one of:
+
+- `{"type": "compare", "variable": "…", "op": "…", "value": …, "not": false}`.
+  `op` is `equals`, `greater than`, `less than`, `greater than or equal`,
+  `less than or equal`, `contains`, `starts with`, `ends with` or
+  `regex match`.
+- `{"type": "time_window", "from": "HH:MM", "to": "HH:MM", "weekdays": [1–7], "timezone": "…", "not": false}`.
+  Monday is 1; a window may wrap past midnight.
+
+Variables are dotted paths: `event.*` (what fired the trigger),
+`deployments.<namespace>.<name>.*`, `machines.<name>.*`,
+`vms.<machine>.<vm>.*`, `automation.*` and `time.hour`, `time.weekday`, ….
+
+### Actions
+
+| `type` | Fields |
+| --- | --- |
+| `email` | `to`, `subject`, `body` |
+| `slack` | `conversation_id`, `message` |
+| `webhook` | `url`, `method` (`POST` by default), `body` (empty sends JSON with the automation, event and time) |
+| `wait` | `seconds` (at most an hour) |
+| `automation.toggle` | `automation_id`, `operation` (`enable`/`disable`) |
+| `deployment.scale` | `mode` (`set`, `increase`, `decrease`), `amount`, `min`, `max` |
+| `deployment.resources` | `resources`: 1–4 of `{"resource": "cpu"\|"memory", "kind": "requests"\|"limits", "mode": "set", "value": "500m"}` or `{…, "mode": "multiply", "value": 1.5, "max": "2"}` |
+| `deployment.restart`, `deployment.stop`, `deployment.start`, `deployment.rollback` | |
+| `deployment.set_env` | `name`, `value` (changing it restarts the pods) |
+| `vm.power` | `machine`, `vm`, `operation` (`start`, `stop`, `restart`), `force` |
+
+Deployment actions take `namespace` and `deployment`; leave them out to act
+on the deployment that fired a `deployment.*` trigger. `vm.power` does the
+same for a `vm.status` trigger. Text fields can use `{{ path }}` with the same
+paths as conditions, such as `{{ event.deployment }}`. A failed step stops the
+run.
 
 ### `POST /automations/` — `automations:write`
 
-| Field | |
-| --- | --- |
-| `trigger` | Required. `{"type": "time", "time": …}` (Unix seconds, or ISO 8601 with a UTC offset), `{"type": "interval", "every": seconds}` or `{"type": "machines info refresh"}` |
-| `condition` | Optional (`null` for none). `{"variable": "…", "op": "…", "value": …, "not": false}`. `op` is `equals`, `greater than`, `less than`, `greater than or equal`, `less than or equal`, `contains`, `starts with`, `ends with` or `regex match`; `value` is a string, number or boolean. |
-| `action` | Required. `{"type": "email", "email": {"to", "subject", "body"}}` or `{"type": "slack", "slack": {"conversation_id", "message"}}` |
+The automation as above, without `id`, `version`, `runs` or the timestamps.
+`enabled` is optional and `false` by default. Returns `201` with the
+automation. The older format (`trigger` of type `time`, `interval` or
+`machines info refresh`, `condition` and `action`) is still accepted and
+converted.
 
-Returns `201 {"id": "…", "enabled": false}`.
+### `PUT /automations/{id}/` — `automations:write`
+
+Replaces the definition and keeps the history. Returns the automation.
+
+### `POST /automations/{id}/run/` — `automations:write`
+
+`{"dry_run": false}`. Runs the actions now, skipping the trigger, conditions
+and cooldown, and returns `202`. With `"dry_run": true` it checks the
+conditions against what is happening now and returns `200` with the run,
+whose steps say what each action would do. Nothing is changed.
 
 ### Other automation actions — `automations:write`
 
-- `POST /automations/{id}/enable/` → `{"id": "…", "enabled": true}`
-- `POST /automations/{id}/disable/` → `{"id": "…", "enabled": false}`
-- `POST /automations/{id}/clear-error-logs/` → `{"id": "…", "error_logs": []}`
+- `POST /automations/{id}/enable/` and `disable/` → the automation
+- `POST /automations/{id}/clear-error-logs/` → `{"runs": []}` (clears the run history)
 - `DELETE /automations/{id}/` → `204`
 
 ## Network
@@ -622,7 +708,7 @@ Event names are `<area>.<what happened>`. Common ones:
 | `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed` |
 | `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `metrics_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
 | `pod` | `logs_viewed` |
-| `automation` | `list_viewed`, `viewed`, `created`, `enabled`, `disabled`, `deleted`, `error_logs_cleared` |
+| `automation` | `list_viewed`, `viewed`, `create_form_viewed`, `edit_form_viewed`, `created`, `updated`, `run`, `dry_run`, `webhook_called`, `enabled`, `disabled`, `deleted`, `history_cleared` |
 | `network` | `viewed`, `data_loaded`, `public_route_created`, `public_route_deleted`, `public_route_options_viewed` |
 | `settings` | `viewed`, `<kubernetes\|cloudflare\|email>.viewed`, `.updated`, `.tested` |
 | `api_key` | `list_viewed`, `viewed`, `created`, `revoked` |
@@ -661,8 +747,8 @@ The full list is in `console/audit_events.py`.
 | GET | `/deployments/{ns}/{d}/public-route-options/` | `deployments:read` or `network:read` |
 | GET | `/pods/{ns}/{pod}/logs/` | `deployments:read` |
 | GET, POST | `/automations/` | `automations:read`, `automations:write` |
-| GET, DELETE | `/automations/{id}/` | `automations:read`, `automations:write` |
-| POST | `/automations/{id}/enable/`, `disable/`, `clear-error-logs/` | `automations:write` |
+| GET, PUT, DELETE | `/automations/{id}/` | `automations:read`, `automations:write` |
+| POST | `/automations/{id}/run/`, `enable/`, `disable/`, `clear-error-logs/` | `automations:write` |
 | GET | `/network/` | `network:read` |
 | GET | `/network/public-route-options/` | `network:read` |
 | POST, DELETE | `/network/public-routes/` | `network:write` |

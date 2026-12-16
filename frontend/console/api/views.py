@@ -20,7 +20,9 @@ from ..automation_views import (
     delete_automation_record,
     get_automation,
     list_automations,
+    run_automation,
     set_automation_enabled,
+    update_automation_record,
 )
 from ..cloudflare_views import apply_cloudflare_settings, cloudflare_settings_summary
 from ..email_views import apply_email_settings, email_settings_summary
@@ -427,11 +429,33 @@ def automations_list(request):
     return respond({"automations": list_automations()})
 
 
+AUTOMATION_DEFINITION_FIELDS = ("name", "description", "trigger", "conditions", "actions", "cooldown_seconds")
+
+
 def automations_create(request):
-    data = body_fields(request.api_data, ("trigger", "condition", "action"), required=("trigger", "action"))
-    automation_id = create_automation_record(data["trigger"], data.get("condition"), data["action"])
-    audit.annotate(request, context={"automation_id": automation_id})
-    return respond({"id": automation_id, "enabled": False}, status=201)
+    data = request.api_data
+    if "action" in data and "actions" not in data:
+        # version 1 body: {trigger, condition, action}
+        data = body_fields(data, ("name", "trigger", "condition", "action", "enabled"), required=("trigger", "action"))
+    else:
+        data = body_fields(data, AUTOMATION_DEFINITION_FIELDS + ("enabled",), required=("name", "trigger", "actions"))
+    definition = {k: v for k, v in data.items() if k != "enabled"}
+    automation = create_automation_record(definition, enabled=bool(data.get("enabled")))
+    audit.annotate(request, context={"automation_id": automation["id"]})
+    return respond(automation, status=201)
+
+
+def automation_update(request, automation_id):
+    data = body_fields(request.api_data, AUTOMATION_DEFINITION_FIELDS, required=("name", "trigger", "actions"))
+    return respond(update_automation_record(automation_id, data))
+
+
+def automation_run(request, automation_id):
+    data = body_fields(request.api_data, ("dry_run",))
+    result = run_automation(automation_id, dry_run=bool(data.get("dry_run")))
+    if data.get("dry_run"):
+        return respond(result)
+    return respond({"id": automation_id, "status": "started"}, status=202)
 
 
 def automation_get(request, automation_id):
@@ -454,7 +478,7 @@ def _automation_state(enabled):
 def automation_clear_logs(request, automation_id):
     body_fields(request.api_data, ())
     clear_automation_logs(automation_id)
-    return respond({"id": automation_id, "error_logs": []})
+    return respond({"id": automation_id, "runs": []})
 
 
 # --- network ---------------------------------------------------------------------
@@ -670,7 +694,8 @@ api_deployment_public_routes = endpoint(
 api_deployment_public_route_options = endpoint(GET=((D_R, N_R), deployment_route_options))
 api_pod_logs = endpoint(GET=(D_R, pod_logs))
 api_automations = endpoint(GET=(A_R, automations_list), POST=(A_W, automations_create))
-api_automation = endpoint(GET=(A_R, automation_get), DELETE=(A_W, automation_delete))
+api_automation = endpoint(GET=(A_R, automation_get), PUT=(A_W, automation_update), DELETE=(A_W, automation_delete))
+api_automation_run = endpoint(POST=(A_W, automation_run))
 api_automation_enable = endpoint(POST=(A_W, _automation_state(True)))
 api_automation_disable = endpoint(POST=(A_W, _automation_state(False)))
 api_automation_clear_error_logs = endpoint(POST=(A_W, automation_clear_logs))

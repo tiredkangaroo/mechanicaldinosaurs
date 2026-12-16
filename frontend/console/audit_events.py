@@ -57,12 +57,8 @@ DEPLOYMENT_ROUTE_FIELDS = (
 )
 NETWORK_ROUTE_FIELDS = DEPLOYMENT_ROUTE_FIELDS + ("service_name", "namespace")
 AUTOMATION_FIELDS = (
-    "trigger_type", "trigger_time", "trigger_interval", "enable_condition",
-    "condition_variable_name", "condition_operator", "condition_value",
-    "condition_negate", "action_type", "action_email_to", "action_email_subject",
-    "action_slack_conversation_id",
-    # API (JSON) form
-    "trigger", "condition",
+    # API (JSON) form; the web form sends one JSON "definition" field
+    "name", "trigger", "condition", "conditions", "cooldown_seconds",
 )
 VM_CREATE_FIELDS = ("vm_name", "name", "vcpus", "memory_mb", "boot_file", "disk_gb", "graphics_type")
 
@@ -179,11 +175,20 @@ EVENTS = {
         "GET": Event("automation.create_form_viewed", "Opened the new automation form"),
         "POST": Event("automation.created", "Created automation {automation_id}", "automation", "{automation_id}", fields=AUTOMATION_FIELDS),
     },
+    "edit_automation": {
+        "GET": Event("automation.edit_form_viewed", "Opened the edit form for automation {automation_id}", *AUTOMATION),
+        "POST": Event("automation.updated", "Updated automation {automation_id}", *AUTOMATION),
+    },
+    "run_automation": Event("automation.run", "Ran automation {automation_id} by hand", *AUTOMATION),
+    "dry_run_automation": Event("automation.dry_run", "Dry-ran automation {automation_id}", *AUTOMATION),
+    "automation_webhook": Event("automation.webhook_called", "Called the webhook of automation {automation_id}", *AUTOMATION),
+    "automation_engine_state": Event("automation_engine.state_read", "The automation engine read deployment state"),
+    "automation_engine_action": Event("automation_engine.action_run", "The automation engine ran an action"),
     "automation_detail": Event("automation.viewed", "Viewed automation {automation_id}", *AUTOMATION),
     "enable_automation": Event("automation.enabled", "Enabled automation {automation_id}", *AUTOMATION),
     "disable_automation": Event("automation.disabled", "Disabled automation {automation_id}", *AUTOMATION),
     "delete_automation": Event("automation.deleted", "Deleted automation {automation_id}", *AUTOMATION),
-    "clear_automation_error_logs": Event("automation.error_logs_cleared", "Cleared error logs for automation {automation_id}", *AUTOMATION),
+    "clear_automation_error_logs": Event("automation.history_cleared", "Cleared the run history of automation {automation_id}", *AUTOMATION),
 
     # --- Network -----------------------------------------------------------
     "tunnels": Event("network.viewed", "Viewed the network page"),
@@ -267,8 +272,12 @@ API_EVENTS = {
     },
     "api_automation": {
         "GET": EVENTS["automation_detail"],
+        "PUT": EVENTS["edit_automation"]["POST"],
         "DELETE": EVENTS["delete_automation"],
     },
+    "api_automation_run": {"POST": lambda request, data: (
+        EVENTS["dry_run_automation"] if data.get("dry_run") else EVENTS["run_automation"]
+    )},
     "api_automation_enable": EVENTS["enable_automation"],
     "api_automation_disable": EVENTS["disable_automation"],
     "api_automation_clear_error_logs": EVENTS["clear_automation_error_logs"],

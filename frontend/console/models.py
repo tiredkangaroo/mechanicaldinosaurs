@@ -181,7 +181,7 @@ class OAuthToken(models.Model):
 # going with json bc easier
 class Automation(models.Model):
     automation_id = models.CharField(max_length=36, primary_key=True)
-    json_data = models.JSONField() # automationcommunicable (automation_engine/automation.go:130, symbol: AutomationCommunicable)
+    json_data = models.JSONField()  # AutomationData in automation-engine/model.go (see automation_schema.py)
 
 class AuditLog(models.Model):
     """An append-only record of something a person (or API key) did.
@@ -194,7 +194,11 @@ class AuditLog(models.Model):
     SOURCE_UI = "ui"
     SOURCE_API = "api"
     SOURCE_MCP = "mcp"
-    SOURCE_CHOICES = ((SOURCE_UI, "Web console"), (SOURCE_API, "API"), (SOURCE_MCP, "MCP server"))
+    SOURCE_AUTOMATION = "auto"
+    SOURCE_CHOICES = (
+        (SOURCE_UI, "Web console"), (SOURCE_API, "API"), (SOURCE_MCP, "MCP server"),
+        (SOURCE_AUTOMATION, "Automation"),
+    )
 
     OUTCOME_SUCCESS = "success"
     OUTCOME_FAILURE = "failure"

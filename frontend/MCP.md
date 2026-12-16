@@ -114,9 +114,11 @@ call fails, the result has `isError: true` and the text says why, for example
 | `list_automations` | GET `/automations/` | `automations:read` |
 | `get_automation` | GET `/automations/{automation_id}/` | `automations:read` |
 | `create_automation` | POST `/automations/` | `automations:write` |
+| `update_automation` | PUT `/automations/{automation_id}/` | `automations:write` |
+| `run_automation` | POST `/automations/{automation_id}/run/` | `automations:write` |
 | `enable_automation` | POST `/automations/{automation_id}/enable/` | `automations:write` |
 | `disable_automation` | POST `/automations/{automation_id}/disable/` | `automations:write` |
-| `clear_automation_error_logs` | POST `/automations/{automation_id}/clear-error-logs/` | `automations:write` |
+| `clear_automation_error_logs` (clears the run history) | POST `/automations/{automation_id}/clear-error-logs/` | `automations:write` |
 | `delete_automation` | DELETE `/automations/{automation_id}/` | `automations:write` |
 | `get_settings` | GET `/settings/` | `settings:read` |
 | `update_kubernetes_settings` | PUT `/settings/kubernetes/` | `settings:write` |

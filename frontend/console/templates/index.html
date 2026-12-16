@@ -89,10 +89,10 @@
             <a class="resource-row automation-row" href="{% url 'automation_detail' automation.id %}">
               <span class="resource-icon resource-icon-letter" aria-hidden="true">↻</span>
               <span class="resource-name">
-                <strong>Automation {{ automation.id }}</strong><small>{{ automation.trigger.name }}</small>
+                <strong>{{ automation.name }}</strong><small>{{ automation.trigger_summary }}</small>
               </span>
-              <span class="resource-detail automation-condition">{{ automation.condition.name }}</span>
-              <span class="resource-detail">{{ automation.action.name }}</span>
+              <span class="resource-detail automation-condition">{{ automation.conditions_summary }}</span>
+              <span class="resource-detail">{{ automation.action_summaries|join:", then " }}</span>
               <span class="status-pill {% if automation.enabled %}status-running{% else %}status-stopped{% endif %}"><i></i>{{ automation.enabled|yesno:"Enabled,Disabled" }}</span>
             </a>
             {% empty %}

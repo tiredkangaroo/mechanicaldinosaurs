@@ -1,0 +1,99 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261216-1" />
+    <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <script src="{% static 'automation-form.js' %}?v=20261216-1" defer></script>
+    <title>{% if automation %}Edit {{ automation.name }}{% else %}Create automation{% endif %}</title>
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow">
+      {% if automation %}
+      <a class="back-link" href="{% url 'automation_detail' automation.id %}">← {{ automation.name }}</a>
+      {% else %}
+      <a class="back-link" href="{% url 'index' %}#automations">← Overview</a>
+      {% endif %}
+      <header class="page-heading">
+        <div>
+          <h1>{% if automation %}Edit automation{% else %}Create automation{% endif %}</h1>
+          <p>When something happens, check that the conditions hold, then run the actions in order.</p>
+        </div>
+      </header>
+
+      {% if error %}<div class="error-flash" role="alert">{{ error }}</div>{% endif %}
+
+      <form class="form-card automation-builder" method="POST" id="automation-form"
+        action="{% if automation %}{% url 'edit_automation' automation.id %}{% else %}{% url 'create_automation' %}{% endif %}">
+        {% csrf_token %}
+        <input type="hidden" name="definition" id="automation-definition-input" />
+
+        <div class="form-group">
+          <label for="automation-name">Name</label>
+          <input type="text" id="automation-name" maxlength="100" required placeholder="Scale web up when it is busy" />
+        </div>
+        <div class="form-group">
+          <label for="automation-description">Notes <small class="help-text">(optional)</small></label>
+          <textarea id="automation-description" maxlength="500" rows="2"></textarea>
+        </div>
+
+        <section class="builder-section" aria-labelledby="when-heading">
+          <h2 id="when-heading"><span class="builder-step">1</span> When</h2>
+          <div class="form-group">
+            <label for="trigger-type">This happens</label>
+            <select id="trigger-type"></select>
+          </div>
+          <div id="trigger-fields" class="builder-fields"></div>
+        </section>
+
+        <section class="builder-section" aria-labelledby="if-heading">
+          <h2 id="if-heading"><span class="builder-step">2</span> Only if <small class="help-text">(optional)</small></h2>
+          <div class="field-row hidden" id="condition-match-row">
+            <label for="condition-match">Run when</label>
+            <select id="condition-match">
+              <option value="all">all of these hold</option>
+              <option value="any">any of these holds</option>
+            </select>
+          </div>
+          <div id="condition-list" class="builder-list"></div>
+          <div class="form-actions">
+            <button type="button" class="button-secondary" id="add-compare">+ Compare a value</button>
+            <button type="button" class="button-secondary" id="add-time-window">+ Time window</button>
+          </div>
+          <datalist id="variable-suggestions"></datalist>
+        </section>
+
+        <section class="builder-section" aria-labelledby="then-heading">
+          <h2 id="then-heading"><span class="builder-step">3</span> Then</h2>
+          <div id="action-list" class="builder-list"></div>
+          <div class="form-actions">
+            <select id="new-action-type" aria-label="Action to add"></select>
+            <button type="button" class="button-secondary" id="add-action">+ Add action</button>
+          </div>
+          <p class="help-text" id="template-help"></p>
+        </section>
+
+        <section class="builder-section" aria-labelledby="limits-heading">
+          <h2 id="limits-heading"><span class="builder-step">4</span> Limits</h2>
+          <div id="limit-fields" class="builder-fields"></div>
+        </section>
+
+        <datalist id="deployment-suggestions"></datalist>
+        <datalist id="machine-suggestions"></datalist>
+
+        <div class="form-actions">
+          {% if not automation %}
+          <label class="checkbox-row"><input type="checkbox" name="enable" /> Turn it on now</label>
+          {% endif %}
+          <button type="submit" class="button-primary">{% if automation %}Save changes{% else %}Create automation{% endif %}</button>
+          <a class="button button-secondary" href="{% if automation %}{% url 'automation_detail' automation.id %}{% else %}{% url 'index' %}{% endif %}">Cancel</a>
+        </div>
+      </form>
+    </main>
+    <script type="application/json" id="automation-definition">{{ definition_json }}</script>
+    <script type="application/json" id="automation-options">{{ options_json }}</script>
+  </body>
+</html>

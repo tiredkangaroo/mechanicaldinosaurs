@@ -1,6 +1,6 @@
 import re
 from datetime import datetime, timezone as dt_timezone
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -733,6 +733,8 @@ def deployment_detail(request, namespace, deployment_name):
     except OperationError as error:
         return _error_response(request, error)
 
+    from .automation_views import automations_for  # here: automation_views imports this module
+
     url_kwargs = {"namespace": namespace, "deployment_name": deployment_name}
     context.update({
         "public_route_options_url": reverse("deployment_public_route_options", kwargs=url_kwargs),
@@ -740,6 +742,8 @@ def deployment_detail(request, namespace, deployment_name):
         "public_route_delete_url": reverse("delete_deployment_public_route", kwargs=url_kwargs),
         "ports_text": ", ".join(f"{p['target_port']}:{p['port']}" for p in context["service_ports"]),
         "deployment_metrics_url": reverse("deployment_metrics", kwargs=url_kwargs),
+        "related_automations": automations_for(namespace=namespace, deployment=deployment_name),
+        "automation_target_query": urlencode({"deployment": f"{namespace}/{deployment_name}"}),
     })
     return render(request, 'deployment_detail.html', context)
 
