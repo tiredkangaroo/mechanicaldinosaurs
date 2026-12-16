@@ -63,11 +63,15 @@ jobs:
             sudo sed -i '/^Types: deb/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
           fi
 
-          # Add arm64 ports repository
+          # Add arm64 ports repository for the runner's own Ubuntu release, so the
+          # arm64 libraries match the amd64 ones already installed (ubuntu-latest moves)
+          . /etc/os-release
+          CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+          echo "Adding arm64 ports for Ubuntu $CODENAME"
           sudo tee /etc/apt/sources.list.d/arm64-ports.sources > /dev/null <<EOF
           Types: deb
           URIs: http://ports.ubuntu.com/ubuntu-ports/
-          Suites: noble noble-updates noble-security
+          Suites: ${CODENAME} ${CODENAME}-updates ${CODENAME}-security
           Components: main restricted universe multiverse
           Architectures: arm64
           Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
