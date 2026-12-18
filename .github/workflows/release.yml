@@ -17,13 +17,23 @@ permissions:
 jobs:
   build:
     name: Build Daemon for multiple OS/ARCH
-    runs-on: ubuntu-latest
+    # The daemon links against libvirt with cgo, so each architecture builds on
+    # its own native runner: cross-compiling needs arm64 libraries from Ubuntu's
+    # ports mirror, whose versions drift from the runner's amd64 packages and make
+    # apt refuse to install them. Both runners use the same Ubuntu release, so the
+    # two binaries need the same glibc.
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
 
     strategy:
       matrix:
-        goos: [linux]
-        goarch: [amd64, arm64]
+        include:
+          - goos: linux
+            goarch: amd64
+            runner: ubuntu-24.04
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout code
@@ -35,59 +45,13 @@ jobs:
           go-version: "1.24"
           cache: true
 
-      - name: Install libvirt dependencies (amd64)
-        if: matrix.goarch == 'amd64'
+      - name: Install libvirt dependencies
         run: |
           sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y --no-install-recommends \
             -o Dpkg::Options::="--force-confdef" \
             -o Dpkg::Options::="--force-confold" \
-            libvirt-dev
-
-      - name: Install libvirt cross-compile dependencies (arm64)
-        if: matrix.goarch == 'arm64'
-        run: |
-          # Stop background services that hold dpkg locks
-          sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service || true
-
-          # Wait until any existing dpkg/apt lock is released
-          while sudo fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock /var/lib/dpkg/lock >/dev/null 2>&1; do
-            echo "Waiting for background APT process to release locks..."
-            sleep 2
-          done
-
-          sudo dpkg --add-architecture arm64
-
-          # Restrict default repos to amd64 to prevent downloading redundant arm64 package indexes
-          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-            sudo sed -i '/^Types: deb/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
-          fi
-
-          # Add arm64 ports repository for the runner's own Ubuntu release, so the
-          # arm64 libraries match the amd64 ones already installed (ubuntu-latest moves)
-          . /etc/os-release
-          CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
-          echo "Adding arm64 ports for Ubuntu $CODENAME"
-          sudo tee /etc/apt/sources.list.d/arm64-ports.sources > /dev/null <<EOF
-          Types: deb
-          URIs: http://ports.ubuntu.com/ubuntu-ports/
-          Suites: ${CODENAME} ${CODENAME}-updates ${CODENAME}-security
-          Components: main restricted universe multiverse
-          Architectures: arm64
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
-
-          # Install cross-gcc, libvirt headers, and arm64 C runtime headers non-interactively
-          export DEBIAN_FRONTEND=noninteractive
-          export NEEDRESTART_MODE=a
-          sudo -E apt-get update -qq
-          sudo -E apt-get install -y --no-install-recommends \
-            -o Dpkg::Options::="--force-confdef" \
-            -o Dpkg::Options::="--force-confold" \
-            -o Dpkg::Use-Pty=0 \
-            gcc-aarch64-linux-gnu \
-            libc6-dev:arm64 \
-            libvirt-dev:arm64
+            libvirt-dev zip
 
       - name: Build and zip for ${{ matrix.goos }}/${{ matrix.goarch }}
         run: |
@@ -101,11 +65,6 @@ jobs:
           echo "Building for ${{ matrix.goos }}/${{ matrix.goarch }}..."
 
           export CGO_ENABLED=1
-          if [ "${{ matrix.goarch }}" = "arm64" ]; then
-            export CC=aarch64-linux-gnu-gcc
-            export PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-            export PKG_CONFIG_ALLOW_CROSS=1
-          fi
 
           cd daemon
           GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -ldflags="-s -w" -o "${build_dir}/${output_name}" .
