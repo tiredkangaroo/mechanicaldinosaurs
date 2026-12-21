@@ -405,6 +405,26 @@ def engine_state(request):
         return JsonResponse({"error": f"could not read deployments: {error}"}, status=503)
 
 
+def _refuse_engine_action(data):
+    """Why the engine may not run this action now, or None.
+
+    The engine checks too, but a run can be queued or in progress when the
+    automation is disabled or deleted, so the console (which does the actual
+    deployment and VM changes) checks the stored automation as well. Dry runs
+    only describe actions and are always allowed; runs started by hand may act
+    for a disabled automation, but never for a deleted one.
+    """
+    if data.get("dry_run"):
+        return None
+    automation_id = str(data.get("automation_id") or "")
+    record = Automation.objects.filter(automation_id=automation_id).first() if automation_id else None
+    if record is None:
+        return "the automation was deleted"
+    if not data.get("manual") and not (record.json_data or {}).get("enabled"):
+        return "the automation is disabled"
+    return None
+
+
 @_engine_only
 @require_POST
 def engine_action(request):
@@ -412,6 +432,9 @@ def engine_action(request):
         data = json.loads(request.body or b"{}")
     except ValueError:
         return JsonResponse({"error": "invalid JSON"}, status=400)
+    refusal = _refuse_engine_action(data)
+    if refusal:
+        return JsonResponse({"error": refusal}, status=409)
     try:
         message = run_action(
             data.get("action"), data.get("event") or {},

@@ -18,6 +18,11 @@ type Automation struct {
 	cancel chan struct{}          // closed when the automation is disabled; stops schedules and waits
 	levels map[string]*levelState // threshold triggers: per-target state, keyed by target
 
+	// deleted is set by Delete (with mu and saveMu held). A deleted automation is never
+	// saved, enabled or run again, so a run that was in flight cannot re-create its row.
+	deleted bool
+	queued  int // triggered runs waiting for runMu, at most maxQueuedRuns
+
 	runMu  sync.Mutex // one triggered run at a time
 	saveMu sync.Mutex // keeps saves in order
 }
@@ -48,15 +53,38 @@ func (a *Automation) data() AutomationData {
 	return d
 }
 
+// save writes the automation to the database, unless it has been deleted.
 func (a *Automation) save() {
 	a.saveMu.Lock()
 	defer a.saveMu.Unlock()
+	a.mu.Lock()
+	deleted := a.deleted
+	a.mu.Unlock()
+	if deleted {
+		return // Delete holds saveMu, so this cannot race with removing the row
+	}
 	saveAutomation(a.data())
+}
+
+// Delete stops the automation and removes its row. Runs that are waiting are dropped and
+// later saves do nothing, so the automation does not come back.
+func (a *Automation) Delete() {
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
+	a.mu.Lock()
+	a.deleted = true
+	a.disableLocked()
+	id := a.d.ID
+	a.mu.Unlock()
+	deleteAutomationRow(id)
 }
 
 func (a *Automation) Enable() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.deleted {
+		return fmt.Errorf("the automation was deleted")
+	}
 	if a.d.Enabled {
 		return nil
 	}
@@ -126,7 +154,12 @@ func (a *Automation) startSchedule(cancel chan struct{}) error {
 			defer timer.Stop()
 			select {
 			case <-timer.C:
-				a.trigger("Scheduled time "+at.UTC().Format(time.RFC1123), map[string]any{"kind": t.Type, "time": t.At})
+				// run here rather than in the background, so the automation is still
+				// enabled while it runs and its waits stop only if someone disables it
+				cause := "Scheduled time " + at.UTC().Format(time.RFC1123)
+				if gen, ok := a.enqueue(cause); ok {
+					a.runTriggered(cause, map[string]any{"kind": t.Type, "time": t.At}, gen)
+				}
 				// a one-off schedule has nothing left to do
 				a.mu.Lock()
 				if a.cancel == cancel {
@@ -336,9 +369,68 @@ func inList(list []string, v any) bool {
 	return false
 }
 
-// trigger runs the automation because its trigger fired.
+// maxQueuedRuns is how many triggered runs may wait while another run is in progress.
+// Triggers that fire beyond that are skipped instead of piling up goroutines.
+const maxQueuedRuns = 5
+
+// trigger runs the automation because its trigger fired. The run waits for any run in
+// progress and is dropped if the automation is disabled, changed or deleted meanwhile.
 func (a *Automation) trigger(cause string, event map[string]any) {
-	go a.execute(cause, event, false, false)
+	if gen, ok := a.enqueue(cause); ok {
+		go a.runTriggered(cause, event, gen)
+	}
+}
+
+// enqueue reserves a place for a triggered run and returns the enabled generation it
+// belongs to (the cancel channel of the current Enable). It says no if the automation
+// is disabled or deleted, or too many runs are already waiting.
+func (a *Automation) enqueue(cause string) (chan struct{}, bool) {
+	a.mu.Lock()
+	if a.deleted || a.cancel == nil {
+		a.mu.Unlock()
+		return nil, false
+	}
+	if a.queued >= maxQueuedRuns {
+		a.d.LastSkip = cause + ": skipped, too many runs already waiting"
+		id := a.d.ID
+		a.mu.Unlock()
+		slog.Info("automation skipped", "automation_id", id, "reason", "too many runs waiting")
+		a.save()
+		return nil, false
+	}
+	a.queued++
+	gen := a.cancel
+	a.mu.Unlock()
+	return gen, true
+}
+
+// runTriggered runs a run reserved by enqueue once no other run is in progress, unless
+// the automation was disabled, changed or deleted while it waited.
+func (a *Automation) runTriggered(cause string, event map[string]any, gen chan struct{}) {
+	a.runMu.Lock()
+	defer a.runMu.Unlock()
+	a.mu.Lock()
+	a.queued--
+	stale := a.staleLocked(gen)
+	id := a.d.ID
+	a.mu.Unlock()
+	if stale {
+		slog.Info("automation run dropped: disabled, changed or deleted while it waited", "automation_id", id, "cause", cause)
+		return
+	}
+	a.executeLocked(cause, event, false, false, gen)
+}
+
+// staleLocked says whether a run must stop: the automation was deleted, or (for runs
+// started by a trigger) disabled or changed since. Called with a.mu held.
+func (a *Automation) staleLocked(gen chan struct{}) bool {
+	return a.deleted || (gen != nil && a.cancel != gen)
+}
+
+func (a *Automation) stale(gen chan struct{}) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.staleLocked(gen)
 }
 
 // execute checks conditions and cooldown (unless manual) and runs the actions. Dry runs
@@ -348,13 +440,26 @@ func (a *Automation) execute(cause string, event map[string]any, manual, dryRun 
 		a.runMu.Lock()
 		defer a.runMu.Unlock()
 	}
+	return a.executeLocked(cause, event, manual, dryRun, nil)
+}
+
+// executeLocked is execute with runMu held (unless dryRun). gen is the enabled generation
+// of a triggered run, or nil for runs that are not tied to one (by hand, dry runs).
+func (a *Automation) executeLocked(cause string, event map[string]any, manual, dryRun bool, gen chan struct{}) Run {
 	now := time.Now().UTC() // stored times are UTC
 	d := a.data()
 	ctx := newContext(&d, event, now)
 	ok, condErr := d.Conditions.Evaluate(ctx, now)
 
 	a.mu.Lock()
+	if a.staleLocked(gen) {
+		a.mu.Unlock()
+		return Run{Outcome: OutcomeSkipped, Cause: cause + ": skipped, the automation was disabled, changed or deleted"}
+	}
 	cancel := a.cancel
+	if gen != nil {
+		cancel = gen
+	}
 	if !manual && !dryRun {
 		a.d.LastTriggered = &now
 		skip := ""
@@ -403,7 +508,12 @@ func (a *Automation) execute(cause string, event map[string]any, manual, dryRun 
 			run.Steps = append(run.Steps, Step{Type: action.Type, Outcome: OutcomeSkipped, Message: "Not run because an earlier step failed"})
 			continue
 		}
-		message, err := runAction(&d, action, ctx, dryRun, cancel)
+		if !dryRun && a.stale(gen) {
+			failed = true
+			run.Steps = append(run.Steps, Step{Type: action.Type, Outcome: OutcomeSkipped, Message: "Not run because the automation was disabled, changed or deleted"})
+			continue
+		}
+		message, err := runAction(&d, action, ctx, dryRun, manual, cancel)
 		step := Step{Type: action.Type, Outcome: OutcomeSucceeded, Message: message}
 		if err != nil {
 			failed = true
@@ -428,7 +538,7 @@ func (a *Automation) execute(cause string, event map[string]any, manual, dryRun 
 	a.mu.Unlock()
 	a.save()
 
-	if !dryRun {
+	if !dryRun && !a.stale(nil) {
 		dispatch(Event{Kind: TriggerAutomationFinished, Data: map[string]any{
 			"kind": TriggerAutomationFinished, "automation_id": d.ID, "automation_name": d.Name,
 			"outcome": run.Outcome, "run_id": run.ID,

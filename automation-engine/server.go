@@ -98,9 +98,8 @@ func registerRoutes(srv *echo.Echo) {
 		if a == nil {
 			return c.JSON(404, map[string]string{"error": "automation not found"})
 		}
-		a.Disable()
+		a.Delete()
 		registry.remove(id)
-		deleteAutomationRow(id)
 		slog.Info("automation deleted", "automation_id", id)
 		return c.JSON(200, map[string]string{"status": "ok"})
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -242,7 +243,7 @@ func TestRenderTemplate(t *testing.T) {
 func TestExecuteCooldownConditionsAndFailures(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
-	runConsoleAction = func(a *AutomationData, action Action, event map[string]any, dryRun bool) (string, error) {
+	runConsoleAction = func(a *AutomationData, action Action, event map[string]any, dryRun, manual bool) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, action.Type)
@@ -299,5 +300,230 @@ func TestStoredFormatRoundTrips(t *testing.T) {
 	var back AutomationData
 	if err := json.Unmarshal(data, &back); err != nil || *back.Actions[0].Max != 6 || back.Trigger.Type != d.Trigger.Type {
 		t.Fatalf("%s: %v", data, err)
+	}
+}
+
+// blockingConsole makes console actions wait for release and records them.
+type blockingConsole struct {
+	mu      sync.Mutex
+	calls   []string
+	started chan string
+	release chan struct{}
+}
+
+func stubBlockingConsole(t *testing.T) *blockingConsole {
+	t.Helper()
+	bc := &blockingConsole{started: make(chan string, 100), release: make(chan struct{})}
+	prev := runConsoleAction
+	runConsoleAction = func(a *AutomationData, action Action, event map[string]any, dryRun, manual bool) (string, error) {
+		bc.mu.Lock()
+		bc.calls = append(bc.calls, fmt.Sprint(event["n"]))
+		bc.mu.Unlock()
+		bc.started <- fmt.Sprint(event["n"])
+		<-bc.release
+		return "ok", nil
+	}
+	t.Cleanup(func() { runConsoleAction = prev })
+	return bc
+}
+
+func (bc *blockingConsole) callList() []string {
+	bc.mu.Lock()
+	defer bc.mu.Unlock()
+	return append([]string(nil), bc.calls...)
+}
+
+// settle waits until no triggered run is waiting or running.
+func settle(t *testing.T, a *Automation) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		a.mu.Lock()
+		q := a.queued
+		a.mu.Unlock()
+		if q == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d runs still waiting", q)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	a.runMu.Lock()
+	a.runMu.Unlock()
+}
+
+func waitStarted(t *testing.T, bc *blockingConsole) string {
+	t.Helper()
+	select {
+	case n := <-bc.started:
+		return n
+	case <-time.After(5 * time.Second):
+		t.Fatal("no action started")
+		return ""
+	}
+}
+
+func webhookAutomation(t *testing.T, id string) *Automation {
+	t.Helper()
+	a := newAutomation(AutomationData{ID: id, Name: id, Trigger: Trigger{Type: TriggerWebhook},
+		Actions: []Action{{Type: "deployment.restart"}}})
+	if err := a.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestQueuedRunsAreDroppedWhenDisabled(t *testing.T) {
+	bc := stubBlockingConsole(t)
+	a := webhookAutomation(t, "q1")
+	a.trigger("first", map[string]any{"n": 1})
+	waitStarted(t, bc)
+	a.trigger("second", map[string]any{"n": 2})
+	a.trigger("third", map[string]any{"n": 3})
+	a.Disable()
+	close(bc.release)
+	settle(t, a)
+	if got := bc.callList(); len(got) != 1 || got[0] != "1" {
+		t.Fatalf("console actions = %v, want only the run already in progress", got)
+	}
+	if runs := a.data().Runs; len(runs) != 1 {
+		t.Fatalf("history has %d runs, want 1", len(runs))
+	}
+	// a disabled automation does not queue new runs at all
+	a.trigger("after", map[string]any{"n": 4})
+	settle(t, a)
+	if got := bc.callList(); len(got) != 1 {
+		t.Fatalf("disabled automation ran: %v", got)
+	}
+}
+
+func TestQueuedRunsFromBeforeReEnableAreDropped(t *testing.T) {
+	bc := stubBlockingConsole(t)
+	a := webhookAutomation(t, "q2")
+	a.trigger("first", map[string]any{"n": 1})
+	waitStarted(t, bc)
+	a.trigger("stale", map[string]any{"n": 2})
+	a.Disable()
+	if err := a.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	a.trigger("fresh", map[string]any{"n": 3})
+	close(bc.release)
+	settle(t, a)
+	if got := strings.Join(bc.callList(), ","); got != "1,3" {
+		t.Fatalf("console actions = %s, want 1,3", got)
+	}
+}
+
+func TestTriggeredRunsAreBounded(t *testing.T) {
+	bc := stubBlockingConsole(t)
+	a := webhookAutomation(t, "q3")
+	a.trigger("first", map[string]any{"n": 0})
+	waitStarted(t, bc)
+	for i := 1; i <= maxQueuedRuns+3; i++ {
+		a.trigger("again", map[string]any{"n": i})
+	}
+	a.mu.Lock()
+	queued, skip := a.queued, a.d.LastSkip
+	a.mu.Unlock()
+	if queued != maxQueuedRuns || !strings.Contains(skip, "too many runs") {
+		t.Fatalf("queued=%d last_skip=%q", queued, skip)
+	}
+	a.Disable()
+	close(bc.release)
+	settle(t, a)
+}
+
+func TestDeletedAutomationIsNotSavedOrRunAgain(t *testing.T) {
+	bc := stubBlockingConsole(t)
+	var mu sync.Mutex
+	rows := map[string]bool{}
+	prevSave, prevDelete := saveAutomation, deleteAutomationRow
+	saveAutomation = func(d AutomationData) { mu.Lock(); rows[d.ID] = true; mu.Unlock() }
+	deleteAutomationRow = func(id string) { mu.Lock(); delete(rows, id); mu.Unlock() }
+	t.Cleanup(func() { saveAutomation, deleteAutomationRow = prevSave, prevDelete })
+
+	a := webhookAutomation(t, "d1")
+	a.save()
+	a.trigger("first", map[string]any{"n": 1})
+	waitStarted(t, bc)
+	a.trigger("queued", map[string]any{"n": 2})
+	a.Delete()
+	close(bc.release)
+	settle(t, a)
+
+	mu.Lock()
+	exists := rows["d1"]
+	mu.Unlock()
+	if exists {
+		t.Fatal("the run in progress re-created the deleted automation's row")
+	}
+	if got := bc.callList(); len(got) != 1 {
+		t.Fatalf("console actions = %v, want only the run already in progress", got)
+	}
+	if err := a.Enable(); err == nil {
+		t.Fatal("a deleted automation must not be enabled again")
+	}
+	if r := a.execute("by hand", map[string]any{"n": 3}, true, false); r.Outcome != OutcomeSkipped {
+		t.Fatalf("a deleted automation ran by hand: %+v", r)
+	}
+	a.save()
+	mu.Lock()
+	exists = rows["d1"]
+	mu.Unlock()
+	if exists {
+		t.Fatal("save re-created a deleted automation")
+	}
+}
+
+func TestDisableStopsRemainingSteps(t *testing.T) {
+	bc := stubBlockingConsole(t)
+	a := newAutomation(AutomationData{ID: "s1", Trigger: Trigger{Type: TriggerWebhook},
+		Actions: []Action{{Type: "deployment.restart"}, {Type: "deployment.stop"}}})
+	if err := a.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	a.trigger("first", map[string]any{"n": 1})
+	waitStarted(t, bc)
+	a.Disable()
+	close(bc.release)
+	settle(t, a)
+	runs := a.data().Runs
+	if len(runs) != 1 || len(runs[0].Steps) != 2 || runs[0].Steps[1].Outcome != OutcomeSkipped || len(bc.callList()) != 1 {
+		t.Fatalf("runs = %+v, calls = %v", runs, bc.callList())
+	}
+}
+
+func TestOnceScheduleRunsThenDisables(t *testing.T) {
+	var mu sync.Mutex
+	var manualFlags []bool
+	prev := runConsoleAction
+	runConsoleAction = func(a *AutomationData, action Action, event map[string]any, dryRun, manual bool) (string, error) {
+		mu.Lock()
+		manualFlags = append(manualFlags, manual)
+		mu.Unlock()
+		return "ok", nil
+	}
+	t.Cleanup(func() { runConsoleAction = prev })
+	a := newAutomation(AutomationData{ID: "o1", Trigger: Trigger{Type: TriggerScheduleOnce, At: time.Now().Add(time.Second).Unix()},
+		Actions: []Action{{Type: "deployment.restart"}}})
+	if err := a.Enable(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for a.data().Enabled {
+		if time.Now().After(deadline) {
+			t.Fatal("the one-off schedule did not fire")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(manualFlags) != 1 || manualFlags[0] {
+		t.Fatalf("console actions = %v, want one triggered run", manualFlags)
+	}
+	if runs := a.data().Runs; len(runs) != 1 || runs[0].Outcome != OutcomeSucceeded {
+		t.Fatalf("runs = %+v", runs)
 	}
 }

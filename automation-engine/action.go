@@ -21,8 +21,9 @@ var httpClient = &http.Client{Timeout: 15 * time.Second}
 const maxWait = time.Hour
 
 // runAction does one action and returns what happened. With dryRun it only says what it
-// would do. cancel is closed when the automation is disabled or deleted (it stops waits).
-func runAction(a *AutomationData, action Action, ctx Context, dryRun bool, cancel <-chan struct{}) (string, error) {
+// would do. manual says the run was started by hand. cancel is closed when the
+// automation is disabled or deleted (it stops waits).
+func runAction(a *AutomationData, action Action, ctx Context, dryRun, manual bool, cancel <-chan struct{}) (string, error) {
 	event, _ := ctx.Data["event"].(map[string]any)
 	switch action.Type {
 	case ActionEmail:
@@ -81,7 +82,7 @@ func runAction(a *AutomationData, action Action, ctx Context, dryRun bool, cance
 		return fmt.Sprintf("%sd automation %q", capitalize(action.Operation), name), err
 	}
 	// deployment.* and vm.power run in the console
-	return runConsoleAction(a, action, event, dryRun)
+	return runConsoleAction(a, action, event, dryRun, manual)
 }
 
 func capitalize(s string) string {
