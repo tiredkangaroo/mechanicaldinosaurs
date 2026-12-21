@@ -60,7 +60,7 @@ func CreateVM(config *server.VMConfig) (int, error) {
 	}
 
 	if err := domain.Create(); err != nil { // create and start the VM
-		domain.Undefine()
+		undefineDomain(domain)
 		os.Remove(diskPath)
 		return 0, fmt.Errorf("start domain: %w", err)
 	}
@@ -77,6 +77,14 @@ func CreateVM(config *server.VMConfig) (int, error) {
 	return vncPort, nil
 }
 
+// arm64FirmwareXML boots aarch64 guests with UEFI. The <nvram> element gives
+// only the vars template and no path, so libvirt picks a per-domain NVRAM file
+// (<nvram dir>/<name>_VARS.fd), copies the template into it on first start, and
+// deletes it when the domain is undefined with DOMAIN_UNDEFINE_NVRAM. A fixed
+// path here would make every arm64 VM share (and clobber) one NVRAM file.
+const arm64FirmwareXML = `<loader readonly='yes' type='pflash'>/usr/share/AAVMF/AAVMF_CODE.fd</loader>
+  	<nvram template='/usr/share/AAVMF/AAVMF_VARS.fd'/>`
+
 // note: bridge is unused
 func buildDomainXML(c *server.VMConfig, isoPath, diskPath, bridge, graphicsType string) string {
 	var firmwareXML string
@@ -87,8 +95,7 @@ func buildDomainXML(c *server.VMConfig, isoPath, diskPath, bridge, graphicsType 
 	if runtime.GOARCH == "arm64" {
 		// slog.Info("enabling UEFI firmware and GICv3 for arm64 VM")
 		// for aarch64, we need to specify UEFI firmware
-		firmwareXML = `<loader readonly='yes' type='pflash'>/usr/share/AAVMF/AAVMF_CODE.fd</loader>
-  	<nvram template='/usr/share/AAVMF/AAVMF_VARS.fd'>/var/lib/libvirt/qemu/nvram/yogurt_VARS.fd</nvram>`
+		firmwareXML = arm64FirmwareXML
 		// and we need to enable some extra features
 		extraFeatures = `<gic version='2'/>`
 		diskDevPrefix = "vd"

@@ -87,10 +87,18 @@ func DeleteVM(name string) error {
 	slog.Info("deleting vm", "name", name)
 	_ = domain.Destroy() // best-effort stop; ignore error if already off
 	diskPath := filepath.Join(dataDir, "disks", name+".qcow2")
-	if err := domain.UndefineFlags(libvirt.DOMAIN_UNDEFINE_NVRAM); err != nil {
-		domain.Undefine() // try again without the NVRAM flag in case the domain doesn't have NVRAM defined
+	if err := undefineDomain(domain); err != nil {
+		return fmt.Errorf("undefine domain: %w", err)
 	}
 	return os.Remove(diskPath) // kaboom kablow goes my disk
+}
+
+// undefineDomain undefines domain and deletes its NVRAM file, if it has one.
+func undefineDomain(domain *libvirt.Domain) error {
+	if err := domain.UndefineFlags(libvirt.DOMAIN_UNDEFINE_NVRAM); err != nil {
+		return domain.Undefine() // try again without the NVRAM flag in case the domain doesn't have NVRAM defined
+	}
+	return nil
 }
 
 func GetVMStatus(name string) (string, error) {
