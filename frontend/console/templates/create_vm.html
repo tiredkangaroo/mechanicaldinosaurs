@@ -16,7 +16,7 @@
       <form class="form-card" method="POST" action="{% url 'create_vm' machine_name %}">
         {% csrf_token %}
         <label class="form-group" for="vm_name">VM name
-          <input type="text" id="vm_name" name="vm_name" required autocomplete="off" />
+          <input type="text" id="vm_name" name="vm_name" required autocomplete="off" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9.\-]{0,31}" title="Letters, digits, . and -, starting with a letter or digit (max 32)" />
         </label>
         <div class="form-group">
           <label for="vm_image">Boot image</label>

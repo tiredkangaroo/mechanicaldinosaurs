@@ -1,3 +1,4 @@
+import re
 import uuid
 
 from django.conf import settings
@@ -12,6 +13,9 @@ from .models import Machine, ProxySession
 from .ops import NotFound, OperationError, daemon_request
 
 GRAPHICS_TYPES = {"vnc", "spice", "none"}
+# Must match the daemon's rule (daemon/vms/vmspec): letters, digits, '.' and '-',
+# starting with a letter or digit, at most 32 characters.
+VM_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,31}")
 
 
 # --- shared operations (used by the UI views below and the JSON API) -------
@@ -69,8 +73,11 @@ def vm_create_options(machine):
 
 def create_vm_on_machine(machine, *, name, vcpus, memory_mb, boot_file, disk_gb, graphics_type):
     name = (name or "").strip()
-    if not name or "/" in name or any(c.isspace() for c in name):
-        raise OperationError("Enter a VM name without spaces or slashes.")
+    if not VM_NAME_RE.fullmatch(name):
+        raise OperationError(
+            "VM names must start with a letter or digit, use only letters, digits, "
+            "'.' and '-', and be at most 32 characters."
+        )
     try:
         vcpus = int(vcpus)
         memory_mb = float(memory_mb)

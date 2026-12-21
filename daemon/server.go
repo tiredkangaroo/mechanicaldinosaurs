@@ -3,17 +3,16 @@ package main
 import (
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	"github.com/labstack/echo/v4"
 	"github.com/shirou/gopsutil/v4/net"
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/vms"
+	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/vms/vmspec"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/server"
 )
 
@@ -185,6 +184,15 @@ func registerVMRoutes(api *echo.Group) {
 
 	server.Handle(vmRouter, server.DownloadISORequest, func(c echo.Context, req server.DownloadISOReq) (*struct{}, error) {
 		downloadURL := req.URL
+		var isoName string
+		if req.OSName != "" {
+			// validates OSName and Version before they go into a URL or file name
+			name, err := vmspec.PresetISOName(req.OSName, req.Version)
+			if err != nil {
+				return nil, err
+			}
+			isoName = name
+		}
 		switch req.OSName {
 		case "ubuntu-desktop":
 			if runtime.GOARCH != "amd64" {
@@ -203,22 +211,21 @@ func registerVMRoutes(api *echo.Group) {
 			return nil, fmt.Errorf("download URL could not be determined and no download URL provided (os/version: %s/%s on arch: %s)", req.OSName, req.Version, runtime.GOARCH)
 		}
 		// download the ISO to $MECHANICAL_DINOSAURS_DATA/boot_files
-		var isoName string
-		if req.OSName == "" {
-			u, err := url.Parse(downloadURL)
+		u, err := vmspec.ValidateDownloadURL(downloadURL)
+		if err != nil {
+			return nil, err
+		}
+		if isoName == "" {
+			isoName, err = vmspec.ISONameFromURL(u)
 			if err != nil {
-				return nil, fmt.Errorf("download URL not parseable: %s", downloadURL)
+				return nil, err
 			}
-			pathSplit := strings.Split(u.Path, "/")
-			isoName = pathSplit[len(pathSplit)-1]
-			if isoName == "" { // no path?!
-				isoName = fmt.Sprintf("iso-downloaded-from-%s.iso", u.Host)
-			}
-		} else {
-			isoName = fmt.Sprintf("%s-%s.iso", req.OSName, req.Version)
 		}
 
-		fn := filepath.Join(MECHANICAL_DINOSAURS_DATA, "boot_files", isoName)
+		fn, err := vmspec.ResolveInDir(filepath.Join(MECHANICAL_DINOSAURS_DATA, "boot_files"), isoName)
+		if err != nil {
+			return nil, err
+		}
 		resp, err := isoDownloadClient.Get(downloadURL)
 		if err != nil {
 			return nil, fmt.Errorf("downloading ISO: %v", err)

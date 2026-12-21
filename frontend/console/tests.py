@@ -2764,3 +2764,29 @@ class AutomationWebhookTokenTests(MCPTestCase):
         # the hash itself is not a valid token either
         self.assertEqual(self.client.post(reverse("automation_webhook", args=[trigger["token_hash"]])).status_code, 404)
         request.assert_not_called()
+
+
+class CreateVMNameValidationTests(TestCase):
+    def _create(self, name):
+        from .vm_views import create_vm_on_machine
+
+        with patch("console.vm_views._daemon_json") as daemon:
+            result = create_vm_on_machine(
+                SimpleNamespace(name="box"), name=name, vcpus=1, memory_mb=1024,
+                boot_file="ubuntu.iso", disk_gb=10, graphics_type="spice",
+            )
+        return result, daemon
+
+    def test_rejects_names_the_daemon_would_reject(self):
+        from .ops import OperationError
+
+        for name in ["", ".", "..", "-vm", ".vm", "a/b", "../x", "a b", "a_b", "x'y", "x<y>", "a" * 33]:
+            with self.subTest(name=name), self.assertRaises(OperationError):
+                self._create(name)
+
+    def test_accepts_valid_names(self):
+        for name in ["vm1", "my-vm", "ubuntu.24", "a" * 32, "  padded  "]:
+            with self.subTest(name=name):
+                result, daemon = self._create(name)
+                self.assertEqual(result, name.strip())
+                daemon.assert_called_once()
