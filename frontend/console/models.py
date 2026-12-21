@@ -1,3 +1,7 @@
+import hashlib
+import secrets
+from datetime import timedelta
+
 from django.db import models
 from django.conf import settings
 from django.contrib.auth.models import User
@@ -20,10 +24,35 @@ class ProxySession(models.Model):
     claimed = models.BooleanField(default=False)
     claimed_by = models.CharField(max_length=256, null=True, blank=True)
     initial_req_is_http = models.BooleanField(default=True) # if the initial request to the proxy will be an HTTP request (as opposed to just a raw TCP connection)
+    # SHA-256 (hex) of the one-time token a client must present to claim an HTTP
+    # session (a shell). The token itself is only ever shown to the user who made
+    # the session. Raw TCP sessions (VM displays) have no token: VNC/SPICE clients
+    # can't send one, so they rely on the short claim window instead.
+    claim_token_hash = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return f"{self.session_id} on {self.machine.name}"
+
+    @staticmethod
+    def hash_claim_token(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    @staticmethod
+    def new_claim_token():
+        """Return (token, hash) for a new one-time claim token."""
+        token = secrets.token_urlsafe(32)
+        return token, ProxySession.hash_claim_token(token)
+
+    @classmethod
+    def claim_deadline(cls):
+        """Sessions created before this can no longer be claimed by the proxy."""
+        return timezone.now() - timedelta(seconds=settings.PROXY_SESSION_CLAIM_SECONDS)
+
+    @classmethod
+    def delete_expired_unclaimed(cls):
+        """Remove sessions nobody claimed in time; the proxy would refuse them anyway."""
+        cls.objects.filter(claimed=False, created_at__lt=cls.claim_deadline()).delete()
 
 # this is NOT the source of truth for deployments; this just holds info that would not persist bc they're modified underlying (the replicas desired, when you stop it) and the service name (which needs a concrete way of referencing it)
 class Deployment(models.Model):

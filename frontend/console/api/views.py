@@ -45,7 +45,7 @@ from ..kubernetes_views import apply_kubernetes_settings, kubernetes_settings_su
 from ..machine_views import create_machine, delete_machine, fetch_machine_state, get_machine, shell_sessions
 from ..models import APIKey, AuditLog, Machine, ProxySession
 from ..ops import NotFound, OperationError
-from ..shell_views import create_shell_session, shell_proxy_url
+from ..shell_views import create_shell_session, shell_proxy_url, shell_websocket_url
 from ..tunnels_views import (
     _network_data_context,
     add_deployment_public_route,
@@ -197,7 +197,14 @@ def shell_session_create(request, machine_name):
     body_fields(request.api_data, ())
     session = create_shell_session(get_machine(machine_name))
     audit.annotate(request, context={"session_id": session.session_id})
-    return respond({**_session(session), "proxy_hostport": settings.PROXY_HOSTPORT}, status=201)
+    return respond({
+        **_session(session),
+        "proxy_hostport": settings.PROXY_HOSTPORT,
+        # shown once: the proxy only gives the shell to a client presenting it
+        "claim_token": session.claim_token,
+        "websocket_url": shell_websocket_url(session),
+        "claim_within_seconds": settings.PROXY_SESSION_CLAIM_SECONDS,
+    }, status=201)
 
 
 def shell_session_close(request, machine_name, session_id):
@@ -254,7 +261,11 @@ def vm_session_create(request, machine_name, vm_name):
     body_fields(request.api_data, ())
     session = create_vm_session(get_machine(machine_name), vm_name)
     audit.annotate(request, context={"session_id": session.session_id})
-    return respond({**_session(session), "proxy_hostport": settings.PROXY_HOSTPORT}, status=201)
+    return respond({
+        **_session(session),
+        "proxy_hostport": settings.PROXY_HOSTPORT,
+        "claim_within_seconds": settings.PROXY_SESSION_CLAIM_SECONDS,
+    }, status=201)
 
 
 def vm_session_close(request, machine_name, vm_name, session_id):

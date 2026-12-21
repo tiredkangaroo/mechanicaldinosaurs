@@ -236,7 +236,8 @@ TOOLS = [
     Tool("list_shell_sessions", "List shell sessions", "List shell sessions on a machine.",
          "GET", "/api/v1/machines/{machine}/shell-sessions/", params=MACHINE_ARGS),
     Tool("create_shell_session", "Create shell session",
-         "Create a shell session on a machine. Connect a WebSocket to ws://<proxy_hostport> to use it.",
+         "Create a shell session on a machine. Connect a WebSocket to the returned websocket_url "
+         "(it carries a one-time claim token) within claim_within_seconds to use it.",
          "POST", "/api/v1/machines/{machine}/shell-sessions/", params=MACHINE_ARGS),
     Tool("close_shell_session", "Close shell session", "Disconnect and remove a shell session.",
          "DELETE", "/api/v1/machines/{machine}/shell-sessions/{session_id}/",
@@ -269,7 +270,8 @@ TOOLS = [
     Tool("list_vm_sessions", "List VM sessions", "List remote display sessions for a VM.",
          "GET", VM_PATH + "sessions/", params=VM_ARGS),
     Tool("create_vm_session", "Create VM session",
-         "Create a remote display session for a VM; connect to proxy_hostport to use it.",
+         "Create a remote display session for a VM; connect a VNC/SPICE client to proxy_hostport "
+         "within claim_within_seconds to use it.",
          "POST", VM_PATH + "sessions/", params=VM_ARGS),
     Tool("close_vm_session", "Close VM session", "Disconnect and remove a VM remote session.",
          "DELETE", VM_PATH + "sessions/{session_id}/",

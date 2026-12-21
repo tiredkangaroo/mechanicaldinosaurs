@@ -122,12 +122,18 @@ def vm_sessions(machine, vm_name):
 
 
 def create_vm_session(machine, vm_name):
-    """Create a remote-display proxy session for a VM; returns it."""
-    unclaimed = ProxySession.objects.filter(claimed=False).select_related("machine").first()
+    """Create a remote-display proxy session for a VM; returns it.
+
+    VNC/SPICE clients can't present a token, so the proxy gives a raw session to
+    the first raw connection within PROXY_SESSION_CLAIM_SECONDS. Allowing only one
+    open raw session at a time keeps that unambiguous.
+    """
+    ProxySession.delete_expired_unclaimed()
+    unclaimed = ProxySession.objects.filter(claimed=False, initial_req_is_http=False).select_related("machine").first()
     if unclaimed is not None:
         raise OperationError(
             f"There is an unclaimed session on machine {unclaimed.machine.name}. "
-            "Please claim or disconnect it first.",
+            f"Please claim or disconnect it first (it expires {settings.PROXY_SESSION_CLAIM_SECONDS} seconds after it was created).",
             status=409,
         )
     return ProxySession.objects.create(
