@@ -21,6 +21,8 @@ func main() {
 	// server.Call (machine daemons) uses the default client; never wait forever on one
 	http.DefaultClient.Timeout = 10 * time.Second
 
+	auth := mustEngineAuth()
+
 	if err := load(); err != nil {
 		slog.Error("failed to load automations from database", "error", err)
 		return
@@ -31,7 +33,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	watch(ctx)
-	serve()
+	serve(auth)
 }
 
 func load() error {
