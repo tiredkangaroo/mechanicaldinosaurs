@@ -881,6 +881,85 @@ class UpdateDeploymentTests(TestCase):
         read_deployment.assert_not_called()
 
 
+class EnvVarFormEncodingTests(TestCase):
+    """The env editor posts JSON so values with commas, "=" and newlines survive (#18)."""
+
+    TRICKY_VARS = [
+        {"name": "ALLOWED_HOSTS", "value": "a.com,b.com"},
+        {"name": "DSN", "value": "postgres://u:p@db/app?opt=a=b,c=d"},
+        {"name": "CERT", "value": "-----BEGIN-----\nline,2=x\n-----END-----\n"},
+        {"name": "PADDED", "value": "  spaced  "},
+        {"name": "EMPTY", "value": ""},
+    ]
+    EXPECTED = [(v["name"], v["value"]) for v in TRICKY_VARS]
+
+    def setUp(self):
+        self.client.force_login(User.objects.create_user(username="env-editor", password="test-password"))
+
+    @patch("console.k3_views.create_deployment", return_value=("default", "web-deployment"))
+    def test_create_round_trips_json_env(self, create_deployment):
+        response = self.client.post(reverse("deploy"), {
+            "name": "web", "image": "nginx:latest", "env_vars": json.dumps(self.TRICKY_VARS),
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(create_deployment.call_args.kwargs["env"], self.EXPECTED)
+
+    @patch("console.k3_views.create_deployment", return_value=("default", "web-deployment"))
+    def test_create_still_accepts_legacy_comma_format(self, create_deployment):
+        response = self.client.post(reverse("deploy"), {
+            "name": "web", "image": "nginx:latest", "env_vars": "ENV=production, DEBUG=false",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(create_deployment.call_args.kwargs["env"], [("ENV", "production"), ("DEBUG", "false")])
+
+    @patch("console.k3_views.create_deployment")
+    def test_create_rejects_bad_json_items(self, create_deployment):
+        response = self.client.post(reverse("deploy"), {
+            "name": "web", "image": "nginx:latest", "env_vars": json.dumps([{"value": "no name"}]),
+        })
+        self.assertEqual(response.status_code, 400)
+        create_deployment.assert_not_called()
+
+    @patch("console.k3_views.k3.configure")
+    @patch("console.k3_views.k3.kube_core_api.list_namespaced_service")
+    @patch("console.k3_views.k3.kube_app_api.patch_namespaced_deployment")
+    @patch("console.k3_views.k3.kube_app_api.read_namespaced_deployment")
+    def test_update_round_trips_json_env(self, read_deployment, patch_deployment, list_services, configure):
+        read_deployment.return_value = SimpleNamespace(
+            metadata=SimpleNamespace(name="example-deployment", namespace="default"),
+            spec=SimpleNamespace(
+                replicas=1,
+                selector=SimpleNamespace(match_labels={"app": "example"}),
+                template=SimpleNamespace(
+                    metadata=SimpleNamespace(labels={"app": "example"}),
+                    spec=SimpleNamespace(containers=[client.V1Container(
+                        name="example-container", image="example/image:latest", env=[],
+                    )]),
+                ),
+            ),
+        )
+        list_services.return_value = SimpleNamespace(items=[])
+        url = reverse("update_deployment", kwargs={"namespace": "default", "deployment_name": "example-deployment"})
+
+        response = self.client.post(url, {"env_vars": json.dumps(self.TRICKY_VARS)})
+
+        self.assertEqual(response.status_code, 302)
+        container_patch = patch_deployment.call_args.kwargs["body"]["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual(container_patch["env"], self.TRICKY_VARS)
+
+    def test_detail_page_seeds_editor_with_json(self):
+        details = {
+            "deployment": {"name": "web", "namespace": "default"}, "containers": [{
+                "env_list": self.TRICKY_VARS,
+            }], "service_ports": [],
+        }
+        with patch("console.k3_views.deployment_details", return_value=details), \
+                patch("console.k3_views.render", return_value=HttpResponse("ok")) as render:
+            self.client.get(reverse("deployment_detail", kwargs={"namespace": "default", "deployment_name": "web"}))
+        env_json = render.call_args.args[2]["env_json"]
+        self.assertEqual(json.loads(env_json), self.TRICKY_VARS)
+
+
 class DeploymentSyncTests(TestCase):
     def test_sync_discovers_services_by_selector_and_keeps_saved_replicas_when_stopped(self):
         def deployment(name, namespace, replicas, labels):
