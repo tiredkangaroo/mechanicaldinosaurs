@@ -6,3 +6,10 @@ resend == 2.32.2
 gunicorn == 26.0.0
 psycopg2 == 2.9.12
 cryptography == 50.0.2
+requests == 2.34.2
+python-dateutil == 4.0.0
+
+# loaded by the Go runner (runner.go) to serve the console
+whitenoise == 6.12.0
+# only needed when CONSOLE_SERVER=asgi
+uvicorn == 0.58.0
