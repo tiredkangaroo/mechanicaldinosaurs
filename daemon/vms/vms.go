@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 
@@ -23,7 +22,6 @@ var MAX_MEMORY_MiB = uint(32768) // NOTE: this should be adjusted to something r
 var MAX_DISK_GiB = uint(500)     // NOTE: see above
 var MAX_VCPU = uint(runtime.NumCPU())
 var dataDir = os.Getenv("MECHANICAL_DINOSAURS_DATA")
-var alphanumericRegexp = regexp.MustCompile(`^[a-zA-Z0-9-.]*$`) // NOTE: check this regexp i lowk bs'd it
 
 // available just returns if doing vms is possible.
 func Available() (bool, error) {
