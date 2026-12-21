@@ -83,7 +83,8 @@ AUTOMATION_FORMAT = (
     "deployment.lifecycle {event: created|deleted|''}; machine.connectivity {machine, event: offline|online, "
     "for_seconds}; machine.metric {machine, metric: cpu_usage|cpu_temp|memory_percent|storage_percent, op, "
     "threshold, for_seconds, repeat}; machine.rebooted {machine}; vm.status {machine, vm, from, to of running|"
-    "paused|stopped|unknown}; webhook {}; manual {}; automation.finished {automation_id, outcome: "
+    "paused|stopped|unknown}; webhook {regenerate_token: true to replace the URL} (the URL token is returned "
+    "only by the create or update that makes it, as trigger.token, and never read back); manual {}; automation.finished {automation_id, outcome: "
     "succeeded|failed|''}. Conditions: {match: all|any, items: [{type: compare, variable (e.g. event.to, "
     "deployments.<ns>.<name>.ready_replicas, machines.<name>.cpu_temp, vms.<machine>.<vm>.status), op: equals|"
     "greater than|less than|greater than or equal|less than or equal|contains|starts with|ends with|regex match, "
@@ -95,6 +96,11 @@ AUTOMATION_FORMAT = (
     "{namespace, deployment, name, value}; vm.power {machine, vm, operation: start|stop|restart, force}; wait "
     "{seconds <= 3600}; automation.toggle {automation_id, operation: enable|disable}. Texts may use "
     "{{ event.<field> }} templates."
+)
+AUTOMATION_ACTION_PERMISSIONS = (
+    "This key also needs the permissions of the automation's actions: deployments:write for deployment.* "
+    "(or restart_deployment for deployment.restart alone), vms:write for vm.power, and those of any "
+    "automation an automation.toggle action enables; otherwise the call fails with 403."
 )
 AUTOMATION_PARAMS = {
     "name": string("Short name."),
@@ -375,25 +381,27 @@ TOOLS = [
          "GET", "/api/v1/automations/{automation_id}/", params={"automation_id": AUTOMATION_ID}),
     Tool("create_automation", "Create automation",
          "Create an automation: when the trigger fires and the conditions hold, run the actions in order. "
-         + AUTOMATION_FORMAT,
+         + AUTOMATION_ACTION_PERMISSIONS + " " + AUTOMATION_FORMAT,
          "POST", "/api/v1/automations/", params={
              **AUTOMATION_PARAMS,
              "enabled": boolean("Turn it on straight away (default false)."),
          }, required=("name", "trigger", "actions"), idempotent=False),
     Tool("update_automation", "Update automation",
          "Replace an automation's name, trigger, conditions, actions and cooldown, keeping its history "
-         "and whether it is enabled. Send every field, as for create_automation. " + AUTOMATION_FORMAT,
+         "and whether it is enabled. Send every field, as for create_automation. " + AUTOMATION_ACTION_PERMISSIONS
+         + " " + AUTOMATION_FORMAT,
          "PUT", "/api/v1/automations/{automation_id}/", params={
              "automation_id": AUTOMATION_ID, **AUTOMATION_PARAMS,
          }, required=("automation_id", "name", "trigger", "actions"), idempotent=True),
     Tool("run_automation", "Run automation",
          "Run an automation's actions now, skipping its trigger, conditions and cooldown. With dry_run, "
-         "check the conditions and describe what each action would do without doing it, and return that run.",
+         "check the conditions and describe what each action would do without doing it, and return that run. "
+         + AUTOMATION_ACTION_PERMISSIONS,
          "POST", "/api/v1/automations/{automation_id}/run/", params={
              "automation_id": AUTOMATION_ID,
              "dry_run": boolean("Only describe what would happen."),
          }, required=("automation_id",), idempotent=False),
-    Tool("enable_automation", "Enable automation", "Enable an automation.",
+    Tool("enable_automation", "Enable automation", "Enable an automation. " + AUTOMATION_ACTION_PERMISSIONS,
          "POST", "/api/v1/automations/{automation_id}/enable/", params={"automation_id": AUTOMATION_ID},
          idempotent=True),
     Tool("disable_automation", "Disable automation", "Disable an automation.",

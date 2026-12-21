@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"log/slog"
@@ -32,10 +33,24 @@ type levelState struct {
 
 func newAutomation(d AutomationData) *Automation {
 	d.Version = SchemaVersion
+	d.Trigger = hashWebhookToken(d.Trigger)
 	if d.Runs == nil {
 		d.Runs = []Run{}
 	}
 	return &Automation{d: d, levels: map[string]*levelState{}}
+}
+
+// hashWebhookToken replaces a plaintext webhook token (stored before tokens were
+// hashed) with its SHA-256 hash, so it is never written back in plaintext.
+func hashWebhookToken(t Trigger) Trigger {
+	if t.Token != "" {
+		if t.TokenHash == "" {
+			sum := sha256.Sum256([]byte(t.Token))
+			t.TokenHash = hex.EncodeToString(sum[:])
+		}
+		t.Token = ""
+	}
+	return t
 }
 
 // data returns a copy that is safe to read and marshal without the lock.
@@ -93,7 +108,7 @@ func (a *Automation) Update(def AutomationData) error {
 	a.disableLocked()
 	a.d.Name = def.Name
 	a.d.Description = def.Description
-	a.d.Trigger = def.Trigger
+	a.d.Trigger = hashWebhookToken(def.Trigger)
 	a.d.Conditions = def.Conditions
 	a.d.Actions = def.Actions
 	a.d.CooldownSeconds = def.CooldownSeconds

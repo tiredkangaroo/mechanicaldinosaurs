@@ -86,7 +86,10 @@ type Trigger struct {
 	AutomationID string `json:"automation_id,omitempty"` // automation.finished
 	Outcome      string `json:"outcome,omitempty"`       // automation.finished: succeeded, failed or empty for any
 
-	Token string `json:"token,omitempty"` // webhook: secret part of the URL (checked by the console)
+	// webhook: SHA-256 hex of the secret part of the URL (checked by the console, which
+	// never stores the token itself). Token is the old plaintext form, hashed on load.
+	TokenHash string `json:"token_hash,omitempty"`
+	Token     string `json:"token,omitempty"`
 }
 
 // Conditions are checked against live state when the trigger fires.

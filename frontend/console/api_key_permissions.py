@@ -18,7 +18,7 @@ API_KEY_PERMISSIONS = (
     ("deployments:write", "Create, update, start, stop, restart and delete deployments"),
     (RESTART_DEPLOYMENT_PERMISSION, "Restart a deployment (only)"),
     ("automations:read", "Read automations"),
-    ("automations:write", "Create, enable, disable and delete automations"),
+    ("automations:write", "Create, enable, disable and delete automations (deployment and VM actions also need deployments:write or vms:write)"),
     ("network:read", "Read network routes and tunnels"),
     ("network:write", "Create and remove public routes"),
     ("settings:read", "Read linked API settings (never secrets)"),

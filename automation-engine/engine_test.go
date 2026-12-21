@@ -301,3 +301,21 @@ func TestStoredFormatRoundTrips(t *testing.T) {
 		t.Fatalf("%s: %v", data, err)
 	}
 }
+
+func TestPlaintextWebhookTokenIsHashedOnLoad(t *testing.T) {
+	var d AutomationData
+	if err := json.Unmarshal([]byte(`{"id":"w","version":2,"trigger":{"type":"webhook","token":"secret"},"actions":[]}`), &d); err != nil {
+		t.Fatal(err)
+	}
+	a := newAutomation(d)
+	out, _ := json.Marshal(a.data())
+	// sha256("secret")
+	want := "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b"
+	if a.d.Trigger.Token != "" || a.d.Trigger.TokenHash != want || strings.Contains(string(out), `"token":`) {
+		t.Fatalf("token not hashed: %s", out)
+	}
+	hashed := newAutomation(AutomationData{ID: "h", Trigger: Trigger{Type: "webhook", TokenHash: want}})
+	if hashed.d.Trigger.TokenHash != want {
+		t.Fatalf("token hash changed: %q", hashed.d.Trigger.TokenHash)
+	}
+}

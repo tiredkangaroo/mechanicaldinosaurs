@@ -54,7 +54,7 @@ needs; when two are listed, either is enough.
 | `deployments:write` | Create, update, start, stop, restart and delete deployments |
 | `restart_deployment` | Restart a deployment, and nothing else (for CI/image-build workflows) |
 | `automations:read` | List and view automations |
-| `automations:write` | Create, edit, run, enable, disable, clear the history of and delete automations |
+| `automations:write` | Create, edit, run, enable, disable, clear the history of and delete automations (deployment and VM actions also need `deployments:write` / `vms:write`; see [Permissions for actions](#permissions-for-actions)) |
 | `network:read` | View network routes, tunnels and public-route options |
 | `network:write` | Create and remove public routes |
 | `settings:read` | View Kubernetes, Cloudflare and email settings (never secrets) |
@@ -495,7 +495,7 @@ event did not run the automation (cooldown or conditions).
 | `machine.metric` | `machine`, `metric` (`cpu_usage`, `cpu_temp`, `memory_percent`, `storage_percent`), `op`, `threshold`, `for_seconds`, `repeat` | As for `deployment.metric` |
 | `machine.rebooted` | `machine` | Uptime goes down |
 | `vm.status` | `machine`, `vm`, `from` [], `to` [] (`running`, `paused`, `stopped`, `unknown`) | A VM's status changes |
-| `webhook` | (`token` is made for you) | `POST /hooks/automations/{token}/` is called; its JSON body is `event.payload` |
+| `webhook` | `regenerate_token` (optional, `true` to replace the URL) | `POST /hooks/automations/{token}/` is called; its JSON body is `event.payload` |
 | `manual` | | Only when run by hand |
 | `automation.finished` | `automation_id`, `outcome` (empty for any, `succeeded`, `failed`) | Another automation finishes a run |
 
@@ -505,6 +505,14 @@ Deployment metrics: `cpu_percent_of_limit`, `cpu_percent_of_request`,
 left empty match any status. Leave `namespace`,
 `deployment`, `machine` or `vm` empty to watch all of them. Without `repeat` a
 threshold trigger fires once per crossing.
+
+A `webhook` trigger's `token` is made for you and is the secret part of its
+URL. Only its SHA-256 hash is stored, so the token is returned **once**, as
+`trigger.token`, by the `POST /automations/` or `PUT /automations/{id}/` that
+makes it; save it then. It is never returned by `GET` (or any other read), the
+MCP server or the audit log. To get a new URL, `PUT` the automation with
+`"trigger": {"type": "webhook", "regenerate_token": true}`; the old URL stops
+working.
 
 ### Conditions
 
@@ -542,19 +550,40 @@ same for a `vm.status` trigger. Text fields can use `{{ path }}` with the same
 paths as conditions, such as `{{ event.deployment }}`. A failed step stops the
 run.
 
+#### Permissions for actions
+
+The automation engine carries out deployment and VM actions itself, so a key
+that creates, updates, runs (including dry runs) or enables an automation must
+also hold the permissions its actions need; otherwise the request fails with
+`403` and an error listing what is missing:
+
+| Action | Also needs |
+| --- | --- |
+| `deployment.restart` | `deployments:write` or `restart_deployment` |
+| Other `deployment.*` actions | `deployments:write` |
+| `vm.power` | `vms:write` |
+| `automation.toggle` with `operation` `enable` | The permissions of the automation it enables (and of any it enables in turn) |
+| `email`, `slack`, `webhook`, `wait`, `automation.toggle` (`disable`) | Nothing more |
+
+Disabling, clearing the history of and deleting automations need only
+`automations:write`. People signed in to the web console are not limited by
+key permissions.
+
 ### `POST /automations/` — `automations:write`
 
 The automation as above, without `id`, `version`, `runs` or the timestamps.
 `enabled` is optional and `false` by default. Returns `201` with the
-automation. The older format (`trigger` of type `time`, `interval` or
+automation (with `trigger.token` for a webhook trigger, this once). The older format (`trigger` of type `time`, `interval` or
 `machines info refresh`, `condition` and `action`) is still accepted and
 converted.
 
 ### `PUT /automations/{id}/` — `automations:write`
 
-Replaces the definition and keeps the history. Returns the automation.
+Replaces the definition and keeps the history (and the webhook URL, unless
+`trigger.regenerate_token` is set). Returns the automation; `trigger.token` is
+included only when a new webhook token was made.
 
-### `POST /automations/{id}/run/` — `automations:write`
+### `POST /automations/{id}/run/` — `automations:write` (and the actions' permissions)
 
 `{"dry_run": false}`. Runs the actions now, skipping the trigger, conditions
 and cooldown, and returns `202`. With `"dry_run": true` it checks the
@@ -563,7 +592,7 @@ whose steps say what each action would do. Nothing is changed.
 
 ### Other automation actions — `automations:write`
 
-- `POST /automations/{id}/enable/` and `disable/` → the automation
+- `POST /automations/{id}/enable/` (also needs the actions' permissions) and `disable/` → the automation
 - `POST /automations/{id}/clear-error-logs/` → `{"runs": []}` (clears the run history)
 - `DELETE /automations/{id}/` → `204`
 
@@ -713,7 +742,7 @@ Event names are `<area>.<what happened>`. Common ones:
 | `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed` |
 | `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `metrics_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
 | `pod` | `logs_viewed` |
-| `automation` | `list_viewed`, `viewed`, `create_form_viewed`, `edit_form_viewed`, `created`, `updated`, `run`, `dry_run`, `webhook_called`, `enabled`, `disabled`, `deleted`, `history_cleared` |
+| `automation` | `list_viewed`, `viewed`, `create_form_viewed`, `edit_form_viewed`, `created`, `updated`, `run`, `dry_run`, `webhook_called`, `webhook_regenerated`, `enabled`, `disabled`, `deleted`, `history_cleared` |
 | `network` | `viewed`, `data_loaded`, `public_route_created`, `public_route_deleted`, `public_route_options_viewed` |
 | `settings` | `viewed`, `<kubernetes\|cloudflare\|email>.viewed`, `.updated`, `.tested` |
 | `api_key` | `list_viewed`, `viewed`, `created`, `revoked` |

@@ -16,6 +16,7 @@ from kubernetes import client
 
 from .models import (
     APIKey,
+    Automation,
     CloudflareAccountSettings,
     Deployment,
     EmailSettings,
@@ -2576,3 +2577,190 @@ class ProxySessionClaimTokenTests(APITestCase):
             create_vm_session(self.machine, "vm2")
         ProxySession.objects.filter(pk=vm.pk).update(created_at=_tz.now() - _timedelta(seconds=61))
         create_vm_session(self.machine, "vm2")  # the expired one no longer blocks
+
+
+ENGINE_URL = "console.automation_views.automation_engine_url"
+ENGINE_REQUEST = "console.automation_views.requests.request"
+SLACK = {"type": "slack", "conversation_id": "C1", "message": "hi"}
+
+
+def _engine_reply(request, status):
+    request.return_value = SimpleNamespace(status_code=status, text="{}", json=lambda: {})
+
+
+def _stored_automation(automation_id, actions, trigger=None, **extra):
+    from .automation_schema import clean_definition, split_webhook_token
+    data = clean_definition(
+        {"name": automation_id, "trigger": trigger or {"type": "manual"}, "actions": actions},
+        automation_id=automation_id,
+    )
+    token = split_webhook_token(data)
+    Automation.objects.create(automation_id=automation_id, json_data={**data, "enabled": False, "runs": [], **extra})
+    return token
+
+
+@patch(ENGINE_URL, "http://engine")
+@patch(ENGINE_REQUEST)
+class AutomationActionPermissionTests(MCPTestCase):
+    """automations:write alone must not let a key make the engine change deployments or VMs."""
+
+    SET_ENV = {"type": "deployment.set_env", "namespace": "prod", "deployment": "web", "name": "X", "value": "1"}
+    VM_POWER = {"type": "vm.power", "machine": "box", "vm": "vm1", "operation": "stop"}
+    RESTART = {"type": "deployment.restart", "namespace": "prod", "deployment": "web"}
+
+    def body(self, *actions):
+        return {"name": "a", "trigger": {"type": "manual"}, "actions": list(actions)}
+
+    def test_create_needs_the_action_permissions(self, request):
+        _engine_reply(request, 201)
+        url = reverse("api_automations")
+        write_only = _make_key(self.user, ["automations:write"])
+        for action, needed in ((self.SET_ENV, "deployments:write"), (self.VM_POWER, "vms:write"),
+                               (self.RESTART, "deployments:write or restart_deployment")):
+            response = self.call("POST", url, write_only, self.body(SLACK, action))
+            self.assertEqual(response.status_code, 403, response.content)
+            self.assertIn(f"{needed} (for {action['type']})", response.json()["error"])
+            self.assertEqual(self.last_event().outcome, "denied")
+        request.assert_not_called()
+        # version 1 bodies are checked too (they only offer notifications)
+        self.assertEqual(self.call("POST", url, write_only, self.body(SLACK)).status_code, 201)
+
+        both = self.call("POST", url, write_only, self.body(self.SET_ENV, self.VM_POWER))
+        self.assertIn("deployments:write (for deployment.set_env); vms:write (for vm.power)", both.json()["error"])
+
+        allowed = _make_key(self.user, ["automations:write", "deployments:write", "vms:write"])
+        self.assertEqual(self.call("POST", url, allowed, self.body(self.SET_ENV, self.VM_POWER)).status_code, 201)
+        restart_only = _make_key(self.user, ["automations:write", "restart_deployment"])
+        self.assertEqual(self.call("POST", url, restart_only, self.body(self.RESTART)).status_code, 201)
+        self.assertEqual(self.call("POST", url, restart_only, self.body(self.SET_ENV)).status_code, 403)
+
+    def test_update_needs_the_action_permissions(self, request):
+        _engine_reply(request, 200)
+        _stored_automation("a1", [SLACK])
+        url = reverse("api_automation", kwargs={"automation_id": "a1"})
+        response = self.call("PUT", url, _make_key(self.user, ["automations:write"]), self.body(self.SET_ENV))
+        self.assertEqual(response.status_code, 403)
+        request.assert_not_called()
+        allowed = _make_key(self.user, ["automations:write", "deployments:write"])
+        self.assertEqual(self.call("PUT", url, allowed, self.body(self.SET_ENV)).status_code, 200)
+
+    def test_run_and_enable_need_the_action_permissions(self, request):
+        _engine_reply(request, 202)
+        _stored_automation("a1", [self.VM_POWER])
+        write_only = _make_key(self.user, ["automations:write"])
+        run = reverse("api_automation_run", kwargs={"automation_id": "a1"})
+        self.assertEqual(self.call("POST", run, write_only, {}).status_code, 403)
+        self.assertEqual(self.call("POST", run, write_only, {"dry_run": True}).status_code, 403)
+        enable = reverse("api_automation_enable", kwargs={"automation_id": "a1"})
+        self.assertEqual(self.call("POST", enable, write_only).status_code, 403)
+        request.assert_not_called()
+        # disabling only takes power away
+        _engine_reply(request, 200)
+        disable = reverse("api_automation_disable", kwargs={"automation_id": "a1"})
+        self.assertEqual(self.call("POST", disable, write_only).status_code, 200)
+        allowed = _make_key(self.user, ["automations:write", "vms:write"])
+        _engine_reply(request, 202)
+        self.assertEqual(self.call("POST", run, allowed, {}).status_code, 202)
+        _engine_reply(request, 200)
+        self.assertEqual(self.call("POST", enable, allowed).status_code, 200)
+
+    def test_enabling_another_automation_needs_its_permissions(self, request):
+        _engine_reply(request, 201)
+        _stored_automation("stopper", [{"type": "deployment.stop", "namespace": "prod", "deployment": "web"}])
+        toggle = {"type": "automation.toggle", "automation_id": "stopper", "operation": "enable"}
+        write_only = _make_key(self.user, ["automations:write"])
+        response = self.call("POST", reverse("api_automations"), write_only, self.body(toggle))
+        self.assertEqual(response.status_code, 403)
+        self.assertIn("deployment.stop in automation stopper", response.json()["error"])
+        disable = {**toggle, "operation": "disable"}
+        self.assertEqual(self.call("POST", reverse("api_automations"), write_only, self.body(disable)).status_code, 201)
+
+    def test_mcp_tools_are_checked_too(self, request):
+        _engine_reply(request, 201)
+        _stored_automation("a1", [self.SET_ENV])
+        key = _make_key(self.user, ["automations:write"])
+        for name, arguments in (
+            ("create_automation", self.body(self.SET_ENV)),
+            ("update_automation", {"automation_id": "a1", **self.body(self.SET_ENV)}),
+            ("run_automation", {"automation_id": "a1"}),
+            ("enable_automation", {"automation_id": "a1"}),
+        ):
+            result = self.rpc("tools/call", {"name": name, "arguments": arguments}, key=key).json()["result"]
+            self.assertTrue(result["isError"], name)
+            self.assertIn("deployments:write", result["content"][0]["text"])
+        request.assert_not_called()
+
+    def test_signed_in_people_are_not_limited_by_key_permissions(self, request):
+        _engine_reply(request, 201)
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("create_automation"), {"definition": json.dumps(self.body(self.SET_ENV))})
+        self.assertEqual(response.status_code, 302)
+
+
+@patch(ENGINE_URL, "http://engine")
+@patch(ENGINE_REQUEST)
+class AutomationWebhookTokenTests(MCPTestCase):
+
+    def test_token_is_returned_once_and_never_read_back(self, request):
+        _engine_reply(request, 201)
+        key = _make_key(self.user, ["automations:read", "automations:write"])
+        created = self.call("POST", reverse("api_automations"), key, {
+            "name": "hook", "trigger": {"type": "webhook"}, "actions": [SLACK],
+        })
+        self.assertEqual(created.status_code, 201, created.content)
+        token = created.json()["trigger"]["token"]
+        sent = request.call_args.kwargs["json"]
+        self.assertEqual(sent["trigger"], {"type": "webhook", "token_hash": hashlib.sha256(token.encode()).hexdigest()})
+        Automation.objects.create(automation_id=sent["id"], json_data={**sent, "runs": []})
+
+        token_hash = sent["trigger"]["token_hash"]
+        reads = [
+            self.call("GET", reverse("api_automations"), key).content.decode(),
+            self.call("GET", reverse("api_automation", kwargs={"automation_id": sent["id"]}), key).content.decode(),
+            json.dumps(self.rpc("tools/call", {"name": "list_automations", "arguments": {}}, key=key).json()),
+            json.dumps(self.rpc("tools/call", {"name": "get_automation", "arguments": {"automation_id": sent["id"]}}, key=key).json()),
+        ]
+        for body in reads:
+            self.assertIn(sent["id"], body)
+            self.assertNotIn(token, body)
+            self.assertNotIn(token_hash, body)
+        everything = str(list(AuditLog.objects.values()))
+        self.assertNotIn(token, everything)
+        self.assertNotIn(token_hash, everything)
+
+        # an update keeps the URL and does not show it again; regenerate_token makes a new one
+        _engine_reply(request, 200)
+        url = reverse("api_automation", kwargs={"automation_id": sent["id"]})
+        same = self.call("PUT", url, key, {"name": "hook", "trigger": {"type": "webhook"}, "actions": [SLACK]})
+        self.assertNotIn("token", same.json()["trigger"])
+        self.assertEqual(request.call_args.kwargs["json"]["trigger"]["token_hash"], token_hash)
+        new = self.call("PUT", url, key, {"name": "hook", "trigger": {"type": "webhook", "regenerate_token": True}, "actions": [SLACK]})
+        new_token = new.json()["trigger"]["token"]
+        self.assertNotEqual(new_token, token)
+        self.assertEqual(request.call_args.kwargs["json"]["trigger"]["token_hash"], hashlib.sha256(new_token.encode()).hexdigest())
+
+    def test_migrated_plaintext_tokens_keep_working(self, request):
+        from importlib import import_module
+        from django.apps import apps
+        _engine_reply(request, 202)
+        _stored_automation("hook", [SLACK], trigger={"type": "webhook"})
+        legacy = Automation.objects.get(automation_id="hook")
+        legacy.json_data = {**legacy.json_data, "trigger": {"type": "webhook", "token": "old-plaintext-token"}}
+        legacy.save()
+        # even before migrating, reads never show the token
+        key = _make_key(self.user, ["automations:read"])
+        self.assertNotIn("old-plaintext-token", self.call("GET", reverse("api_automations"), key).content.decode())
+
+        import_module("console.migrations.0027_hash_automation_webhook_tokens").hash_webhook_tokens(apps, None)
+        trigger = Automation.objects.get(automation_id="hook").json_data["trigger"]
+        self.assertEqual(trigger, {"type": "webhook", "token_hash": hashlib.sha256(b"old-plaintext-token").hexdigest()})
+
+        fired = self.client.post(reverse("automation_webhook", args=["old-plaintext-token"]), data="{}", content_type="application/json")
+        self.assertEqual(fired.status_code, 202)
+        self.assertEqual(request.call_args.args[1], "http://engine/api/automations/hook/webhook")
+        request.reset_mock()
+        wrong = self.client.post(reverse("automation_webhook", args=["old-plaintext-tokeN"]))
+        self.assertEqual(wrong.status_code, 404)
+        # the hash itself is not a valid token either
+        self.assertEqual(self.client.post(reverse("automation_webhook", args=[trigger["token_hash"]])).status_code, 404)
+        request.assert_not_called()
