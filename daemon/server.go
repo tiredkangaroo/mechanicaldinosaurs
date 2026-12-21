@@ -2,9 +2,7 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -221,29 +219,23 @@ func registerVMRoutes(api *echo.Group) {
 		}
 
 		fn := filepath.Join(MECHANICAL_DINOSAURS_DATA, "boot_files", isoName)
-		file, err := os.OpenFile(fn, os.O_CREATE|os.O_WRONLY, 0644)
+		resp, err := isoDownloadClient.Get(downloadURL)
 		if err != nil {
-			return nil, fmt.Errorf("opening file: %v", err)
-		}
-		defer file.Close()
-
-		resp, err := http.Get(downloadURL)
-		if err != nil {
-			os.Remove(fn)
 			return nil, fmt.Errorf("downloading ISO: %v", err)
 		}
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			resp.Body.Close()
+			return nil, fmt.Errorf("downloading ISO: unexpected status %s", resp.Status)
+		}
 
-		go func(resp *http.Response) {
-			defer resp.Body.Close()
-			// copy the downloaded content to the file
-			_, err = io.Copy(file, resp.Body)
-			if err != nil {
-				slog.Error("error copying ISO", "error", err)
-				os.Remove(fn)
-			} else {
-				slog.Info("iso download complete", "file", isoName)
-			}
-		}(resp)
+		tmp, err := createISOTempFile(fn)
+		if err != nil {
+			resp.Body.Close()
+			return nil, fmt.Errorf("creating file: %v", err)
+		}
+
+		// the copy outlives this request, so the goroutine owns the response body and the file
+		go saveISO(resp.Body, tmp, fn)
 
 		return nil, nil
 	})
