@@ -78,8 +78,9 @@ var fetchDeployments = func() (map[string]DeploymentState, error) {
 }
 
 // runConsoleAction asks the console to run (or, with dryRun, describe) a deployment or
-// VM action. The console fills in targets left empty from the event.
-var runConsoleAction = func(a *AutomationData, action Action, event map[string]any, dryRun bool) (string, error) {
+// VM action. The console fills in targets left empty from the event, and refuses actions
+// for automations that were deleted, or disabled unless the run was started by hand.
+var runConsoleAction = func(a *AutomationData, action Action, event map[string]any, dryRun, manual bool) (string, error) {
 	var resp struct {
 		Message string `json:"message"`
 	}
@@ -89,6 +90,7 @@ var runConsoleAction = func(a *AutomationData, action Action, event map[string]a
 		"action":          action,
 		"event":           event,
 		"dry_run":         dryRun,
+		"manual":          manual,
 	}, &resp)
 	return resp.Message, err
 }

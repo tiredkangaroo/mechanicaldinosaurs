@@ -300,6 +300,37 @@ class EngineEndpointTests(TestCase):
         self.assertEqual((response.status_code, response.json()), (404, {"error": "Deployment not found."}))
         self.assertTrue(run.call_args.kwargs["dry_run"])
 
+    def post_action(self, **body):
+        return self.client.post(
+            reverse("automation_engine_action"), data=json.dumps({"action": {"type": "deployment.restart"}, **body}),
+            content_type="application/json", HTTP_AUTHORIZATION="Bearer engine-secret",
+        )
+
+    @patch("console.automation_views.run_action", return_value="Restarted prod/web")
+    def test_actions_run_for_enabled_automations(self, run):
+        Automation.objects.create(automation_id="a1", json_data={"id": "a1", "enabled": True})
+        response = self.post_action(automation_id="a1")
+        self.assertEqual((response.status_code, response.json()), (200, {"message": "Restarted prod/web"}))
+        self.assertEqual(run.call_args.kwargs["automation_id"], "a1")
+
+    @patch("console.automation_views.run_action", return_value="ok")
+    def test_actions_refused_for_deleted_automations(self, run):
+        for body in ({"automation_id": "gone"}, {"automation_id": "gone", "manual": True}, {}):
+            response = self.post_action(**body)
+            self.assertEqual((response.status_code, response.json()), (409, {"error": "the automation was deleted"}))
+        run.assert_not_called()
+
+    @patch("console.automation_views.run_action", return_value="ok")
+    def test_triggered_actions_refused_for_disabled_automations(self, run):
+        Automation.objects.create(automation_id="a1", json_data={"id": "a1", "enabled": False})
+        response = self.post_action(automation_id="a1")
+        self.assertEqual((response.status_code, response.json()), (409, {"error": "the automation is disabled"}))
+        run.assert_not_called()
+        # Run now still works for a disabled automation, and dry runs are always allowed
+        self.assertEqual(self.post_action(automation_id="a1", manual=True).status_code, 200)
+        self.assertEqual(self.post_action(automation_id="gone", dry_run=True).status_code, 200)
+        self.assertEqual(run.call_count, 2)
+
 
 @patch(ENGINE, "http://engine")
 @patch(SECRET, "engine-secret")
