@@ -29,6 +29,11 @@ DEBUG = environ.get('DEBUG', 'False').lower() == 'true'
 
 PROXY_HOSTPORT = environ.get("PROXY_HOSTPORT")
 
+# How long (seconds) a new shell or VM display session can be claimed through the
+# proxy. Unclaimed sessions older than this are refused by the proxy and cleaned up.
+# The proxy reads the same PROXY_SESSION_CLAIM_SECONDS variable, so keep them equal.
+PROXY_SESSION_CLAIM_SECONDS = int(environ.get("PROXY_SESSION_CLAIM_SECONDS", "60"))
+
 # How many OAuth apps may register themselves (open dynamic client
 # registration for the MCP server). Registration is refused at this count;
 # delete unused apps in the Django admin to make room.

@@ -2501,3 +2501,78 @@ class AdminTimezoneTests(TestCase):
         middleware(factory.get(reverse("admin:index")))
         self.assertEqual(seen, ["UTC", "Asia/Tokyo"])
         self.assertEqual(dj_timezone.get_current_timezone_name(), "UTC")
+
+
+from datetime import timedelta as _timedelta  # noqa: E402
+
+from django.test import override_settings  # noqa: E402
+from django.utils import timezone as _tz  # noqa: E402
+
+from .models import ProxySession  # noqa: E402
+
+
+@override_settings(PROXY_HOSTPORT="proxy.example:7000", PROXY_SESSION_CLAIM_SECONDS=60)
+class ProxySessionClaimTokenTests(APITestCase):
+    """Shell sessions can only be claimed through the proxy with their one-time token."""
+
+    def setUp(self):
+        super().setUp()
+        self.machine = Machine.objects.create(name="box", hostport="10.0.0.2:8000", secret_key="daemon-secret")
+
+    def test_shell_page_holds_a_token_whose_hash_is_stored(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("shell", kwargs={"machine_name": "box"}))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response["Cache-Control"])
+        session = ProxySession.objects.get()
+        url = response.context["websocket_url"]
+        self.assertTrue(url.startswith("ws://proxy.example:7000/?token="))
+        token = url.split("token=", 1)[1]
+        self.assertGreaterEqual(len(token), 40)
+        self.assertEqual(session.claim_token_hash, hashlib.sha256(token.encode()).hexdigest())
+        self.assertNotIn(token, str(session.__dict__))
+
+    def test_each_shell_session_gets_its_own_token(self):
+        first = ProxySession.new_claim_token()
+        second = ProxySession.new_claim_token()
+        self.assertNotEqual(first, second)
+
+    def test_api_returns_the_token_once_and_never_lists_it(self):
+        key = _make_key(self.user, ["shell"])
+        url = reverse("api_machine_shell_sessions", kwargs={"machine_name": "box"})
+        created = self.call("POST", url, key, {}).json()
+        token = created["claim_token"]
+        self.assertEqual(created["websocket_url"], f"ws://proxy.example:7000/?token={token}")
+        self.assertEqual(created["claim_within_seconds"], 60)
+        self.assertEqual(
+            ProxySession.objects.get(session_id=created["session_id"]).claim_token_hash,
+            hashlib.sha256(token.encode()).hexdigest(),
+        )
+        listing = self.call("GET", url, key)
+        self.assertNotIn(token, listing.content.decode())
+        self.assertNotIn(token, str(self.last_event().metadata))
+        self.assertNotIn(token, str(AuditLog.objects.filter(action__contains="shell").values()))
+
+    def test_expired_unclaimed_sessions_are_cleaned_up_but_claimed_ones_stay(self):
+        old = _tz.now() - _timedelta(seconds=61)
+        stale = ProxySession.objects.create(session_id="stale", machine=self.machine, proxy_url="x", initial_req_is_http=True)
+        live = ProxySession.objects.create(session_id="live", machine=self.machine, proxy_url="x", initial_req_is_http=True, claimed=True)
+        ProxySession.objects.filter(pk__in=[stale.pk, live.pk]).update(created_at=old)
+        self.client.force_login(self.user)
+        self.client.get(reverse("shell", kwargs={"machine_name": "box"}))
+        remaining = set(ProxySession.objects.values_list("session_id", flat=True))
+        self.assertNotIn("stale", remaining)
+        self.assertIn("live", remaining)
+
+    def test_pending_shell_does_not_block_vm_sessions_but_a_live_vm_session_does(self):
+        from .ops import OperationError
+        from .shell_views import create_shell_session
+        from .vm_views import create_vm_session
+
+        create_shell_session(self.machine)
+        vm = create_vm_session(self.machine, "vm1")
+        self.assertEqual(vm.claim_token_hash, "")
+        with self.assertRaises(OperationError):
+            create_vm_session(self.machine, "vm2")
+        ProxySession.objects.filter(pk=vm.pk).update(created_at=_tz.now() - _timedelta(seconds=61))
+        create_vm_session(self.machine, "vm2")  # the expired one no longer blocks

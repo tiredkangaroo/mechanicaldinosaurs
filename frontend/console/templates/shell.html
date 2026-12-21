@@ -47,6 +47,7 @@
       </div>
     </div>
     <div id="terminal-container"></div>
+    {{ websocket_url|json_script:"websocket-url" }}
 
     <script>
       const term = new Terminal({
@@ -58,7 +59,7 @@
       term.open(document.getElementById("terminal-container"));
       fitAddon.fit();
 
-      const socket = new WebSocket("ws://{{ proxy_hostport }}");
+      const socket = new WebSocket(JSON.parse(document.getElementById("websocket-url").textContent));
 
       socket.onerror = (event) => {
         console.error("WebSocket error:", event);

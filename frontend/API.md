@@ -227,9 +227,10 @@ instead of shutting down cleanly. Returns
 ### VM remote sessions
 
 A session lets a client connect to the VM's display through the console's
-proxy. Create one, then connect to `proxy_hostport`: the proxy hands the
-connection to the oldest unclaimed session. Only one unclaimed session can
-exist at a time.
+proxy. Create one, then connect a VNC/SPICE client to `proxy_hostport` within
+`claim_within_seconds` (60 by default, `PROXY_SESSION_CLAIM_SECONDS`): the proxy
+hands the first raw TCP connection to the unclaimed VM session. Only one
+unclaimed VM session can exist at a time, and one nobody claims in time expires.
 
 - `GET /machines/{machine}/vms/{vm}/sessions/` — `vms:read` — `{"sessions": [ … ]}`
 - `POST /machines/{machine}/vms/{vm}/sessions/` — `vms:write` — `201`, or `409`
@@ -244,7 +245,8 @@ A session object:
  "created_at": "2026-12-12T09:30:00+00:00", "proxy_hostport": "proxy.example:7000"}
 ```
 
-(`proxy_hostport` is only included when the session is created.)
+(`proxy_hostport` and `claim_within_seconds` are only included when the session
+is created.)
 
 ## Shell sessions
 
@@ -252,8 +254,11 @@ The same flow, for a shell on the machine itself. Needs the console proxy to be
 enabled (`503` otherwise). All need the `shell` permission.
 
 - `GET /machines/{machine}/shell-sessions/` — `{"sessions": [ … ]}`
-- `POST /machines/{machine}/shell-sessions/` — `201` with the session and
-  `proxy_hostport`; connect with a WebSocket to `ws://{proxy_hostport}`
+- `POST /machines/{machine}/shell-sessions/` — `201` with the session,
+  `proxy_hostport`, `claim_token`, `websocket_url` and `claim_within_seconds`.
+  Connect a WebSocket to `websocket_url` (`ws://{proxy_hostport}/?token={claim_token}`)
+  within `claim_within_seconds`. The token is shown only in this response, and
+  the proxy gives the shell only to a connection that presents it.
 - `DELETE /machines/{machine}/shell-sessions/{session_id}/` — `204`
 
 ## Deployments
