@@ -6,6 +6,7 @@ order. The automation engine (automation-engine/model.go) runs this same format;
 the two in step.
 """
 
+import hashlib
 import re
 import secrets
 from datetime import datetime, timezone as dt_timezone
@@ -228,6 +229,42 @@ def _quantity(value, label):
     return str(value).strip()
 
 
+# --- webhook tokens -------------------------------------------------------------
+#
+# A webhook trigger's token is the secret part of its public URL. Only its SHA-256
+# hash is stored ("token_hash"); the token itself is shown once, when it is made.
+
+def webhook_token_hash(token):
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def stored_token_hash(trigger):
+    """The token hash of a stored webhook trigger (hashing a legacy plaintext token)."""
+    trigger = trigger or {}
+    if trigger.get("token_hash"):
+        return str(trigger["token_hash"])
+    if trigger.get("token"):
+        return webhook_token_hash(trigger["token"])
+    return ""
+
+
+def split_webhook_token(cleaned):
+    """Remove a newly made plaintext token from a cleaned definition; returns it (or None)."""
+    trigger = cleaned.get("trigger") or {}
+    return trigger.pop("token", None)
+
+
+def public_automation(automation):
+    """An automation without its webhook token or token hash (for every read)."""
+    if not isinstance(automation, dict):
+        return automation
+    trigger = automation.get("trigger")
+    if not isinstance(trigger, dict) or not ({"token", "token_hash"} & set(trigger)):
+        return automation
+    trigger = {k: v for k, v in trigger.items() if k not in ("token", "token_hash")}
+    return {**automation, "trigger": trigger}
+
+
 # --- triggers -----------------------------------------------------------------
 
 def _clean_trigger(trigger, existing=None):
@@ -275,8 +312,14 @@ def _clean_trigger(trigger, existing=None):
     if kind in ("deployment.metric", "machine.metric", "deployment.health", "machine.connectivity"):
         out["for_seconds"] = _number(trigger, "for_seconds", default=0, minimum=0, maximum=24 * 3600, label="trigger.for_seconds")
     if kind == "webhook":
-        token = (existing or {}).get("token") if (existing or {}).get("type") == "webhook" else None
-        out["token"] = token or secrets.token_urlsafe(24)
+        previous = existing if (existing or {}).get("type") == "webhook" else {}
+        token_hash = stored_token_hash(previous)
+        if trigger.get("regenerate_token") or not token_hash:
+            # The plaintext token is returned to the caller once (under "token") and
+            # must be removed before the automation is stored; see split_webhook_token.
+            out["token"] = secrets.token_urlsafe(24)
+            token_hash = webhook_token_hash(out["token"])
+        out["token_hash"] = token_hash
     if kind == "automation.finished":
         out["automation_id"] = _text(trigger, "automation_id", required=True, max_length=36, label="trigger.automation_id")
         out["outcome"] = _choice(trigger, "outcome", ["", "succeeded", "failed"], default="", label="trigger.outcome")
@@ -421,7 +464,8 @@ def _clean_action(action, i, trigger, automation_id):
 def clean_definition(data, *, automation_id, existing=None, known_ids=()):
     """Validate a definition and return it in the stored shape (without history).
 
-    ``existing`` is the stored automation when editing (it keeps the webhook token);
+    ``existing`` is the stored automation when editing (it keeps the webhook token hash;
+    a newly made token is returned under trigger.token, see split_webhook_token);
     ``known_ids`` are the IDs of other automations, for chaining.
     """
     if not isinstance(data, dict):

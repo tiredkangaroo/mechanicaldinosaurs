@@ -95,6 +95,7 @@ urlpatterns = [
     path('automations/<str:automation_id>/enable/', automation_views.enable_automation, name='enable_automation'),
     path('automations/<str:automation_id>/disable/', automation_views.disable_automation, name='disable_automation'),
     path('automations/<str:automation_id>/delete/', automation_views.delete_automation, name='delete_automation'),
+    path('automations/<str:automation_id>/regenerate-webhook/', automation_views.regenerate_automation_webhook, name='regenerate_automation_webhook'),
     path('automations/<str:automation_id>/clear-error-logs', automation_views.clear_automation_error_logs, name='clear_automation_error_logs'),
     path('hooks/automations/<str:token>/', automation_views.automation_webhook, name='automation_webhook'),
     path('internal/automations/state/', automation_views.engine_state, name='automation_engine_state'),

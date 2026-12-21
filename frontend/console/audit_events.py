@@ -188,6 +188,7 @@ EVENTS = {
     "enable_automation": Event("automation.enabled", "Enabled automation {automation_id}", *AUTOMATION),
     "disable_automation": Event("automation.disabled", "Disabled automation {automation_id}", *AUTOMATION),
     "delete_automation": Event("automation.deleted", "Deleted automation {automation_id}", *AUTOMATION),
+    "regenerate_automation_webhook": Event("automation.webhook_regenerated", "Regenerated the webhook URL of automation {automation_id}", *AUTOMATION),
     "clear_automation_error_logs": Event("automation.history_cleared", "Cleared the run history of automation {automation_id}", *AUTOMATION),
 
     # --- Network -----------------------------------------------------------

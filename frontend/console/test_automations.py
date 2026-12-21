@@ -34,8 +34,17 @@ def definition(**overrides):
 
 def stored(automation_id="a1", **overrides):
     data = clean_definition(definition(**overrides), automation_id=automation_id)
+    automation_schema.split_webhook_token(data)  # only the hash is stored
     data.update({"enabled": True, "runs": []})
     return data
+
+
+def stored_webhook(automation_id="a1", token="hook-token-0123456789abcdef", **overrides):
+    """A stored webhook automation, and the token for its URL."""
+    data = stored(automation_id, trigger={"type": "webhook"},
+                  actions=[{"type": "slack", "conversation_id": "C1", "message": "x"}], **overrides)
+    data["trigger"]["token_hash"] = automation_schema.webhook_token_hash(token)
+    return data, token
 
 
 class SchemaTests(TestCase):
@@ -83,12 +92,21 @@ class SchemaTests(TestCase):
 
     def test_webhook_token_is_generated_once_and_kept(self):
         first = clean_definition(definition(trigger={"type": "webhook"}, actions=[{"type": "slack", "conversation_id": "C1", "message": "hi"}]), automation_id="x")
-        token = first["trigger"]["token"]
+        token = automation_schema.split_webhook_token(first)
         self.assertGreater(len(token), 20)
-        again = clean_definition(definition(trigger={"type": "webhook", "token": "forged"}, actions=first["actions"]), automation_id="x", existing=first)
-        self.assertEqual(again["trigger"]["token"], token)
-        fresh = clean_definition(definition(trigger={"type": "webhook", "token": "forged"}, actions=first["actions"]), automation_id="y")
+        self.assertEqual(first["trigger"], {"type": "webhook", "token_hash": automation_schema.webhook_token_hash(token)})
+        forged = {"type": "webhook", "token": "forged", "token_hash": automation_schema.webhook_token_hash("forged")}
+        again = clean_definition(definition(trigger=forged, actions=first["actions"]), automation_id="x", existing=first)
+        self.assertEqual(again["trigger"], first["trigger"])  # no new token
+        fresh = clean_definition(definition(trigger=forged, actions=first["actions"]), automation_id="y")
         self.assertNotEqual(fresh["trigger"]["token"], "forged")
+        self.assertNotEqual(fresh["trigger"]["token_hash"], forged["token_hash"])
+        regenerated = clean_definition(definition(trigger={"type": "webhook", "regenerate_token": True}, actions=first["actions"]), automation_id="x", existing=first)
+        self.assertNotEqual(regenerated["trigger"]["token_hash"], first["trigger"]["token_hash"])
+        self.assertEqual(regenerated["trigger"]["token_hash"], automation_schema.webhook_token_hash(regenerated["trigger"]["token"]))
+        # a plaintext token stored before tokens were hashed keeps its hash
+        legacy = clean_definition(definition(trigger={"type": "webhook"}, actions=first["actions"]), automation_id="x", existing={"trigger": {"type": "webhook", "token": "old"}})
+        self.assertEqual(legacy["trigger"], {"type": "webhook", "token_hash": automation_schema.webhook_token_hash("old")})
 
     def test_cron_aliases_and_ranges(self):
         self.assertEqual(automation_schema.validate_cron("@Daily"), "@daily")
@@ -371,7 +389,7 @@ class AutomationViewTests(TestCase):
 
     @patch("console.automation_views.requests.request")
     def test_edit_keeps_webhook_token(self, request):
-        data = stored(trigger={"type": "webhook"}, actions=[{"type": "slack", "conversation_id": "C1", "message": "x"}])
+        data, token = stored_webhook()
         Automation.objects.create(automation_id="a1", json_data=data)
         self.engine(request, 200, data)
         edited = definition(trigger={"type": "webhook"}, actions=data["actions"], name="Renamed")
@@ -379,8 +397,12 @@ class AutomationViewTests(TestCase):
         self.assertEqual(response.status_code, 302)
         method, url = request.call_args.args
         self.assertEqual((method, url), ("PUT", "http://engine/api/automations/a1"))
-        self.assertEqual(request.call_args.kwargs["json"]["trigger"]["token"], data["trigger"]["token"])
+        self.assertEqual(request.call_args.kwargs["json"]["trigger"], {"type": "webhook", "token_hash": data["trigger"]["token_hash"]})
         self.assertEqual(request.call_args.kwargs["json"]["name"], "Renamed")
+        # the URL was made before, so it is not shown again
+        detail = self.client.get(response["Location"])
+        self.assertNotContains(detail, token)
+        self.assertContains(detail, "Regenerate URL")
 
     def test_detail_and_overview(self):
         data = stored()
@@ -428,11 +450,11 @@ class AutomationViewTests(TestCase):
 
     @patch("console.automation_views.requests.request")
     def test_webhook(self, request):
-        data = stored(trigger={"type": "webhook"}, actions=[{"type": "slack", "conversation_id": "C1", "message": "x"}])
+        data, token = stored_webhook()
         Automation.objects.create(automation_id="a1", json_data=data)
         self.client.logout()
         self.engine(request, 202)
-        url = reverse("automation_webhook", args=[data["trigger"]["token"]])
+        url = reverse("automation_webhook", args=[token])
         response = self.client.post(url, data='{"ref": "main"}', content_type="application/json")
         self.assertEqual(response.status_code, 202)
         self.assertEqual(request.call_args.kwargs["json"], {"payload": {"ref": "main"}})
@@ -441,7 +463,35 @@ class AutomationViewTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 405)
         entry = AuditLog.objects.filter(action="automation.webhook_called").order_by("id").first()
         self.assertEqual(entry.target_id, "a1")
-        self.assertNotIn(data["trigger"]["token"], json.dumps(entry.metadata) + entry.description)
+        self.assertNotIn(token, json.dumps(entry.metadata) + entry.description)
+
+    @patch("console.automation_views.requests.request")
+    def test_webhook_url_is_shown_once_and_can_be_regenerated(self, request):
+        self.engine(request, 201)
+        created = definition(trigger={"type": "webhook"}, actions=[{"type": "slack", "conversation_id": "C1", "message": "x"}])
+        response = self.client.post(reverse("create_automation"), {"definition": json.dumps(created)})
+        sent = request.call_args.kwargs["json"]
+        self.assertNotIn("token", sent["trigger"])
+        Automation.objects.create(automation_id=sent["id"], json_data={**sent, "runs": []})
+        first = self.client.get(response["Location"])
+        url = first.context["webhook_url"]
+        self.assertIn("/hooks/automations/", url)
+        token = url.rstrip("/").rsplit("/", 1)[1]
+        self.assertEqual(sent["trigger"]["token_hash"], automation_schema.webhook_token_hash(token))
+        self.assertContains(first, "shown only this once")
+        second = self.client.get(response["Location"])
+        self.assertIsNone(second.context["webhook_url"])
+        self.assertNotContains(second, token)
+        # regenerate: a new hash goes to the engine and the new URL is shown once
+        self.engine(request, 200)
+        regen = self.client.post(reverse("regenerate_automation_webhook", args=[sent["id"]]))
+        self.assertEqual(regen.status_code, 302)
+        new_hash = request.call_args.kwargs["json"]["trigger"]["token_hash"]
+        self.assertNotEqual(new_hash, sent["trigger"]["token_hash"])
+        Automation.objects.filter(automation_id=sent["id"]).update(json_data={**sent, "trigger": {"type": "webhook", "token_hash": new_hash}})
+        new_url = self.client.get(regen["Location"]).context["webhook_url"]
+        self.assertEqual(automation_schema.webhook_token_hash(new_url.rstrip("/").rsplit("/", 1)[1]), new_hash)
+        self.assertEqual(AuditLog.objects.filter(action="automation.webhook_regenerated").count(), 1)
 
 
 @patch(ENGINE, "http://engine")

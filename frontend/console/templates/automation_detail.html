@@ -61,9 +61,17 @@
             <dt>Last run</dt>
             <dd>{% if automation.last_run %}{{ automation.last_run|human_readable_datetime }}{% else %}Never{% endif %}</dd>
             {% if automation.last_skip %}<dt>Last skipped</dt><dd>{{ automation.last_skip }}</dd>{% endif %}
-            {% if webhook_url %}
+            {% if is_webhook %}
             <dt>Webhook URL</dt>
-            <dd><code>{{ webhook_url }}</code><br /><small class="list-row-meta">Keep it secret: anyone with it can run this automation. POST JSON or text; it is <code>{% templatetag openvariable %} event.payload {% templatetag closevariable %}</code>.</small></dd>
+            {% if webhook_url %}
+            <dd><code>{{ webhook_url }}</code><br /><small class="list-row-meta">Copy it now: it is shown only this once. Keep it secret: anyone with it can run this automation. POST JSON or text; it is <code>{% templatetag openvariable %} event.payload {% templatetag closevariable %}</code>.</small></dd>
+            {% else %}
+            <dd><small class="list-row-meta">Hidden: it was shown once, when it was made. Regenerate it to get a new one (the old URL stops working).</small>
+              <form method="POST" action="{% url 'regenerate_automation_webhook' automation.id %}" style="margin-top: 6px"
+                onsubmit="return confirm('Make a new webhook URL? The current one stops working.')">
+                {% csrf_token %}<button type="submit" class="button-secondary">Regenerate URL</button>
+              </form></dd>
+            {% endif %}
             {% endif %}
           </dl>
           <div class="form-actions" style="margin-top: 14px">

@@ -451,19 +451,23 @@ def automations_create(request):
     else:
         data = body_fields(data, AUTOMATION_DEFINITION_FIELDS + ("enabled",), required=("name", "trigger", "actions"))
     definition = {k: v for k, v in data.items() if k != "enabled"}
-    automation = create_automation_record(definition, enabled=bool(data.get("enabled")))
+    automation = create_automation_record(
+        definition, enabled=bool(data.get("enabled")), permissions=request.api_key.permissions,
+    )
     audit.annotate(request, context={"automation_id": automation["id"]})
     return respond(automation, status=201)
 
 
 def automation_update(request, automation_id):
     data = body_fields(request.api_data, AUTOMATION_DEFINITION_FIELDS, required=("name", "trigger", "actions"))
-    return respond(update_automation_record(automation_id, data))
+    return respond(update_automation_record(automation_id, data, permissions=request.api_key.permissions))
 
 
 def automation_run(request, automation_id):
     data = body_fields(request.api_data, ("dry_run",))
-    result = run_automation(automation_id, dry_run=bool(data.get("dry_run")))
+    result = run_automation(
+        automation_id, dry_run=bool(data.get("dry_run")), permissions=request.api_key.permissions,
+    )
     if data.get("dry_run"):
         return respond(result)
     return respond({"id": automation_id, "status": "started"}, status=202)
@@ -481,7 +485,7 @@ def automation_delete(request, automation_id):
 def _automation_state(enabled):
     def handler(request, automation_id):
         body_fields(request.api_data, ())
-        set_automation_enabled(automation_id, enabled)
+        set_automation_enabled(automation_id, enabled, permissions=request.api_key.permissions)
         return respond({"id": automation_id, "enabled": enabled})
     return handler
 
