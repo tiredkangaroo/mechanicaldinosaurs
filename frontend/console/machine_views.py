@@ -231,6 +231,9 @@ def machine_detail_data(request, machine_name):
     }
     return JsonResponse({
         "status": render_to_string("partials/machine_status.html", context, request=request),
+        "daemon_version": render_to_string(
+            "partials/machine_daemon_version.html", context, request=request
+        ),
         "info": render_to_string("partials/machine_info.html", context, request=request),
         "vms": render_to_string("partials/machine_vms.html", context, request=request),
         "sessions": render_to_string("partials/machine_sessions.html", context, request=request),

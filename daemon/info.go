@@ -17,7 +17,7 @@ import (
 )
 
 func GetServerInfo() (*server.Info, error) {
-	info := &server.Info{}
+	info := &server.Info{Version: version}
 
 	// host info stuff
 	hostInfo, err := host.Info()

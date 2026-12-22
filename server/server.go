@@ -11,6 +11,8 @@ import (
 )
 
 type Info struct {
+	Version string `json:"version"` // short hash of the commit the daemon was built from, empty if unknown
+
 	// host info
 	OS        string `json:"os"`
 	OSRelease string `json:"os_release"`
@@ -39,6 +41,7 @@ type Info struct {
 
 func (i Info) Map() map[string]any {
 	return map[string]any{
+		"version":          i.Version,
 		"os":               i.OS,
 		"os_release":       i.OSRelease,
 		"hostname":         i.Hostname,

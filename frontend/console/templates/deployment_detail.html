@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ deployment.name }} · {{ deployment.namespace }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-4" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
     <style>
     code {
@@ -843,5 +843,6 @@
         window.setTimeout(() => window.location.replace(pageUrl.toString()), 2000);
       }
     </script>
+    {% include "_console_footer.html" %}
   </body>
 </html>

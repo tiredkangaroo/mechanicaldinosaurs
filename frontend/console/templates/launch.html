@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Quick launch · Mechanical Dinosaurs</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-3" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-4" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
     <script src="{% static 'launch.js' %}?v=20261222-2" defer></script>
   </head>
@@ -79,5 +79,6 @@
         <div class="form-actions"><button type="submit">Launch</button></div>
       </form>
     </main>
+    {% include "_console_footer.html" %}
   </body>
 </html>

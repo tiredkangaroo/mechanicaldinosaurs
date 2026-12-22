@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ vm.config.name }} · {{ machine.name }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-2" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-4" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
     <script src="{% static 'vm-files.js' %}?v=20261222-1" defer></script>
     {% if vm.launched %}<script src="{% static 'vm-launch.js' %}?v=20261222-1" defer></script>{% endif %}
@@ -215,5 +215,6 @@
       </form>
     </dialog>
     {% endif %}
+    {% include "_console_footer.html" %}
   </body>
 </html>

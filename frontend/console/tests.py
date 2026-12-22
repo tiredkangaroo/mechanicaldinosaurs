@@ -1021,6 +1021,7 @@ class AsyncConsolePageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'data-fragment="info"')
         self.assertContains(response, "Loading system information")
+        self.assertContains(response, "console v. ")
         machine_request.assert_not_called()
 
     @patch("console.machine_views.get_cloudflare_credentials", return_value={})
@@ -1050,6 +1051,7 @@ class AsyncConsolePageTests(TestCase):
         def get_machine_data(url, **kwargs):
             if url.endswith("/api/info"):
                 return FakeResponse({
+                    "version": "abc1234",
                     "cpu": "Example CPU",
                     "cpu_num": 4,
                     "cpu_usage": 10,
@@ -1074,6 +1076,7 @@ class AsyncConsolePageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         fragments = response.json()
         self.assertIn("Example CPU", fragments["info"])
+        self.assertIn("daemon v. abc1234", fragments["daemon_version"])
         self.assertIn("Virtualization is not available", fragments["vms"])
         self.assertIn("No active shell sessions", fragments["sessions"])
         self.assertIn("Cloudflare is not configured", fragments["account_tunnels"])

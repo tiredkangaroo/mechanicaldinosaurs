@@ -85,7 +85,7 @@ func main() {
 	registerVMRoutes(api)
 	registerTunnelRoutes(api)
 
-	slog.Info("starting server", "port", PORT)
+	slog.Info("starting server", "port", PORT, "version", version)
 	if err := e.Start(":" + PORT); err != nil {
 		slog.Error("server error", "error", err)
 	}

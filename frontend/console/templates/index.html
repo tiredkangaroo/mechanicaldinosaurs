@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mechanical Dinosaurs</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-2" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-4" />
     <link rel="icon" type="image/x-icon" href="{% static 'favicon.png' %}">
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
@@ -151,5 +151,6 @@
       <div class="theme-dialog-footer"><button class="button button-subtle" id="delete-theme" type="button" hidden>Delete theme</button><button class="button button-primary" type="button" data-close-themes>Done</button></div>
       <p class="theme-feedback" id="theme-feedback" role="status" aria-live="polite"></p>
     </dialog>
+    {% include "_console_footer.html" %}
   </body>
 </html>

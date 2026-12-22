@@ -5,7 +5,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ machine.name }} · Machine</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-4" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
   </head>
@@ -16,7 +16,7 @@
       <header class="detail-hero">
         <div class="detail-identity">
           <img src="{% static 'server.png' %}" alt="" />
-          <div><h1>{{ machine.name }}</h1><p>{{ machine.hostport }}</p></div>
+          <div><h1>{{ machine.name }}</h1><p>{{ machine.hostport }}</p><p data-fragment="daemon_version"></p></div>
         </div>
         <div class="action-row">
           <span data-fragment="status" class="status-placeholder"><span class="skeleton skeleton-pill" aria-label="Loading machine status"></span></span>
@@ -75,5 +75,6 @@
       </section>
       {% include "partials/automations_panel.html" %}
     </main>
+    {% include "_console_footer.html" %}
   </body>
 </html>

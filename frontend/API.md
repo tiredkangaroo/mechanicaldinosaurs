@@ -153,12 +153,13 @@ Returns `201` with the machine. `409` if the name is taken.
 ### `GET /machines/{machine}/` — `machines:read`
 
 Queries the machine daemon and Cloudflare. Each part fails on its own and is
-then `{"error": "…"}`.
+then `{"error": "…"}`. `info.version` is the commit the daemon was built from. It is
+empty if unknown, and missing for daemons from before it was added.
 
 ```json
 {
   "name": "pineapple", "hostport": "10.0.0.5:8000", "tunnels": [],
-  "info": {"cpu": "…", "cpu_num": 8, "memory": 17179869184, "memory_used": 4294967296,
+  "info": {"version": "a16f709", "cpu": "…", "cpu_num": 8, "memory": 17179869184, "memory_used": 4294967296,
            "storage_capacity": 512110190592, "storage_used": 1073741824, "uptime": 86400, "os": "linux"},
   "vms_available": true,
   "vms": [ {…as returned by the daemon…} ],
