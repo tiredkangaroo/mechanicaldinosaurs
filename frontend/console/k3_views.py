@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import datetime, timezone as dt_timezone
 from urllib.parse import urlencode, urlparse
@@ -115,6 +116,25 @@ def parse_env(value, separator="\n"):
             raise OperationError(f"invalid or duplicate environment variable: {name}")
         names.add(name)
     return pairs
+
+
+def parse_env_field(value, separator="\n"):
+    """Parse the ``env_vars`` field posted by the console's forms.
+
+    The env editor posts a JSON list of ``{"name", "value"}`` objects, which
+    round-trips any value (commas, "=", newlines, quotes). Older clients post
+    ``KEY=value`` pairs joined by ``separator``; those are still accepted.
+    A JSON list is unambiguous: a variable name can't start with "[" and
+    contain a valid JSON document, so legacy text never parses as one.
+    """
+    if isinstance(value, str) and value.lstrip().startswith("["):
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            decoded = None
+        if isinstance(decoded, list):
+            return parse_env(decoded)
+    return parse_env(value, separator=separator)
 
 
 def _positive_int(value, field):
@@ -328,6 +348,11 @@ def deployment_details(namespace, deployment_name, request=None):
                 "requests": getattr(c.resources, 'requests', {}) or {},
                 "limits": getattr(c.resources, 'limits', {}) or {},
             },
+            "env_list": [
+                {"name": env_var.name, "value": env_var.value}
+                for env_var in (c.env or [])
+                if env_var.value is not None
+            ],
             "env_text": "\n".join(
                 f"{env_var.name}={env_var.value}"
                 for env_var in (c.env or [])
@@ -709,8 +734,9 @@ def deploy(request):
                 "requests": {"cpu": post.get('cpuResourceRequest'), "memory": post.get('memoryResourceRequest')},
                 "limits": {"cpu": post.get('cpuResourceLimit'), "memory": post.get('memoryResourceLimit')},
             },
-            # The env editor submits KEY=value pairs joined by commas.
-            env=parse_env(post.get('env_vars'), separator=","),
+            # The env editor submits a JSON list; older clients sent
+            # KEY=value pairs joined by commas.
+            env=parse_env_field(post.get('env_vars'), separator=","),
             ports=parse_port_mappings(post.get('ports')),
             expose_externally=post.get('expose_externally') == 'true',
             image_pull_policy=post.get('image_pull_policy'),
@@ -741,6 +767,8 @@ def deployment_detail(request, namespace, deployment_name):
         "public_route_create_url": reverse("create_deployment_public_route", kwargs=url_kwargs),
         "public_route_delete_url": reverse("delete_deployment_public_route", kwargs=url_kwargs),
         "ports_text": ", ".join(f"{p['target_port']}:{p['port']}" for p in context["service_ports"]),
+        # Literal env vars of the first container, for the env editor.
+        "env_json": json.dumps(context["containers"][0].get("env_list", []) if context.get("containers") else []),
         "deployment_metrics_url": reverse("deployment_metrics", kwargs=url_kwargs),
         "related_automations": automations_for(namespace=namespace, deployment=deployment_name),
         "automation_target_query": urlencode({"deployment": f"{namespace}/{deployment_name}"}),
@@ -794,7 +822,7 @@ def update_deployment(request, namespace, deployment_name):
                 },
             },
             "ports": parse_port_mappings(post.get("ports", "").strip()),
-            "env": parse_env(post.get("env_vars", "")),
+            "env": parse_env_field(post.get("env_vars", "")),
         }
         if "strategy" in post:
             changes["strategy"] = post["strategy"]

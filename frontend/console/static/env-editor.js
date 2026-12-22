@@ -1,7 +1,8 @@
-// Environment variable editor for the new deployment form.
+// Environment variable editor for the deploy and deployment-detail forms.
 // Lets people edit variables one row at a time or paste a .env file, then
-// serializes them into the "KEY=value,KEY2=value2" string the backend expects
-// in the hidden `env_vars` input.
+// serializes them as a JSON list of {name, value} objects into the hidden
+// `env_vars` input, so values may contain commas, "=", quotes or newlines.
+// If the hidden input already holds such a list, it seeds the rows.
 (function () {
   const KEY_PATTERN = /^[-._a-zA-Z][-._a-zA-Z0-9]*$/;
 
@@ -25,7 +26,8 @@
       if ((quote === '"' || quote === "'") && value.lastIndexOf(quote) > 0) {
         value = value.slice(1, value.lastIndexOf(quote));
         if (quote === '"') {
-          value = value.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+          // One pass, so an escaped backslash followed by "n" stays literal.
+          value = value.replace(/\\(["\\nr])/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c));
         }
       } else {
         const hash = value.search(/\s#/);
@@ -40,10 +42,23 @@
     return vars
       .map(({ key, value }) =>
         /[\s#"'\\]/.test(value)
-          ? `${key}="${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n")}"`
+          ? `${key}="${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r")}"`
           : `${key}=${value}`
       )
       .join("\n");
+  }
+
+  function initialVars(text) {
+    if (!text) return [];
+    try {
+      const list = JSON.parse(text);
+      if (!Array.isArray(list)) return [];
+      return list
+        .filter((item) => item && typeof item.name === "string")
+        .map((item) => ({ key: item.name, value: item.value == null ? "" : String(item.value) }));
+    } catch {
+      return [];
+    }
   }
 
   function init(root) {
@@ -53,7 +68,8 @@
     const pasteEl = root.querySelector("[data-env-paste]");
     const errorEl = root.querySelector("[data-env-error]");
     const tabs = root.querySelectorAll("[data-env-mode]");
-    const form = root.closest("form");
+    // The hidden input may belong to a form elsewhere on the page via form="…".
+    const form = hidden.form || root.closest("form");
     let mode = "rows";
 
     function addRow(key = "", value = "", focus = false) {
@@ -99,14 +115,22 @@
       errorEl.classList.toggle("hidden", messages.length === 0);
     }
 
-    function setMode(next) {
+    // Single-line inputs drop line breaks, so multi-line values can only be
+    // edited in the .env view (where they're written as "\n" in quotes).
+    const hasMultiline = (vars) => vars.some(({ value }) => /[\r\n]/.test(value));
+
+    function setMode(next, vars = null) {
       if (next === mode) return;
       if (next === "paste") {
-        pasteEl.value = toDotenv(readRows());
+        pasteEl.value = toDotenv(vars || readRows());
       } else {
         const { vars, errors } = parseDotenv(pasteEl.value);
         if (errors.length) {
           showError(errors);
+          return;
+        }
+        if (hasMultiline(vars)) {
+          showError(["Multi-line values can only be edited in the .env view."]);
           return;
         }
         setRows(vars);
@@ -124,7 +148,6 @@
       vars.forEach(({ key, value }) => {
         if (!key) problems.push(`A variable with value "${value}" is missing a name.`);
         else if (!KEY_PATTERN.test(key)) problems.push(`"${key}" isn't a valid name (letters, digits, "_", "-" and "." only, not starting with a digit).`);
-        if (value.includes(",")) problems.push(`${key || "A variable"}: values can't contain commas yet.`);
         seen.set(key, (seen.get(key) || 0) + 1);
       });
       seen.forEach((count, key) => {
@@ -183,10 +206,12 @@
         return;
       }
       showError([]);
-      hidden.value = vars.map(({ key, value }) => `${key}=${value}`).join(",");
+      hidden.value = JSON.stringify(vars.map(({ key, value }) => ({ name: key, value })));
     });
 
-    updateEmpty();
+    const initial = initialVars(hidden.value);
+    if (hasMultiline(initial)) setMode("paste", initial);
+    else setRows(initial);
   }
 
   document.querySelectorAll("[data-env-editor]").forEach(init);

@@ -7,6 +7,7 @@
     {% load static %}
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <script src="{% static 'env-editor.js' %}?v=20261221-1" defer></script>
     <style>
     code {
         background-color: transparent;
@@ -445,10 +446,30 @@
             {% endif %}
           </div>
           {% if forloop.first %}
-          <div class="form-group deployment-editable hidden">
-            <label for="env_vars">Environment variables</label>
-            <textarea id="env_vars" form="deployment-update-form" name="env_vars" rows="5" placeholder="e.g. ENV=production&#10;DEBUG=false">{{ container.env_text }}</textarea>
-            <span class="help-text">One key=value pair per line. Secret/ConfigMap sourced variables are preserved unless replaced by a literal value.</span>
+          <div class="form-group env-editor deployment-editable hidden" data-env-editor>
+            <div class="env-editor-heading">
+              <span class="env-editor-label" id="env-label">Environment variables</span>
+              <div class="env-mode-toggle" role="tablist" aria-labelledby="env-label">
+                <button type="button" role="tab" data-env-mode="rows" aria-selected="true">Key / value</button>
+                <button type="button" role="tab" data-env-mode="paste" aria-selected="false">Paste .env</button>
+              </div>
+            </div>
+            {# JSON list of {name, value}; the editor seeds its rows from it and rewrites it on submit. #}
+            <input type="hidden" form="deployment-update-form" name="env_vars" value="{{ env_json }}" data-env-output />
+
+            <div data-env-panel="rows">
+              <div class="env-rows" data-env-rows></div>
+              <p class="env-empty help-text" data-env-empty>No variables yet.</p>
+              <button type="button" class="button-secondary env-add" data-env-add>+ Add variable</button>
+            </div>
+
+            <div class="hidden" data-env-panel="paste">
+              <textarea class="env-paste" rows="8" spellcheck="false" aria-label="Paste .env file" placeholder="ENV=production&#10;DEBUG=false" data-env-paste></textarea>
+              <span class="help-text">One KEY=value per line. Comments (#), blank lines, quotes and <code>export</code> are fine.</span>
+            </div>
+
+            <span class="help-text">Secret/ConfigMap sourced variables are preserved unless replaced by a literal value.</span>
+            <div class="error-flash hidden" role="alert" data-env-error></div>
           </div>
           {% endif %}
         </article>
