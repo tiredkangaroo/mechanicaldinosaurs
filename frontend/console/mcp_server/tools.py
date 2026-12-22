@@ -203,6 +203,7 @@ DEPLOYMENT_ARGS = {"namespace": NAMESPACE, "deployment": DEPLOYMENT}
 MACHINE_ARGS = {"machine": MACHINE}
 VM_ARGS = {"machine": MACHINE, "vm": VM}
 VM_PATH = "/api/v1/machines/{machine}/vms/{vm}/"
+SHARED_PATH = string("Path in the shared folder, e.g. tools/setup.sh.")
 
 
 TOOLS = [
@@ -277,11 +278,79 @@ TOOLS = [
          "GET", VM_PATH + "sessions/", params=VM_ARGS),
     Tool("create_vm_session", "Create VM session",
          "Create a remote display session for a VM; connect a VNC/SPICE client to proxy_hostport "
-         "within claim_within_seconds to use it.",
-         "POST", VM_PATH + "sessions/", params=VM_ARGS),
+         "within claim_within_seconds to use it. With browser, connect a VNC-over-WebSocket client "
+         "such as noVNC to the returned one-time websocket_url instead.",
+         "POST", VM_PATH + "sessions/", params={
+             **VM_ARGS, "browser": boolean("Make a session for a WebSocket client. Default false."),
+         }),
     Tool("close_vm_session", "Close VM session", "Disconnect and remove a VM remote session.",
          "DELETE", VM_PATH + "sessions/{session_id}/",
          params={**VM_ARGS, "session_id": SESSION_ID}, destructive=True),
+
+    # Launching
+    Tool("get_launch_options", "Get launch options",
+         "The systems each machine can launch already set up (Ubuntu, Debian, Fedora, Windows), whether "
+         "they are ready or have to be installed first, and the launches that have no VM yet.",
+         "GET", "/api/v1/launch-options/"),
+    Tool("launch_vm", "Launch VM",
+         "Make a VM whose system is already set up and logged in, and have it download files into its "
+         "Downloads folder. Returns at once; follow it with get_vm_launch. The first launch of Windows on a "
+         "machine takes about an hour, of a Linux desktop about 10 minutes, later ones a few minutes at most.",
+         "POST", "/api/v1/launches/", params={
+             "os": string("System ID from get_launch_options, e.g. debian-13 or windows-11."),
+             "urls": {"type": "array", "items": {"type": "string"}, "description": "http(s) URLs of files to download, at most 20."},
+             "desktop": boolean("Linux with a desktop and a browser instead of a text console. Default false."),
+             "arch": string("Architecture the machine must have.", enum=["amd64", "arm64"]),
+             "machine": string("Machine to use. Leave out to have one chosen."),
+             "name": string("VM name. Leave out to have one chosen."),
+             "vcpus": integer("vCPUs. Leave out for a sensible number.", minimum=1),
+             "memory_mib": integer("Memory in MiB. Leave out for a sensible size.", minimum=1),
+             "disk_gib": integer("Disk size in GiB. Leave out for a sensible size.", minimum=1),
+             "accept_windows_license": boolean("Must be true for Windows. Only set it if the user accepts Microsoft's evaluation license terms."),
+         }, required=("os",)),
+    Tool("get_vm_launch", "Get VM launch",
+         "How launching a VM is going (preparing, starting, downloading, ready or failed), and each file's result.",
+         "GET", VM_PATH + "launch/", params=VM_ARGS),
+    Tool("cancel_vm_launch", "Cancel VM launch",
+         "Cancel a launch that has no VM yet. If it has one, use delete_vm.",
+         "DELETE", VM_PATH + "launch/", params=VM_ARGS, destructive=True),
+
+    # Shared folders
+    Tool("get_vm_shared_folder", "Get VM shared folder",
+         "A VM's shared folder: whether it has one, its size limit and use, and (with vms:write) the "
+         "commands that connect the VM to it.",
+         "GET", VM_PATH + "shared-folder/", params=VM_ARGS),
+    Tool("set_vm_shared_folder", "Set up VM shared folder",
+         "Give a VM a shared folder, or change the size limit of the one it has. Its files are kept by "
+         "Mechanical Dinosaurs and are available inside the VM as a network drive.",
+         "PUT", VM_PATH + "shared-folder/", params={
+             **VM_ARGS, "max_gib": integer("Size limit in GiB, 1 to 2048.", minimum=1, maximum=2048),
+         }, required=("max_gib",)),
+    Tool("delete_vm_shared_folder", "Delete VM shared folder",
+         "Delete a VM's shared folder and every file in it. This can't be undone.",
+         "DELETE", VM_PATH + "shared-folder/", params=VM_ARGS, destructive=True),
+    Tool("list_vm_shared_files", "List VM shared files", "List one folder of a VM's shared folder.",
+         "GET", VM_PATH + "shared-folder/files/", params={
+             **VM_ARGS, "path": string("Folder to list, e.g. tools/bin. Leave out for the top."),
+         }),
+    Tool("read_vm_shared_file", "Read VM shared file", "Read a text file from a VM's shared folder.",
+         "GET", VM_PATH + "shared-folder/content/", params={**VM_ARGS, "path": SHARED_PATH}, required=("path",)),
+    Tool("create_vm_shared_file", "Create VM shared file",
+         "Create a folder, or a text file (replacing any file at that path), in a VM's shared folder.",
+         "POST", VM_PATH + "shared-folder/files/", params={
+             **VM_ARGS, "path": SHARED_PATH,
+             "type": string("What to create.", enum=["file", "directory"]),
+             "content": string("The file's text, up to 2 MB."),
+         }, required=("path", "type"), destructive=True),
+    Tool("move_vm_shared_file", "Move VM shared file",
+         "Rename or move a file or folder in a VM's shared folder. Never replaces anything.",
+         "PATCH", VM_PATH + "shared-folder/files/", params={
+             **VM_ARGS, "path": SHARED_PATH, "new_path": string("The new path."),
+         }, required=("path", "new_path")),
+    Tool("delete_vm_shared_file", "Delete VM shared file",
+         "Delete a file, or a folder and everything in it, from a VM's shared folder. This can't be undone.",
+         "DELETE", VM_PATH + "shared-folder/files/", params={**VM_ARGS, "path": SHARED_PATH},
+         required=("path",), destructive=True),
 
     # Deployments
     Tool("list_deployments", "List deployments", "List Kubernetes deployments with their status.",

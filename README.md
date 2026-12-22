@@ -25,6 +25,7 @@ this daemon is intended to run on linux machines. here's what it does:
 - provides info about the machine (see what it provides [here](https://github.com/tiredkangaroo/mechanicaldinosaurs/blob/3fd2d6fc3f704e7758d4dc93d2eb240584d91a5c/server/server.go#L13-L38))
 - provides info on a machine's ports and the services running on those ports
 - provides info on vms; allows creation, updating, deletion and state mgmt of vms. also proxies VM display output.
+- keeps the vms' shared folders and serves them to the vms
 - provides info on what cloudflare tunnels are set up to run locally
 
 it provides this info by running a server in the background and collecting this information on demand.
@@ -34,7 +35,8 @@ it provides this info by running a server in the background and collecting this 
 the UI for the whole thing. you can manage multiple machines from the console. you can:
 
 - view a machine, it's stats and the virtual machines running on it
-- make & manage virtual machines
+- launch a vm with ubuntu, debian, fedora or windows already set up and your files downloaded into it
+- make & manage virtual machines, see and use their display in the browser, and share files with them
 - make & manage kubernutes deployments
 - view a machine's ports, the services related to the ports (deployments, native processes, etc.) and the cloudflare tunnel ingress to these ports (if any)
 - set up and manage automations from the automation engine
@@ -63,6 +65,8 @@ optional! if the following things are true, this is needed:
 - you do not intend to expose the machine's daemon to a public network.
 
 the VM proxy is a raw TCP proxy. it will sit on the same network as the machines and can be made available on public networks (either via port forwarding or cloudflare tunnels). it allows you to access the VM display output, even when you're not able to connect to the machine directly.
+
+the console's in-browser VM display and shells go through it too, as websockets.
 
 ## honorable mention: dev-test-proxy
 
@@ -102,6 +106,35 @@ sudo virsh net-autostart default
 ```
 
 2. make sure cgroups is enabled (this is disabled by default on raspberry pis!!!). [here's](https://docs.k3s.io/installation/requirements?os=pi#cgroups) some information.
+
+### launching vms
+
+"Launch VM" on the overview makes a vm that is already set up: pick a system, an architecture and the URLs of the files you want, and you end up on the vm's display, logged in, with the files in its downloads folder. the vm downloads the files itself, so they never touch the daemon's machine.
+
+- linux: ubuntu 26.04 and 24.04, debian 13 and 12, fedora 45, on x86-64 and arm64, with or without a desktop (xfce). made from the official cloud images.
+- windows: windows 11 enterprise, server 2025 and server 2022, on x86-64 only. these are microsoft's free evaluation editions, whose license you have to accept: they work for 90 days (windows 11) or 180 days (server) from when they were installed.
+- the architecture has to be that of one of your machines. vms aren't emulated.
+- the user is `md`. it's logged in from the start, is an administrator (`sudo` doesn't ask for a password) and has no password, so nobody can log in over the network with one.
+
+the first launch of a system on a machine is slow, because the daemon has to download it, and for windows and linux desktops also has to install it once, in a temporary vm called `prepare-…`. that takes about 10 minutes for a desktop and about an hour for windows. later launches start from the result.
+
+it's kept in `images` in the daemon's data folder and takes a few GB per system (10 to 20 for windows). vms keep using the image they were launched from, so don't delete those files. images are made anew after 60 days (45 for windows), and old ones are removed once no vm uses them.
+
+vms report how far they are to the daemon on port 6338, like for shared folders below, so the same firewall rule is needed.
+
+### shared folders
+
+each vm can have a shared folder. set it up on the vm's page (or with the API), then run the command it shows once inside the vm. the vm gets it as a network drive: `/mnt/shared` on linux, a drive letter on windows. you can add and manage files from the console, the [API](frontend/API.md#vm-shared-folders) and inside the vm.
+
+the files are kept in `shared_folders` in the daemon's data folder, with a size limit. the daemon only ever stores them: it never runs them, and they're saved without execute permission.
+
+the vm connects to the daemon's machine on port 6338, on libvirt's default network. if that machine has a firewall, let the vms in. for example, with ufw:
+
+```bash
+sudo ufw allow in on virbr0 to any port 6338 proto tcp
+```
+
+if your vms use another network, set `SHARED_FOLDERS_HOST` to the machine's address on it. the traffic isn't encrypted, so keep it on a network that only your vms are on.
 
 ### k3s
 
@@ -196,6 +229,12 @@ write this (you will need root!) to `/etc/systemd/system/md-proxy.service`
 
 use systemctl to enable the service
 `sudo systemctl enable md-proxy.service --now`
+
+### vm displays and shells in the browser
+
+if the console is on https, browsers only allow encrypted connections from it. give the proxy a wss:// address: for example, add a public hostname to your cloudflare tunnel with the type **HTTP** (not TCP) and the URL `localhost:3831`, then set `PROXY_WEBSOCKET_URL=wss://<that hostname>` for the console. the TCP hostname for VNC/SPICE clients is separate and keeps working.
+
+vms with SPICE graphics get a second display for the browser the next time they start. if one is running already, stop it and start it again.
 
 # ai declaration
 

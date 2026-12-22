@@ -44,6 +44,9 @@ import (
 //   CONSOLE_SERVER          "wsgi" or "asgi" (default: "wsgi")
 //   CONSOLE_BIND            host:port to bind the console server to (default: "0.0.0.0:8000")
 //   CONSOLE_WORKERS         number of worker processes for gunicorn/uvicorn (default: "3")
+//   CONSOLE_THREADS         threads per gunicorn worker, for "wsgi" only (default: "8"). large file
+//                           transfers each hold a thread; with a single thread they would block
+//                           the worker and be cut off by its 30 second timeout
 //   CONSOLE_PYTHON          python interpreter used to run manage.py and (if CONSOLE_MIGRATE is
 //                           set) migrations (default: "python3")
 //   CONSOLE_MIGRATE         if "true", run "manage.py migrate --noinput" before starting the server
@@ -199,6 +202,7 @@ func consoleCommand(env []string, consoleDir string) ([]string, error) {
 
 	bind := lookupEnvOr(env, "CONSOLE_BIND", "0.0.0.0:8000")
 	workers := lookupEnvOr(env, "CONSOLE_WORKERS", "3")
+	threads := lookupEnvOr(env, "CONSOLE_THREADS", "8")
 	server := strings.ToLower(lookupEnvOr(env, "CONSOLE_SERVER", "wsgi"))
 
 	staticDir := lookupEnvOr(env, "CONSOLE_STATIC_DIR", "static")
@@ -236,10 +240,12 @@ sys.argv = [
 ]
 if server == "asgi":
     sys.argv.extend(["-k", "uvicorn.workers.UvicornWorker"])
+else:
+    sys.argv.extend(["-k", "gthread", "--threads", %q])
 
 sys.argv.append("application")
 StandaloneApplication().run()
-`, server, staticDir, bind, workers)
+`, server, staticDir, bind, workers, threads)
 
 	return []string{
 		python, "-c", pyScript,

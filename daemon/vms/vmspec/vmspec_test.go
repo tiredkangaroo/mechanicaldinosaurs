@@ -191,7 +191,7 @@ func params(name, iso, graphics string) DomainParams {
 }
 
 func TestDomainXMLEscapesInterpolatedValues(t *testing.T) {
-	baseline := elementPaths(t, DomainXML(params("vm1", "/data/boot_files/ubuntu.iso", "spice")))
+	baseline := elementPaths(t, DomainXML(params("vm1", "/data/boot_files/ubuntu.iso", "vnc")))
 
 	evilName := `x</name><devices><disk type='file'><source file='/dev/sda'/></disk></devices><name>y`
 	evilISO := `/data/boot_files/a.iso'/></disk><qemu:commandline xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'><qemu:arg value='-x'/></qemu:commandline><disk><source file='b`

@@ -21,16 +21,19 @@ class NotFound(OperationError):
 _DEFAULT = object()
 
 
-def daemon_request(machine, method, path, *, json=None, params=None, timeout=_DEFAULT):
+def daemon_request(machine, method, path, *, json=None, params=None, timeout=_DEFAULT,
+                   headers=None, **kwargs):
     """Call a machine daemon's API with its bearer secret.
 
     ``timeout=None`` waits indefinitely (VM creation and deletion can be slow).
+    ``data`` and ``stream`` are passed to requests, for sending and receiving files.
     """
     return requests.request(
         method,
         f"http://{machine.hostport}{path}",
-        headers={"Authorization": f"Bearer {machine.secret_key}"},
+        headers={**(headers or {}), "Authorization": f"Bearer {machine.secret_key}"},
         json=json,
         params=params,
         timeout=settings.DEFAULT_TIMEOUT if timeout is _DEFAULT else timeout,
+        **kwargs,
     )

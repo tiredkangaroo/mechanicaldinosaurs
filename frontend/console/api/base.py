@@ -101,6 +101,66 @@ def body_fields(data, allowed, required=()):
     return data
 
 
+def _read_json_body(request, handler):
+    """Set ``request.api_data`` from the JSON body; returns an error response if it can't.
+
+    A handler with a true ``raw_body`` attribute reads the request itself.
+    """
+    request.api_data = {}
+    if request.method not in BODY_METHODS or getattr(handler, "raw_body", False):
+        return None
+    if request.content_type in FORM_CONTENT_TYPES:
+        # Some clients send an empty form for a body-less POST.
+        if request.POST:
+            return error_response("The request body must be JSON.", 415)
+    elif request.body.strip():
+        try:
+            data = json.loads(request.body)
+        except ValueError:
+            return error_response("The request body must be JSON.", 400)
+        if not isinstance(data, dict):
+            return error_response("The request body must be a JSON object.", 400)
+        request.api_data = data
+    return None
+
+
+def _run(request, handler, kwargs):
+    try:
+        return handler(request, **kwargs)
+    except OperationError as error:
+        audit.annotate(request, error=error.message)
+        return error_response(error.message, error.status)
+    except Exception as error:
+        logger.exception("Unhandled API error on %s", request.path)
+        audit.annotate(request, error=f"{type(error).__name__}: {error}")
+        return error_response("An unexpected error occurred.", 500)
+
+
+def _method_not_allowed(request, allowed):
+    response = error_response(f"Method {request.method} is not allowed here.", 405)
+    response["Allow"] = ", ".join(allowed)
+    return response
+
+
+def ui_endpoint(**methods):
+    """Build a JSON view for the console's own pages from ``METHOD=handler`` pairs.
+
+    Handlers are the same as :func:`endpoint`'s, but the caller is the signed-in
+    user, and Django's CSRF check applies.
+    """
+    allowed = sorted(methods)
+
+    def view(request, **kwargs):
+        if not request.user.is_authenticated:
+            return error_response("Sign in again to continue.", 401)
+        handler = methods.get(request.method)
+        if handler is None:
+            return _method_not_allowed(request, allowed)
+        return _read_json_body(request, handler) or _run(request, handler, kwargs)
+
+    return view
+
+
 def endpoint(**methods):
     """Build an API view from ``METHOD=(permissions, handler)`` pairs.
 
@@ -132,9 +192,7 @@ def endpoint(**methods):
 
         method = "GET" if request.method == "HEAD" else request.method
         if method not in methods:
-            response = error_response(f"Method {request.method} is not allowed here.", 405)
-            response["Allow"] = ", ".join(allowed)
-            return response
+            return _method_not_allowed(request, allowed)
 
         permissions, handler = methods[method]
         if isinstance(permissions, str):
@@ -147,30 +205,7 @@ def endpoint(**methods):
 
         request.api_key = api_key
         request.api_user = api_key.user
-        request.api_data = {}
-        if method in BODY_METHODS:
-            if request.content_type in FORM_CONTENT_TYPES:
-                # Some clients send an empty form for a body-less POST.
-                if request.POST:
-                    return error_response("The request body must be JSON.", 415)
-            elif request.body.strip():
-                try:
-                    request.api_data = json.loads(request.body)
-                except ValueError:
-                    return error_response("The request body must be JSON.", 400)
-                if not isinstance(request.api_data, dict):
-                    request.api_data = {}
-                    return error_response("The request body must be a JSON object.", 400)
-
-        try:
-            return handler(request, **kwargs)
-        except OperationError as error:
-            audit.annotate(request, error=error.message)
-            return error_response(error.message, error.status)
-        except Exception as error:
-            logger.exception("Unhandled API error on %s", request.path)
-            audit.annotate(request, error=f"{type(error).__name__}: {error}")
-            return error_response("An unexpected error occurred.", 500)
+        return _read_json_body(request, handler) or _run(request, handler, kwargs)
 
     # Read by the MCP server to show each key only the tools it can use.
     view.api_methods = methods

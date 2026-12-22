@@ -3,6 +3,8 @@ from . import views
 from . import auth_views
 from . import machine_views
 from . import vm_views
+from . import shared_folder_views
+from . import launch_views
 from . import k3_views
 from . import automation_views
 from . import tunnels_views
@@ -56,6 +58,11 @@ urlpatterns = [
     path('machine/<str:machine_name>/data/', machine_views.machine_detail_data, name='machine_detail_data'),
     path('machine/<str:machine_name>/delete/', machine_views.machine_delete, name='machine_delete'),
 
+    path("launch/", launch_views.launch_page, name="launch"),
+    path("launch/options", launch_views.launch_options_data, name="launch_options_data"),
+    path("launch/vms", launch_views.launch_vms, name="launch_vms"),
+    path("machine/<str:machine_name>/vms/<str:vm_name>/launch", launch_views.vm_launch, name="vm_launch"),
+
     path("machine/<str:machine_name>/vms/create", vm_views.create_vm, name="create_vm"),
     path("machine/<str:machine_name>/vms/<str:vm_name>", vm_views.vm_detail, name="vm_detail"),
     path("machine/<str:machine_name>/vms/<str:vm_name>/start", vm_views.vm_start, name="vm_start"),
@@ -63,6 +70,10 @@ urlpatterns = [
     path("machine/<str:machine_name>/vms/<str:vm_name>/restart", vm_views.vm_restart, name="vm_restart"),
     path("machine/<str:machine_name>/vms/<str:vm_name>/delete", vm_views.vm_delete, name="vm_delete"),
     path("machine/<str:machine_name>/vms/<str:vm_name>/connect", vm_views.vm_connect, name="vm_connect"),
+    path("machine/<str:machine_name>/vms/<str:vm_name>/display", vm_views.vm_display, name="vm_display"),
+    path("machine/<str:machine_name>/vms/<str:vm_name>/shared-folder", shared_folder_views.vm_shared_folder, name="vm_shared_folder"),
+    path("machine/<str:machine_name>/vms/<str:vm_name>/shared-folder/files", shared_folder_views.vm_shared_files, name="vm_shared_files"),
+    path("machine/<str:machine_name>/vms/<str:vm_name>/shared-folder/content", shared_folder_views.vm_shared_content, name="vm_shared_content"),
     path("machine/<str:machine_name>/vms/<str:vm_name>/<str:session_id>/disconnect", vm_views.vm_disconnect, name="vm_disconnect"), 
     path("machine/<str:machine_name>/download-iso", vm_views.download_iso, name="download_iso"),
 

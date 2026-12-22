@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"time"
 
+	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/vms/vmspec"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/server"
 	"libvirt.org/go/libvirt"
 )
@@ -113,6 +115,8 @@ func ListVMs() ([]server.VM, error) {
 			Config:      cfg,
 			Status:      status,
 			DiskUsedGiB: uint(diskUsed / (1024 * 1024 * 1024)),
+
+			BrowserDisplay: hasBrowserDisplay(xmlDesc),
 		})
 	}
 	return vms, nil
@@ -182,6 +186,8 @@ func GetVM(name string) (server.VM, error) {
 		Status:        status,
 		DiskUsedGiB:   uint(diskUsedKiB / (1024 * 1024 * 1024)),
 		MemoryUsedMiB: cfg.MemoryMiB - uint(unusedMemKiB/1024),
+
+		BrowserDisplay: hasBrowserDisplay(xmlDesc),
 	}, nil
 }
 
@@ -234,12 +240,9 @@ func GetConfigFromXML(xmlDesc string) (server.VMConfig, int64, error) {
 	if bootISO.Source.File == "" || primaryDisk.Source.File == "" {
 		return server.VMConfig{}, 0, fmt.Errorf("unexpected domain XML: missing boot ISO or primary disk")
 	}
-	var graphicsType string
-	for _, g := range d.Devices.Graphics {
-		if g.Type == "vnc" || g.Type == "spice" {
-			graphicsType = g.Type
-			break
-		}
+	graphicsType, err := vmspec.PrimaryGraphicsType(xmlDesc)
+	if err != nil {
+		return server.VMConfig{}, 0, err
 	}
 	actualSize, virtualSize, err := GetDiskSize(primaryDisk.Source.File)
 	if err != nil {
@@ -264,25 +267,56 @@ func dv(a, b string) string {
 	return b
 }
 
-// this works for spice as well
-func vncPortFromXML(xmlDesc string) (int, error) {
-	var d struct {
-		Devices struct {
-			Graphics []struct {
-				Type string `xml:"type,attr"`
-				Port int    `xml:"port,attr"`
-			} `xml:"graphics"`
-		} `xml:"devices"`
-	}
-	if err := xml.Unmarshal([]byte(xmlDesc), &d); err != nil {
+// displayPortFromXML is the port of the VM's own display, SPICE or VNC.
+func displayPortFromXML(xmlDesc string) (int, error) {
+	graphicsType, err := vmspec.PrimaryGraphicsType(xmlDesc)
+	if err != nil {
 		return 0, err
 	}
-	for _, g := range d.Devices.Graphics {
-		if g.Port > 0 {
-			return g.Port, nil
-		}
+	return vmspec.GraphicsPort(xmlDesc, graphicsType)
+}
+
+// hasBrowserDisplay reports whether a running VM has a display browsers can show.
+func hasBrowserDisplay(xmlDesc string) bool {
+	_, err := vmspec.GraphicsPort(xmlDesc, "vnc")
+	return err == nil
+}
+
+// DialBrowserDisplay connects to the VM's VNC server, for the console's in-browser display.
+func DialBrowserDisplay(name string) (net.Conn, error) {
+	domain, conn, err := getDomain(name)
+	if err != nil {
+		return nil, err
 	}
-	return 0, fmt.Errorf("no vnc graphics found")
+	defer conn.Close()
+	xmlDesc, err := domain.GetXMLDesc(0)
+	if err != nil {
+		return nil, fmt.Errorf("get domain XML description: %w", err)
+	}
+	port, err := vmspec.GraphicsPort(xmlDesc, "vnc")
+	if err != nil {
+		return nil, fmt.Errorf("this VM has no display a browser can show; stop it and start it again to add one: %w", err)
+	}
+	return net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 5*time.Second)
+}
+
+// DefaultNetworkAddress is this machine's address on the network VMs are attached to.
+func DefaultNetworkAddress() (string, error) {
+	conn, err := libvirt.NewConnect("qemu:///system")
+	if err != nil {
+		return "", fmt.Errorf("connect to hypervisor: %w", err)
+	}
+	defer conn.Close()
+	network, err := conn.LookupNetworkByName("default")
+	if err != nil {
+		return "", fmt.Errorf("find the default VM network: %w", err)
+	}
+	defer network.Free()
+	xmlDesc, err := network.GetXMLDesc(0)
+	if err != nil {
+		return "", fmt.Errorf("get network XML description: %w", err)
+	}
+	return vmspec.NetworkHostAddress(xmlDesc)
 }
 
 // proxy vm, blocks until conn is closed
@@ -304,9 +338,9 @@ func ProxyVM(name string, conn io.ReadWriteCloser) error {
 		return fmt.Errorf("get domain XML description: %w", err)
 	}
 
-	port, err := vncPortFromXML(xmlDesc)
+	port, err := displayPortFromXML(xmlDesc)
 	if err != nil {
-		return fmt.Errorf("get VNC port from XML: %w", err)
+		return fmt.Errorf("get display port from XML: %w", err)
 	}
 
 	// connect to the server

@@ -47,8 +47,8 @@ needs; when two are listed, either is enough.
 | --- | --- |
 | `machines:read` | List and view machines |
 | `machines:write` | Add and delete machines, link and unlink Cloudflare tunnels |
-| `vms:read` | List and view VMs, VM sessions and VM creation options |
-| `vms:write` | Create, start, stop, restart and delete VMs; open and close VM sessions; download ISOs |
+| `vms:read` | List and view VMs, VM sessions and VM creation options; list and download shared files |
+| `vms:write` | Create, launch, start, stop, restart and delete VMs; open and close VM sessions; set up shared folders and change their files; download ISOs |
 | `shell` | Open, list and close machine shell sessions |
 | `deployments:read` | List and view deployments, resource metrics and pod logs |
 | `deployments:write` | Create, update, start, stop, restart and delete deployments |
@@ -69,9 +69,10 @@ A key can't create another key with permissions it doesn't have itself.
 
 - **Base URL:** `https://<console host>/api/v1/`. Every path ends in a slash;
   a request without one is redirected (and a non-GET redirect fails).
-- **Request bodies** are JSON objects with `Content-Type: application/json`.
+- **Request bodies** are JSON objects with `Content-Type: application/json`
+  (except [shared file uploads](#vm-shared-folders)).
   Unknown fields are rejected with `400` so typos don't go unnoticed.
-- **Responses** are JSON, except pod logs (plain text) and `204 No Content`.
+- **Responses** are JSON, except pod logs (plain text), file downloads and `204 No Content`.
 - **Errors** look like `{"error": "Human-readable message."}`.
 
 | Status | Meaning |
@@ -81,6 +82,7 @@ A key can't create another key with permissions it doesn't have itself.
 | `404` | The machine, VM, deployment, automation, key or entry doesn't exist |
 | `405` | The endpoint doesn't support this method (the `Allow` header lists those it does) |
 | `409` | Conflict: the name is taken, an unclaimed session exists, or saved credentials can't be decrypted |
+| `507` | A VM's shared folder is full |
 | `502` / `503` / `504` | A machine daemon, Kubernetes, Cloudflare, Resend or the automation engine failed or is unreachable |
 
 Examples below use:
@@ -193,6 +195,56 @@ What can be used to create a VM:
 {"boot_files": ["debian-12.iso"], "max_memory_mb": 16384, "max_cpus": 8, "max_disk_gb": 476}
 ```
 
+### Launching VMs
+
+Makes a VM whose system is already set up and logged in, and has the VM
+download files into its Downloads folder.
+
+- `GET /launch-options/` — `vms:read` — what each machine can launch:
+
+  ```json
+  {"browser_display": true, "machines": [
+    {"machine": "box", "arch": "amd64", "max_vcpus": 8, "launches": [],
+     "systems": [{"id": "debian-13", "name": "Debian 13", "family": "linux", "variants": [
+       {"desktop": true, "ready": false, "vcpus": 2, "memory_mib": 4096, "disk_gib": 40,
+        "min_memory_mib": 2048, "min_disk_gib": 20}]}]},
+    {"machine": "other", "error": "Could not reach …"}]}
+  ```
+
+  `ready` is false if the system has to be downloaded or installed first, which
+  the first launch does. `launches` holds the launches that have no VM (yet).
+- `POST /launches/` — `vms:write` — launches a VM. Returns `202` with the
+  launch, before the VM exists.
+
+  | Field | Type | |
+  | --- | --- | --- |
+  | `os` | string | Required, a system `id` |
+  | `urls` | list of strings | At most 20 `http` or `https` URLs |
+  | `desktop` | boolean | Linux with a desktop. Default `false`; Windows always has one |
+  | `arch` | string | `amd64` or `arm64`: the architecture the machine must have |
+  | `machine` | string | Chosen for you if left out |
+  | `name` | string | Chosen for you if left out |
+  | `vcpus`, `memory_mib`, `disk_gib` | integer | The variant's sizes if left out |
+  | `accept_windows_license` | boolean | Must be `true` for Windows: accepts Microsoft's evaluation license terms |
+
+  `409` if no machine can launch it.
+- `GET /machines/{machine}/vms/{vm}/launch/` — `vms:read` — how it's going:
+
+  ```json
+  {"machine": "box", "name": "debian-13-x7kq", "system": "debian-13", "system_name": "Debian 13",
+   "desktop": true, "state": "downloading", "has_vm": true, "created_at": "…",
+   "files": [{"url": "https://…/setup.sh", "state": "done", "name": "setup.sh"},
+             {"url": "https://…/x", "state": "failed", "error": "…404"}]}
+  ```
+
+  `state` is `preparing` (no VM yet; `step` says what is happening, and
+  `installing_in` is the temporary VM the system is being installed in),
+  `starting`, `downloading`, `ready` or `failed` (see `error`). A launch is
+  `ready` even if some files could not be downloaded. Keys without `vms:write`
+  don't see the query part of the URLs. `404` if the VM wasn't launched this way.
+- `DELETE /machines/{machine}/vms/{vm}/launch/` — `vms:write` — cancels a launch
+  that has no VM yet; `204`. If it has one, delete the VM instead.
+
 ### `GET /machines/{machine}/vms/` — `vms:read`
 
 `{"vms": [ … ]}` as reported by the machine daemon.
@@ -216,7 +268,7 @@ Waits for the daemon to create the VM, then returns `201 {"machine": "…", "nam
 
 ### `DELETE /machines/{machine}/vms/{vm}/` — `vms:write`
 
-Deletes the VM and its disk. `204`.
+Deletes the VM, its disk and its shared folder. `204`.
 
 ### `POST /machines/{machine}/vms/{vm}/start/` · `stop/` · `restart/` — `vms:write`
 
@@ -234,7 +286,11 @@ unclaimed VM session can exist at a time, and one nobody claims in time expires.
 
 - `GET /machines/{machine}/vms/{vm}/sessions/` — `vms:read` — `{"sessions": [ … ]}`
 - `POST /machines/{machine}/vms/{vm}/sessions/` — `vms:write` — `201`, or `409`
-  if an unclaimed session already exists
+  if an unclaimed session already exists. With `{"browser": true}`, the session is
+  for a VNC client that uses WebSockets, such as noVNC: connect it to the returned
+  `websocket_url` instead. The URL holds a one-time token, is shown only in this
+  response, and isn't affected by other unclaimed sessions. `409` if the VM
+  isn't running, or has no VNC display yet (a VM with SPICE graphics gets one the next time it starts)
 - `DELETE /machines/{machine}/vms/{vm}/sessions/{session_id}/` — `vms:write` —
   disconnects it if claimed and removes it; `204`
 
@@ -242,11 +298,68 @@ A session object:
 
 ```json
 {"session_id": "3f0c…", "claimed": false, "claimed_by": null,
- "created_at": "2026-12-12T09:30:00+00:00", "proxy_hostport": "proxy.example:7000"}
+ "created_at": "2026-12-12T09:30:00+00:00", "browser": false,
+ "proxy_hostport": "proxy.example:7000"}
 ```
 
 (`proxy_hostport` and `claim_within_seconds` are only included when the session
 is created.)
+
+### VM shared folders
+
+A VM can have one shared folder. Its files are stored by the daemon of the
+machine the VM runs on, which never runs them, and the VM sees them as a network
+drive. Deleting the VM deletes the folder. Paths are relative to the folder,
+with `/` between names, for example `tools/setup.sh`.
+
+- `GET /machines/{machine}/vms/{vm}/shared-folder/` — `vms:read` — the folder:
+
+  ```json
+  {"enabled": true, "max_bytes": 21474836480, "used_bytes": 9437184,
+   "mount": {"url": "http://192.168.122.1:6338/…/", "linux_command": "…",
+             "windows_command": "…"}}
+  ```
+
+  Run the command for the VM's system once inside the VM to connect it. `mount`
+  is only shown to keys with `vms:write`, because whoever has the address can
+  change the files. If VMs can't reach shared folders, `mount` has an `error`
+  instead.
+- `PUT /machines/{machine}/vms/{vm}/shared-folder/` — `vms:write` —
+  `{"max_gib": 20}` (1 to 2048) sets the folder up, or changes its size limit.
+- `DELETE /machines/{machine}/vms/{vm}/shared-folder/` — `vms:write` — deletes
+  the folder **and every file in it**; `204`
+
+Files and folders, under `/machines/{machine}/vms/{vm}/shared-folder/files/`:
+
+- `GET ?path=tools` — `vms:read` — lists one folder (the top one without `path`):
+  `{"path": "tools", "files": [{"name": "setup.sh", "type": "file", "size": 120,
+  "modified_at": "…"}]}`. `type` is `file` or `directory`.
+- `POST` — `vms:write` — `{"path": "tools", "type": "directory"}` creates a
+  folder; `{"path": "a.txt", "type": "file", "content": "hi"}` writes a small
+  text file, replacing any file there. `201`
+- `PATCH` — `vms:write` — `{"path": "a.txt", "new_path": "tools/b.txt"}` renames
+  or moves. Never replaces anything (`409`).
+- `DELETE` — `vms:write` — `{"path": "tools"}` deletes a file, or a folder and
+  everything in it; `204`
+
+File contents, at `/machines/{machine}/vms/{vm}/shared-folder/content/?path=…`:
+
+- `GET` — `vms:read` — downloads the file. Supports `Range`.
+- `PUT` — `vms:write` — writes the file from the raw request body (not JSON),
+  replacing any file there. Needs a `Content-Length`.
+
+```sh
+curl -H "Authorization: Bearer $KEY" -T setup.exe \
+  "$MD/machines/box/vms/devbox/shared-folder/content/?path=tools/setup.exe"
+```
+
+Large files can be sent in parts, which also gets them past the request size
+limits of proxies such as Cloudflare. Add `upload_id` (any new UUID, the same for
+every part), `offset` (where this part starts) and `total` (the whole file's size)
+to the query, and send the parts in order. Each answer has `received` and
+`complete`; the file appears once it is complete.
+
+A full folder answers `507`.
 
 ## Shell sessions
 
@@ -256,7 +369,8 @@ enabled (`503` otherwise). All need the `shell` permission.
 - `GET /machines/{machine}/shell-sessions/` — `{"sessions": [ … ]}`
 - `POST /machines/{machine}/shell-sessions/` — `201` with the session,
   `proxy_hostport`, `claim_token`, `websocket_url` and `claim_within_seconds`.
-  Connect a WebSocket to `websocket_url` (`ws://{proxy_hostport}/?token={claim_token}`)
+  Connect a WebSocket to `websocket_url` (the console's
+  `PROXY_WEBSOCKET_URL`, or `ws://{proxy_hostport}`, with `/?token={claim_token}`)
   within `claim_within_seconds`. The token is shown only in this response, and
   the proxy gives the shell only to a connection that presents it.
 - `DELETE /machines/{machine}/shell-sessions/{session_id}/` — `204`
@@ -739,7 +853,7 @@ Event names are `<area>.<what happened>`. Common ones:
 | `auth` | `login`, `login_failed`, `logout`, `login_page_viewed` |
 | `dashboard` | `viewed`, `data_loaded` |
 | `machine` | `list_viewed`, `viewed`, `data_loaded`, `created`, `deleted`, `tunnel_linked`, `tunnel_unlinked`, `iso_downloaded`, `shell_opened`, `shell_closed`, `shell_sessions_viewed` |
-| `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed` |
+| `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed`, `launch_form_viewed`, `launch_options_viewed`, `launched`, `launch_viewed`, `launch_cancelled`, `display_opened`, `shared_folder_viewed`, `shared_folder_set`, `shared_folder_deleted`, `shared_files_listed`, `shared_file_created`, `shared_file_uploaded`, `shared_file_downloaded`, `shared_file_moved`, `shared_file_deleted` |
 | `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `metrics_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
 | `pod` | `logs_viewed` |
 | `automation` | `list_viewed`, `viewed`, `create_form_viewed`, `edit_form_viewed`, `created`, `updated`, `run`, `dry_run`, `webhook_called`, `webhook_regenerated`, `enabled`, `disabled`, `deleted`, `history_cleared` |
@@ -765,12 +879,18 @@ The full list is in `console/audit_events.py`.
 | POST | `/machines/{m}/isos/` | `vms:write` |
 | GET, POST | `/machines/{m}/shell-sessions/` | `shell` |
 | DELETE | `/machines/{m}/shell-sessions/{session_id}/` | `shell` |
+| GET | `/launch-options/` | `vms:read` |
+| POST | `/launches/` | `vms:write` |
+| GET, DELETE | `/machines/{m}/vms/{vm}/launch/` | `vms:read`, `vms:write` |
 | GET | `/machines/{m}/vm-options/` | `vms:read` |
 | GET, POST | `/machines/{m}/vms/` | `vms:read`, `vms:write` |
 | GET, DELETE | `/machines/{m}/vms/{vm}/` | `vms:read`, `vms:write` |
 | POST | `/machines/{m}/vms/{vm}/start/`, `stop/`, `restart/` | `vms:write` |
 | GET, POST | `/machines/{m}/vms/{vm}/sessions/` | `vms:read`, `vms:write` |
 | DELETE | `/machines/{m}/vms/{vm}/sessions/{session_id}/` | `vms:write` |
+| GET, PUT, DELETE | `/machines/{m}/vms/{vm}/shared-folder/` | `vms:read`, `vms:write` |
+| GET, POST, PATCH, DELETE | `/machines/{m}/vms/{vm}/shared-folder/files/` | `vms:read`, `vms:write` |
+| GET, PUT | `/machines/{m}/vms/{vm}/shared-folder/content/` | `vms:read`, `vms:write` |
 | GET, POST | `/deployments/` | `deployments:read`, `deployments:write` |
 | GET, PATCH, DELETE | `/deployments/{ns}/{d}/` | `deployments:read`, `deployments:write` |
 | POST | `/deployments/{ns}/{d}/start/`, `stop/` | `deployments:write` |

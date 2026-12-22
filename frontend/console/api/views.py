@@ -45,6 +45,7 @@ from ..kubernetes_views import apply_kubernetes_settings, kubernetes_settings_su
 from ..machine_views import create_machine, delete_machine, fetch_machine_state, get_machine, shell_sessions
 from ..models import APIKey, AuditLog, Machine, ProxySession
 from ..ops import NotFound, OperationError
+from .. import launch_views as launching, shared_folder_views as shared
 from ..shell_views import create_shell_session, shell_proxy_url, shell_websocket_url
 from ..tunnels_views import (
     _network_data_context,
@@ -60,15 +61,18 @@ from ..tunnels_views import (
 from ..views import _dashboard_deployments
 from ..vm_views import (
     close_session,
+    create_display_session,
     create_vm_on_machine,
     create_vm_session,
     delete_vm,
     get_vm,
     list_vms,
-    proxy_url_for_vm,
+    display_url_for_vm,
+    proxy_websocket_url,
     start_iso_download,
     vm_create_options,
     vm_power_action,
+    vm_session_urls,
     vm_sessions,
 )
 from .base import APIError, body_fields, endpoint, require_superuser, respond
@@ -209,7 +213,7 @@ def shell_session_create(request, machine_name):
 
 def shell_session_close(request, machine_name, session_id):
     machine = get_machine(machine_name)
-    close_session(machine, session_id, proxy_url=shell_proxy_url(machine))
+    close_session(machine, session_id, proxy_urls=(shell_proxy_url(machine),))
     return respond(status=204)
 
 
@@ -230,11 +234,16 @@ def vms_create(request, machine_name):
     return respond({"machine": machine_name, "name": name}, status=201)
 
 
+def _vm_sessions(machine, vm_name):
+    browser_url = display_url_for_vm(machine, vm_name)
+    return [{**_session(s), "browser": s.proxy_url == browser_url} for s in vm_sessions(machine, vm_name)]
+
+
 def vm_get(request, machine_name, vm_name):
     machine = get_machine(machine_name)
     return respond({
         "vm": get_vm(machine, vm_name),
-        "sessions": [_session(s) for s in vm_sessions(machine, vm_name)],
+        "sessions": _vm_sessions(machine, vm_name),
     })
 
 
@@ -254,23 +263,30 @@ def _vm_power(action):
 
 def vm_sessions_list(request, machine_name, vm_name):
     machine = get_machine(machine_name)
-    return respond({"sessions": [_session(s) for s in vm_sessions(machine, vm_name)]})
+    return respond({"sessions": _vm_sessions(machine, vm_name)})
 
 
 def vm_session_create(request, machine_name, vm_name):
-    body_fields(request.api_data, ())
-    session = create_vm_session(get_machine(machine_name), vm_name)
+    data = body_fields(request.api_data, ("browser",))
+    browser = _bool(data.get("browser"), "browser")
+    machine = get_machine(machine_name)
+    session = create_display_session(machine, vm_name) if browser else create_vm_session(machine, vm_name)
     audit.annotate(request, context={"session_id": session.session_id})
-    return respond({
+    created = {
         **_session(session),
+        "browser": browser,
         "proxy_hostport": settings.PROXY_HOSTPORT,
         "claim_within_seconds": settings.PROXY_SESSION_CLAIM_SECONDS,
-    }, status=201)
+    }
+    if browser:
+        # shown once, as for shell sessions
+        created["websocket_url"] = proxy_websocket_url(session)
+    return respond(created, status=201)
 
 
 def vm_session_close(request, machine_name, vm_name, session_id):
     machine = get_machine(machine_name)
-    close_session(machine, session_id, proxy_url=proxy_url_for_vm(machine, vm_name))
+    close_session(machine, session_id, proxy_urls=vm_session_urls(machine, vm_name))
     return respond(status=204)
 
 
@@ -695,6 +711,17 @@ api_vm_stop = endpoint(POST=(V_W, _vm_power("stop")))
 api_vm_restart = endpoint(POST=(V_W, _vm_power("restart")))
 api_vm_sessions = endpoint(GET=(V_R, vm_sessions_list), POST=(V_W, vm_session_create))
 api_vm_session = endpoint(DELETE=(V_W, vm_session_close))
+api_launch_options = endpoint(GET=(V_R, launching.options_get))
+api_launches = endpoint(POST=(V_W, launching.launch_create))
+api_vm_launch = endpoint(GET=(V_R, launching.launch_get), DELETE=(V_W, launching.launch_cancel))
+api_vm_shared_folder = endpoint(
+    GET=(V_R, shared.folder_get), PUT=(V_W, shared.folder_set), DELETE=(V_W, shared.folder_delete),
+)
+api_vm_shared_files = endpoint(
+    GET=(V_R, shared.files_list), POST=(V_W, shared.files_create),
+    PATCH=(V_W, shared.files_move), DELETE=(V_W, shared.files_delete),
+)
+api_vm_shared_content = endpoint(GET=(V_R, shared.content_get), PUT=(V_W, shared.content_put))
 api_deployments = endpoint(GET=(D_R, deployments_list), POST=(D_W, deployments_create))
 api_deployment = endpoint(GET=(D_R, deployment_get), PATCH=(D_W, deployment_update), DELETE=(D_W, deployment_delete))
 api_deployment_start = endpoint(POST=(D_W, deployment_start))

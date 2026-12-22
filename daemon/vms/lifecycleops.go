@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/vms/vmspec"
 	"libvirt.org/go/libvirt"
 )
 
@@ -17,7 +18,33 @@ func StartVM(name string) error {
 	}
 	defer conn.Close()
 
+	ensureBrowserDisplay(conn, domain, name)
 	return domain.Create() // this should work i think
+}
+
+// ensureBrowserDisplay gives a stopped VM the VNC display the console's in-browser
+// viewer needs, if it was created without one (a SPICE VM from an older daemon).
+// Displays can't be added to a running VM. The VM works without it, so a failure
+// is only logged.
+func ensureBrowserDisplay(conn *libvirt.Connect, domain *libvirt.Domain, name string) {
+	xmlDesc, err := domain.GetXMLDesc(libvirt.DOMAIN_XML_INACTIVE | libvirt.DOMAIN_XML_SECURE)
+	if err != nil {
+		slog.Error("add browser display: get domain XML", "name", name, "error", err)
+		return
+	}
+	updated, changed, err := vmspec.WithBrowserDisplay(xmlDesc)
+	if err != nil {
+		slog.Error("add browser display", "name", name, "error", err)
+		return
+	}
+	if !changed {
+		return
+	}
+	if _, err := conn.DomainDefineXML(updated); err != nil {
+		slog.Error("add browser display: define domain", "name", name, "error", err)
+		return
+	}
+	slog.Info("added a browser display to vm", "name", name)
 }
 
 func StopVM(name string, graceful bool) error {
@@ -50,6 +77,7 @@ func RestartVM(name string, graceful bool) error {
 	if err := domain.Destroy(); err != nil {
 		return err
 	}
+	ensureBrowserDisplay(conn, domain, name)
 	return domain.Create()
 }
 

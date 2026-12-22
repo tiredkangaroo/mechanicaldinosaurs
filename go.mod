@@ -10,6 +10,7 @@ require (
 	github.com/labstack/echo/v4 v4.15.1
 	github.com/resend/resend-go/v2 v2.28.0
 	github.com/shirou/gopsutil/v4 v4.26.2
+	golang.org/x/net v0.52.0
 	libvirt.org/go/libvirt v1.12002.0
 )
 
@@ -32,7 +33,6 @@ require (
 	github.com/valyala/fasttemplate v1.2.2 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	golang.org/x/crypto v0.49.0 // indirect
-	golang.org/x/net v0.52.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
 	golang.org/x/sys v0.46.0 // indirect
 	golang.org/x/text v0.35.0 // indirect

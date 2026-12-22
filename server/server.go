@@ -79,6 +79,12 @@ type VM struct {
 	Status        string   `json:"status"`
 	MemoryUsedMiB uint     `json:"memory_used_mib"` // actual used memory in MiB
 	DiskUsedGiB   uint     `json:"disk_used_gib"`   // actual used disk space in GiB
+
+	// whether the VM is running with a display the console can show in the browser
+	BrowserDisplay bool `json:"browser_display"`
+
+	// whether it was launched from an image, so there is a VMLaunch about it
+	Launched bool `json:"launched"`
 }
 
 func Call[Req any, Res any](reqinfo StaticRequestInfo[Req, Res], hostport string, req Req, authorization string) (*Res, error) {
@@ -216,6 +222,161 @@ type DownloadISOReq struct {
 	OSName  string `json:"os_name"` // e.g. "ubuntu-desktop" or "ubuntu-server"
 	Version string `json:"version"` // e.g. "22.04" or "26.04"
 }
+
+// shared folders: one per VM, kept by the daemon and used by the VM as a network drive.
+// files are read and written with GET and PUT on SharedFolderContentPath.
+
+type SharedFolder struct {
+	Enabled   bool              `json:"enabled"` // the fields below are only set if it is
+	MaxBytes  int64             `json:"max_bytes"`
+	UsedBytes int64             `json:"used_bytes"`
+	CreatedAt string            `json:"created_at,omitempty"` // RFC 3339
+	Mount     SharedFolderMount `json:"mount"`
+}
+
+// SharedFolderMount is how to connect to the folder from inside the VM. The URL
+// holds the folder's secret token.
+type SharedFolderMount struct {
+	URL            string `json:"url,omitempty"`
+	LinuxCommand   string `json:"linux_command,omitempty"`
+	WindowsCommand string `json:"windows_command,omitempty"`
+	Error          string `json:"error,omitempty"` // why VMs can't connect right now
+}
+
+type SharedFile struct {
+	Name       string `json:"name"`
+	Type       string `json:"type"` // "file" or "directory"
+	Size       int64  `json:"size"`
+	ModifiedAt string `json:"modified_at"` // RFC 3339
+}
+
+type SetSharedFolderReq struct {
+	Name   string `json:"name"`
+	MaxGiB int    `json:"max_gib"`
+}
+
+type SharedFileReq struct {
+	Name    string `json:"name"` // of the VM
+	Path    string `json:"path"`
+	NewPath string `json:"new_path,omitempty"` // only for moving
+}
+
+type SharedFileUpload struct {
+	Received int64 `json:"received"`
+	Complete bool  `json:"complete"`
+}
+
+var GetSharedFolderRequest = StaticRequestInfo[struct{}, SharedFolder]{
+	Method: "GET",
+	Path:   "/api/vms/shared-folder",
+}
+var SetSharedFolderRequest = StaticRequestInfo[SetSharedFolderReq, SharedFolder]{
+	Method: "POST",
+	Path:   "/api/vms/shared-folder",
+}
+var DeleteSharedFolderRequest = StaticRequestInfo[VMTargetReq, struct{}]{
+	Method: "POST",
+	Path:   "/api/vms/shared-folder/delete",
+}
+var ListSharedFilesRequest = StaticRequestInfo[struct{}, []SharedFile]{
+	Method: "GET",
+	Path:   "/api/vms/shared-folder/files",
+}
+var MakeSharedDirectoryRequest = StaticRequestInfo[SharedFileReq, struct{}]{
+	Method: "POST",
+	Path:   "/api/vms/shared-folder/files/mkdir",
+}
+var MoveSharedFileRequest = StaticRequestInfo[SharedFileReq, struct{}]{
+	Method: "POST",
+	Path:   "/api/vms/shared-folder/files/move",
+}
+var DeleteSharedFileRequest = StaticRequestInfo[SharedFileReq, struct{}]{
+	Method: "POST",
+	Path:   "/api/vms/shared-folder/files/delete",
+}
+
+// launches: VMs that start with their system set up and some files downloaded.
+
+type VMLaunchOptions struct {
+	Arch     string           `json:"arch"` // "amd64" or "arm64"
+	MaxVCPUs uint             `json:"max_vcpus"`
+	Systems  []VMLaunchSystem `json:"systems"`
+}
+
+type VMLaunchSystem struct {
+	ID       string            `json:"id"` // e.g. "debian-13"
+	Name     string            `json:"name"`
+	Family   string            `json:"family"` // "linux" or "windows"
+	Variants []VMLaunchVariant `json:"variants"`
+}
+
+// VMLaunchVariant is a system with or without a desktop, with the size it gets by default.
+type VMLaunchVariant struct {
+	Desktop      bool `json:"desktop"`
+	Ready        bool `json:"ready"` // false if the next launch has to download or install it first
+	VCPUs        uint `json:"vcpus"`
+	MemoryMiB    uint `json:"memory_mib"`
+	DiskGiB      uint `json:"disk_gib"`
+	MinMemoryMiB uint `json:"min_memory_mib"`
+	MinDiskGiB   uint `json:"min_disk_gib"`
+}
+
+// LaunchVMReq asks for a VM. Everything but the system can be left out.
+type LaunchVMReq struct {
+	System               string   `json:"system"`
+	Desktop              bool     `json:"desktop"` // Windows always has one
+	URLs                 []string `json:"urls"`
+	Name                 string   `json:"name"`
+	VCPUs                uint     `json:"vcpus"`
+	MemoryMiB            uint     `json:"memory_mib"`
+	DiskGiB              uint     `json:"disk_gib"`
+	AcceptWindowsLicense bool     `json:"accept_windows_license"`
+}
+
+type VMLaunch struct {
+	Name       string `json:"name"`
+	System     string `json:"system"`
+	SystemName string `json:"system_name"`
+	Desktop    bool   `json:"desktop"`
+	// "preparing" (there is no VM yet), "starting", "downloading", "ready" or "failed"
+	State        string         `json:"state"`
+	Step         string         `json:"step,omitempty"`          // what is being prepared
+	InstallingIn string         `json:"installing_in,omitempty"` // the VM the system is being installed in
+	HasVM        bool           `json:"has_vm"`                  // whether its VM has been made
+	Error        string         `json:"error,omitempty"`
+	Files        []VMLaunchFile `json:"files"`
+	CreatedAt    string         `json:"created_at"` // RFC 3339
+}
+
+type VMLaunchFile struct {
+	URL   string `json:"url"`
+	State string `json:"state"` // "waiting", "done" or "failed"
+	Name  string `json:"name,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+var VMLaunchOptionsRequest = StaticRequestInfo[struct{}, VMLaunchOptions]{
+	Method: "GET",
+	Path:   "/api/vms/launch-options",
+}
+var LaunchVMRequest = StaticRequestInfo[LaunchVMReq, VMLaunch]{
+	Method: "POST",
+	Path:   "/api/vms/launch",
+}
+var ListVMLaunchesRequest = StaticRequestInfo[struct{}, []VMLaunch]{
+	Method: "GET",
+	Path:   "/api/vms/launches",
+}
+var GetVMLaunchRequest = StaticRequestInfo[struct{}, VMLaunch]{
+	Method: "GET",
+	Path:   "/api/vms/launch",
+}
+var CancelVMLaunchRequest = StaticRequestInfo[VMTargetReq, struct{}]{
+	Method: "POST",
+	Path:   "/api/vms/launch/cancel",
+}
+
+const SharedFolderContentPath = "/api/vms/shared-folder/content"
 
 type UpdateVMReq struct {
 	Name       string `json:"name"`

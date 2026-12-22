@@ -180,8 +180,16 @@ def _call_api(request, tool, arguments):
 
 def _tool_result(response):
     status = response.status_code
-    if getattr(response, "streaming", False):
-        content = b"".join(response.streaming_content)
+    streaming = getattr(response, "streaming", False)
+    if streaming:
+        # A file can be any size: keep only its beginning.
+        content = b""
+        for chunk in response.streaming_content:
+            content += chunk
+            if len(content) > MAX_TEXT_LENGTH:
+                content = content[:MAX_TEXT_LENGTH] + "\n…(truncated)".encode()
+                break
+        response.close()
     else:
         content = response.content
     content_type = response.get("Content-Type", "")
@@ -202,7 +210,7 @@ def _tool_result(response):
         data = {"ok": True}
     if data is None:
         text = content.decode("utf-8", "replace")
-        if len(text) > MAX_TEXT_LENGTH:
+        if len(text) > MAX_TEXT_LENGTH and not streaming:
             text = "…(truncated)\n" + text[-MAX_TEXT_LENGTH:]
         return {"content": [{"type": "text", "text": text}]}
 

@@ -24,6 +24,7 @@ type DomainParams struct {
 	BootDiskDevice   string
 	ISOPath          string
 	DriversISOPath   string
+	ExtraISOPath     string // optional
 	GraphicsType     string
 }
 
@@ -54,8 +55,22 @@ func DomainXML(p DomainParams) string {
 		e(p.DiskDevPrefix),
 		e(p.DiskBus),
 		e(p.DriversISOPath),
+		extraISOXML(p.ExtraISOPath),
 		e(p.GraphicsType),
+		extraGraphicsXML(p.GraphicsType),
 	)
+}
+
+func extraISOXML(path string) string {
+	if path == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<disk type='file' device='cdrom'>
+  		<driver name='qemu' type='raw'/>
+  		<source file='%s'/>
+  		<target dev='sdd' bus='sata'/>
+  		<readonly/>
+	</disk>`, Escape(path))
 }
 
 const domainXMLTemplate = `
@@ -118,6 +133,7 @@ const domainXMLTemplate = `
   		<target dev='sdc' bus='sata'/>
   		<readonly/>
 	</disk>
+	%s
 
     <!-- Networking via NAT bridge -->
     <interface type='network'>
@@ -129,6 +145,7 @@ const domainXMLTemplate = `
       <listen type='address' address='127.0.0.1'/>
 	  <image compression='off'/>
     </graphics>
+    %s
 	<sound model='ich9'/>
     <video>
       <model type='virtio' vram='16384'/>  <!-- vga is broadly compatible -->

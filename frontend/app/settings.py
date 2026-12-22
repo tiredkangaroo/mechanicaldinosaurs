@@ -29,6 +29,12 @@ DEBUG = environ.get('DEBUG', 'False').lower() == 'true'
 
 PROXY_HOSTPORT = environ.get("PROXY_HOSTPORT")
 
+# Where browsers open WebSockets to the proxy (shells and VM displays), e.g.
+# wss://md-proxy.example.net. Needed when the console is served over HTTPS, because
+# browsers refuse ws:// from an HTTPS page unless it goes to localhost. Defaults to
+# ws://PROXY_HOSTPORT.
+PROXY_WEBSOCKET_URL = environ.get("PROXY_WEBSOCKET_URL", "").rstrip("/")
+
 # How long (seconds) a new shell or VM display session can be claimed through the
 # proxy. Unclaimed sessions older than this are refused by the proxy and cleaned up.
 # The proxy reads the same PROXY_SESSION_CLAIM_SECONDS variable, so keep them equal.

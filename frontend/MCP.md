@@ -93,6 +93,18 @@ call fails, the result has `isError: true` and the text says why, for example
 | `list_vm_sessions` | GET `/machines/{machine}/vms/{vm}/sessions/` | `vms:read` |
 | `create_vm_session` | POST `/machines/{machine}/vms/{vm}/sessions/` | `vms:write` |
 | `close_vm_session` | DELETE `/machines/{machine}/vms/{vm}/sessions/{session_id}/` | `vms:write` |
+| `get_launch_options` | GET `/launch-options/` | `vms:read` |
+| `launch_vm` | POST `/launches/` | `vms:write` |
+| `get_vm_launch` | GET `/machines/{machine}/vms/{vm}/launch/` | `vms:read` |
+| `cancel_vm_launch` | DELETE `/machines/{machine}/vms/{vm}/launch/` | `vms:write` |
+| `get_vm_shared_folder` | GET `/machines/{machine}/vms/{vm}/shared-folder/` | `vms:read` |
+| `set_vm_shared_folder` | PUT `/machines/{machine}/vms/{vm}/shared-folder/` | `vms:write` |
+| `delete_vm_shared_folder` | DELETE `/machines/{machine}/vms/{vm}/shared-folder/` | `vms:write` |
+| `list_vm_shared_files` | GET `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:read` |
+| `read_vm_shared_file` | GET `/machines/{machine}/vms/{vm}/shared-folder/content/` | `vms:read` |
+| `create_vm_shared_file` | POST `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:write` |
+| `move_vm_shared_file` | PATCH `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:write` |
+| `delete_vm_shared_file` | DELETE `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:write` |
 | `list_deployments` | GET `/deployments/` | `deployments:read` |
 | `get_deployment` | GET `/deployments/{namespace}/{deployment}/` | `deployments:read` |
 | `create_deployment` | POST `/deployments/` | `deployments:write` |
@@ -136,7 +148,9 @@ call fails, the result has `isError: true` and the text says why, for example
 
 The three per-section settings reads (`GET /settings/kubernetes/` and so on)
 have no tool of their own; `get_settings` returns all of them. Pod logs can't
-be followed (`follow=true`) over MCP.
+be followed (`follow=true`) over MCP. `read_vm_shared_file` returns only the
+beginning of a long file, and files can only be written as text; use the
+[API](API.md#vm-shared-folders) to upload others.
 
 ## Audit logging
 

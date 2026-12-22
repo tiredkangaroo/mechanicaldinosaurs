@@ -7,6 +7,7 @@ from django.shortcuts import HttpResponse, redirect, render, reverse
 from django.views.decorators.http import require_POST
 
 from . import audit
+from .api.base import respond, ui_endpoint
 from .disconnect_session import disconnect_session
 from .machine_views import get_machine
 from .models import Machine, ProxySession
@@ -22,6 +23,21 @@ VM_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,31}")
 
 def proxy_url_for_vm(machine, vm_name):
     return f"http://{machine.hostport}/api/vms/{vm_name}/proxy"
+
+
+def display_url_for_vm(machine, vm_name):
+    """The same display as a WebSocket, for the viewer on the VM page."""
+    return f"http://{machine.hostport}/api/vms/{vm_name}/display"
+
+
+def vm_session_urls(machine, vm_name):
+    return (proxy_url_for_vm(machine, vm_name), display_url_for_vm(machine, vm_name))
+
+
+def proxy_websocket_url(session):
+    """Where a browser claims a session made with a claim token."""
+    base = settings.PROXY_WEBSOCKET_URL or f"ws://{settings.PROXY_HOSTPORT}"
+    return f"{base}/?token={session.claim_token}"
 
 
 def _daemon_json(machine, method, path, *, error_prefix, timeout=settings.DEFAULT_TIMEOUT, **kwargs):
@@ -124,7 +140,7 @@ def delete_vm(machine, vm_name):
 
 def vm_sessions(machine, vm_name):
     return list(ProxySession.objects.filter(
-        proxy_url=proxy_url_for_vm(machine, vm_name), machine=machine,
+        proxy_url__in=vm_session_urls(machine, vm_name), machine=machine,
     ))
 
 
@@ -151,11 +167,47 @@ def create_vm_session(machine, vm_name):
     )
 
 
-def close_session(machine, session_id, proxy_url=None):
+def create_display_session(machine, vm_name):
+    """Create a session for the in-browser display of a VM.
+
+    Like a shell session it carries a one-time ``claim_token``, so it can't be
+    claimed by anyone else and any number can be open.
+    """
+    if not settings.PROXY_HOSTPORT:
+        raise OperationError(
+            "The proxy isn't set up in the console (PROXY_HOSTPORT), so displays can't be opened.", status=503,
+        )
+    vm = get_vm(machine, vm_name)
+    if vm.get("status") != "running":
+        raise OperationError("Start the VM to see its display.", status=409)
+    if "browser_display" not in vm:
+        raise OperationError(
+            "This machine's daemon is too old to show displays in the browser. Update it to the latest release.",
+            status=502,
+        )
+    if not vm["browser_display"]:
+        raise OperationError(
+            "This VM was started without a display that browsers can show. Stop it and start it again to add one.",
+            status=409,
+        )
+    ProxySession.delete_expired_unclaimed()
+    token, token_hash = ProxySession.new_claim_token()
+    session = ProxySession.objects.create(
+        proxy_url=display_url_for_vm(machine, vm_name),
+        machine=machine,
+        session_id=str(uuid.uuid4()),
+        initial_req_is_http=True,
+        claim_token_hash=token_hash,
+    )
+    session.claim_token = token
+    return session
+
+
+def close_session(machine, session_id, proxy_urls=None):
     """Delete a proxy session (VM or shell) and disconnect it if claimed."""
     sessions = ProxySession.objects.filter(machine=machine, session_id=session_id)
-    if proxy_url is not None:
-        sessions = sessions.filter(proxy_url=proxy_url)
+    if proxy_urls is not None:
+        sessions = sessions.filter(proxy_url__in=proxy_urls)
     session = sessions.first()
     if session is None:
         raise NotFound("Session not found.")
@@ -270,12 +322,21 @@ def vm_connect(request, machine_name, vm_name):
     return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
 
 
+def _open_display(request, machine_name, vm_name):
+    session = create_display_session(get_machine(machine_name), vm_name)
+    audit.annotate(request, metadata={"session_id": session.session_id})
+    return respond({"websocket_url": proxy_websocket_url(session)}, status=201)
+
+
+vm_display = ui_endpoint(POST=_open_display)
+
+
 @login_required
 @require_POST
 def vm_disconnect(request, machine_name, vm_name, session_id):
     try:
         machine = get_machine(machine_name)
-        close_session(machine, session_id, proxy_url=proxy_url_for_vm(machine, vm_name))
+        close_session(machine, session_id, proxy_urls=vm_session_urls(machine, vm_name))
     except OperationError as error:
         return _error_response(request, error)
     return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)

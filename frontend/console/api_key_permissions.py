@@ -11,8 +11,8 @@ AUDIT_LOG_READ_PERMISSION = "audit_log:read"
 API_KEY_PERMISSIONS = (
     ("machines:read", "Read machines"),
     ("machines:write", "Add, delete and link tunnels to machines"),
-    ("vms:read", "Read virtual machines"),
-    ("vms:write", "Create, power, delete and connect to virtual machines; download ISOs"),
+    ("vms:read", "Read virtual machines and their shared files"),
+    ("vms:write", "Create, power, delete and connect to virtual machines; change their shared files; download ISOs"),
     ("shell", "Open and close machine shell sessions"),
     ("deployments:read", "Read deployments, metrics and pod logs"),
     ("deployments:write", "Create, update, start, stop, restart and delete deployments"),

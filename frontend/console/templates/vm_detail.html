@@ -5,8 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ vm.config.name }} · {{ machine.name }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261127-18" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-2" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <script src="{% static 'vm-files.js' %}?v=20261222-1" defer></script>
+    {% if vm.launched %}<script src="{% static 'vm-launch.js' %}?v=20261222-1" defer></script>{% endif %}
+    {% if proxy_enabled and vm.status == 'running' %}<script type="module" src="{% static 'vm-display.js' %}?v=20261222-2"></script>{% endif %}
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -44,6 +47,106 @@
         <button class="button-secondary" type="button" onclick="window.location.href='{% url 'vm_detail' machine.name vm.config.name %}'">Dismiss</button>
       </div>{% endif %}
 
+      {% if vm.launched %}
+      <section class="panel launch-status" id="vm-launch" data-launch-url="{% url 'vm_launch' machine.name vm.config.name %}" aria-label="Launch" hidden>
+        <p role="status" data-text></p>
+        <ul class="launch-list" data-files></ul>
+      </section>
+      {% endif %}
+
+      {% if proxy_enabled and vm.status == 'running' %}
+      <section class="panel" id="vm-display" data-display-url="{% url 'vm_display' machine.name vm.config.name %}">
+        <div class="page-section-heading">
+          <h2>Display</h2>
+          <div class="action-row" data-controls hidden>
+            <button type="button" class="button-secondary" data-type-text>Type text</button>
+            <button type="button" class="button-secondary" data-ctrl-alt-del>Ctrl+Alt+Del</button>
+            <button type="button" class="button-secondary" data-fullscreen>Full screen</button>
+            <button type="button" class="button-secondary" data-disconnect>Disconnect</button>
+          </div>
+        </div>
+        <div class="vm-screen" data-frame>
+          <div class="vm-screen-canvas" data-screen></div>
+          <div class="vm-screen-cover" data-cover>
+            <p data-cover-text role="status"></p>
+            <button type="button" data-open>Open display</button>
+          </div>
+        </div>
+      </section>
+      {% endif %}
+
+      <section class="panel" id="vm-shared-folder"
+        data-folder-url="{% url 'vm_shared_folder' machine.name vm.config.name %}"
+        data-files-url="{% url 'vm_shared_files' machine.name vm.config.name %}"
+        data-content-url="{% url 'vm_shared_content' machine.name vm.config.name %}">
+        <div class="page-section-heading">
+          <h2>Shared folder</h2>
+          <div class="action-row" data-settings hidden>
+            <button type="button" class="button-secondary" data-resize>Change size limit</button>
+            <button type="button" class="button-dangerous" data-delete-folder>Delete folder</button>
+          </div>
+        </div>
+        <div class="error-flash" role="alert" data-error hidden></div>
+        <p class="list-row-meta" data-loading>Loading…</p>
+
+        <form data-setup hidden>
+          <p class="help-text">Files you add here show up in the VM as a network drive, and files the VM saves show up here. They are stored by Mechanical Dinosaurs and never run on {{ machine.name }}. Deleting the VM deletes its shared folder.</p>
+          <div class="action-row">
+            <label for="shared-folder-size">Size limit (GiB)</label>
+            <input id="shared-folder-size" name="max_gib" type="number" min="1" max="2048" step="1" value="20" required />
+            <button type="submit">Set up shared folder</button>
+          </div>
+        </form>
+
+        <div class="file-manager" data-manager hidden>
+          <div class="file-toolbar">
+            <nav class="file-path" aria-label="Folder" data-path></nav>
+            <div class="action-row">
+              <button type="button" class="button-secondary" data-refresh>Refresh</button>
+              <button type="button" class="button-secondary" data-new-folder>New folder</button>
+              <button type="button" class="button-secondary" data-upload-folder>Upload folder</button>
+              <button type="button" data-upload-files>Upload files</button>
+              <input type="file" multiple hidden data-file-input />
+              <input type="file" webkitdirectory hidden data-folder-input />
+            </div>
+          </div>
+          <div class="file-progress" role="status" data-progress hidden>
+            <span data-progress-text></span><progress max="1" value="0" data-progress-bar></progress>
+          </div>
+          <p class="file-empty" data-empty hidden>This folder is empty. Drop files here to upload them.</p>
+          <div class="file-table" data-table hidden>
+            <table>
+              <thead><tr><th>Name</th><th>Size</th><th>Changed</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+              <tbody data-rows></tbody>
+            </table>
+          </div>
+          <div class="file-usage"><progress max="1" value="0" data-meter aria-label="Space used"></progress><span data-usage></span></div>
+
+          <details class="file-connect">
+            <summary>Connect the VM to this folder</summary>
+            <p class="error-flash" data-mount-error hidden></p>
+            <div data-commands>
+              <p class="help-text">Run the command for the VM's system inside the VM, once. The folder comes back after a restart. The address is a secret: other VMs on this machine could use the folder with it.</p>
+              <div class="mount-command" data-command="linux_command">
+                <strong>Linux</strong><code></code>
+                <div class="action-row"><button type="button" class="button-secondary" data-copy>Copy</button><button type="button" class="button-secondary" data-type hidden>Type into VM</button></div>
+                <small>In a terminal. The folder appears at <code>/mnt/shared</code>.</small>
+              </div>
+              <div class="mount-command" data-command="windows_command">
+                <strong>Windows</strong><code></code>
+                <div class="action-row"><button type="button" class="button-secondary" data-copy>Copy</button><button type="button" class="button-secondary" data-type hidden>Type into VM</button></div>
+                <small>In a normal PowerShell window. The folder appears as a drive; single files can be up to 4 GB.</small>
+              </div>
+              <div class="mount-command" data-command="url">
+                <strong>Other</strong><code></code>
+                <div class="action-row"><button type="button" class="button-secondary" data-copy>Copy</button><button type="button" class="button-secondary" data-type hidden>Type into VM</button></div>
+                <small>For any app that opens WebDAV addresses, such as Finder's Connect to Server.</small>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
       <div class="page-grid">
         <section class="panel">
           <h2>{% if vm.status == 'running' %}Usage{% else %}Configuration{% endif %}</h2>
@@ -66,13 +169,13 @@
             <h2>Remote sessions</h2>
             {% if vm.status == 'running' %}
             <form method="post" action="{% url 'vm_connect' machine.name vm.config.name %}">
-              {% csrf_token %}<button type="submit">New session</button>
+              {% csrf_token %}<button type="submit" class="button-secondary">New VNC/SPICE client session</button>
             </form>
             {% endif %}
           </div>
           {% for session in sessions %}
           <div class="session-row">
-            <div><h3 class="session-title">Session {{ session.session_id }}</h3><p>Started {{ session.created_at }} UTC · Claimed by {{ session.claimed_by }}</p></div>
+            <div><h3 class="session-title">Session {{ session.session_id }}</h3><p>{% if session.initial_req_is_http %}In the browser · {% endif %}Started {{ session.created_at }} UTC · Claimed by {{ session.claimed_by }}</p></div>
             <form method="post" action="{% url 'vm_disconnect' machine.name vm.config.name session.session_id %}">
               {% csrf_token %}<input type="hidden" name="session_uuid" value="{{ session.session_id }}" />
               <button type="submit">{% if session.claimed %}Disconnect{% else %}Delete{% endif %}</button>
@@ -85,5 +188,32 @@
         {% endif %}
       </div>
     </main>
+
+    {% csrf_token %}
+    <dialog class="theme-dialog" id="shared-folder-dialog" aria-labelledby="shared-folder-dialog-title">
+      <form>
+        <h2 id="shared-folder-dialog-title"></h2>
+        <p class="dialog-intro" data-intro></p>
+        <label class="form-group" data-field><span data-label></span><input name="value" autocomplete="off" /></label>
+        <div class="theme-dialog-footer">
+          <button class="button-secondary" type="button" data-cancel>Cancel</button>
+          <button type="submit" data-submit></button>
+        </div>
+      </form>
+    </dialog>
+    {% if proxy_enabled and vm.status == 'running' %}
+    <dialog class="theme-dialog" id="type-text-dialog" aria-labelledby="type-text-title">
+      <form data-type-form>
+        <h2 id="type-text-title">Type text into the VM</h2>
+        <p class="dialog-intro">Sent as key presses to whatever has focus in the VM. The VM must use a US keyboard layout.</p>
+        <p class="error-flash" role="alert" data-type-error hidden></p>
+        <label class="form-group">Text<textarea name="text" rows="6" required autocomplete="off" spellcheck="false"></textarea></label>
+        <div class="theme-dialog-footer">
+          <button class="button-secondary" type="button" data-close>Cancel</button>
+          <button type="submit">Type</button>
+        </div>
+      </form>
+    </dialog>
+    {% endif %}
   </body>
 </html>

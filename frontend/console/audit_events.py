@@ -132,6 +132,32 @@ EVENTS = {
     "vm_restart": Event("vm.restarted", "Restarted VM {vm_name} on machine {machine_name}", *VM, fields=("force",)),
     "vm_delete": Event("vm.deleted", "Deleted VM {vm_name} on machine {machine_name}", *VM),
     "vm_connect": Event("vm.session_created", "Created a remote session for VM {vm_name} on machine {machine_name}", *VM),
+    "launch": Event("vm.launch_form_viewed", "Opened the page to launch a VM"),
+    "launch_options_data": Event("vm.launch_options_viewed", "Viewed what can be launched"),
+    "launch_vms": Event("vm.launched", "Launched VM {vm_name} on machine {machine_name}", *VM),
+    "vm_launch": {
+        "GET": Event("vm.launch_viewed", "Viewed the launch of VM {vm_name} on machine {machine_name}", *VM),
+        "DELETE": Event("vm.launch_cancelled", "Cancelled launching VM {vm_name} on machine {machine_name}", *VM),
+    },
+    "vm_display": Event("vm.display_opened", "Opened the display of VM {vm_name} on machine {machine_name}", *VM),
+    "vm_shared_folder": {
+        "GET": Event("vm.shared_folder_viewed", "Viewed the shared folder of VM {vm_name} on machine {machine_name}", *VM),
+        "PUT": Event(
+            "vm.shared_folder_set", "Set up the shared folder of VM {vm_name} on machine {machine_name} ({max_gib} GiB)",
+            *VM, fields=("max_gib",),
+        ),
+        "DELETE": Event("vm.shared_folder_deleted", "Deleted the shared folder of VM {vm_name} on machine {machine_name}", *VM),
+    },
+    "vm_shared_files": {
+        "GET": Event("vm.shared_files_listed", "Listed shared files of VM {vm_name} on machine {machine_name}", *VM),
+        "POST": Event("vm.shared_file_created", "Created {file_path} in the shared folder of VM {vm_name} on machine {machine_name}", *VM),
+        "PATCH": Event("vm.shared_file_moved", "Moved {file_path} to {new_path} in the shared folder of VM {vm_name} on machine {machine_name}", *VM),
+        "DELETE": Event("vm.shared_file_deleted", "Deleted {file_path} from the shared folder of VM {vm_name} on machine {machine_name}", *VM),
+    },
+    "vm_shared_content": {
+        "GET": Event("vm.shared_file_downloaded", "Downloaded {file_path} from the shared folder of VM {vm_name} on machine {machine_name}", *VM),
+        "PUT": Event("vm.shared_file_uploaded", "Uploaded {file_path} to the shared folder of VM {vm_name} on machine {machine_name}", *VM),
+    },
     "vm_disconnect": Event(
         "vm.session_closed", "Closed session {session_id} for VM {vm_name} on machine {machine_name}", *VM,
     ),
@@ -247,6 +273,12 @@ API_EVENTS = {
         "POST": Event("vm.session_created", "Created remote session {session_id} for VM {vm_name} on machine {machine_name}", *VM),
     },
     "api_vm_session": EVENTS["vm_disconnect"],
+    "api_launch_options": EVENTS["launch_options_data"],
+    "api_launches": EVENTS["launch_vms"],
+    "api_vm_launch": EVENTS["vm_launch"],
+    "api_vm_shared_folder": EVENTS["vm_shared_folder"],
+    "api_vm_shared_files": EVENTS["vm_shared_files"],
+    "api_vm_shared_content": EVENTS["vm_shared_content"],
     "api_deployments": {
         "GET": Event("deployment.list_viewed", "Listed deployments"),
         "POST": EVENTS["deploy"]["POST"],

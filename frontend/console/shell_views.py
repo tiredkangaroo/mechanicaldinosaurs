@@ -11,7 +11,7 @@ from . import audit
 from .machine_views import get_machine
 from .models import ProxySession
 from .ops import OperationError
-from .vm_views import close_session
+from .vm_views import close_session, proxy_websocket_url
 
 
 def shell_proxy_url(machine):
@@ -44,7 +44,7 @@ def create_shell_session(machine):
 
 
 def shell_websocket_url(session):
-    return f"ws://{settings.PROXY_HOSTPORT}/?token={session.claim_token}"
+    return proxy_websocket_url(session)
 
 
 @never_cache  # the page holds a one-time claim token
@@ -66,7 +66,7 @@ def shell(request, machine_name):
 def kill_shell_session(request, machine_name, session_id):
     try:
         machine = get_machine(machine_name)
-        close_session(machine, session_id, proxy_url=shell_proxy_url(machine))
+        close_session(machine, session_id, proxy_urls=(shell_proxy_url(machine),))
     except OperationError as error:
         audit.annotate(request, error=error.message)
         return HttpResponse(error.message, status=error.status)

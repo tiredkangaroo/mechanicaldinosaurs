@@ -1,6 +1,7 @@
 package vms
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,19 +36,20 @@ func CreateVM(config *server.VMConfig) (int, error) {
 		return 0, fmt.Errorf("iso not found at %s", isoPath)
 	}
 
-	// create qcow2 disk for the VM
-	diskPath := filepath.Join(dataDir, "disks", config.Name+".qcow2")
-	if err := createDisk(diskPath, config.DiskGiB); err != nil {
-		return 0, fmt.Errorf("create disk: %w", err)
-	}
+	return createVM(config, isoPath, "", nil, func(diskPath string) error {
+		return createDisk(diskPath, config.DiskGiB)
+	})
+}
 
+// createVM makes the VM's disk with makeDisk, then defines and starts the VM. An extra
+// ISO can be given besides the one it boots from. beforeStart, if not nil, runs before
+// anything is made.
+func createVM(config *server.VMConfig, isoPath, extraISOPath string, beforeStart func() error, makeDisk func(diskPath string) error) (int, error) {
 	graphicsType, err := vmspec.ValidateGraphicsType(config.GraphicsType)
 	if err != nil {
 		return 0, err
 	}
 	config.GraphicsType = graphicsType
-
-	bridge := dv(config.NetworkBridge, "virbr0") // libvirt's default NAT bridge, unused for now
 
 	// connect to libvirt
 	conn, err := libvirt.NewConnect("qemu:///system")
@@ -56,15 +58,40 @@ func CreateVM(config *server.VMConfig) (int, error) {
 	}
 	defer conn.Close()
 
+	// making the disk would overwrite the one of a VM that has this name
+	if existing, err := conn.LookupDomainByName(config.Name); err == nil {
+		existing.Free()
+		return 0, fmt.Errorf("there is already a VM named %s", config.Name)
+	} else if !errors.Is(err, libvirt.ERR_NO_DOMAIN) {
+		return 0, fmt.Errorf("lookup domain: %w", err)
+	}
+	if beforeStart != nil {
+		if err := beforeStart(); err != nil {
+			return 0, err
+		}
+	}
+
+	// create qcow2 disk for the VM
+	diskPath := filepath.Join(dataDir, "disks", config.Name+".qcow2")
+	if err := os.MkdirAll(filepath.Dir(diskPath), 0755); err != nil {
+		return 0, err
+	}
+	if err := makeDisk(diskPath); err != nil {
+		return 0, fmt.Errorf("create disk: %w", err)
+	}
+
 	// create and define xml
-	xml := buildDomainXML(config, isoPath, diskPath, bridge, config.GraphicsType)
+	xml := buildDomainXML(config, isoPath, extraISOPath, diskPath, config.GraphicsType)
 	domain, err := conn.DomainDefineXML(xml)
 	if err != nil {
+		os.Remove(diskPath)
 		return 0, fmt.Errorf("define domain: %w", err)
 	}
 
 	if err := domain.Create(); err != nil { // create and start the VM
-		domain.Undefine()
+		if domain.UndefineFlags(libvirt.DOMAIN_UNDEFINE_NVRAM) != nil {
+			domain.Undefine()
+		}
 		os.Remove(diskPath)
 		return 0, fmt.Errorf("start domain: %w", err)
 	}
@@ -73,16 +100,15 @@ func CreateVM(config *server.VMConfig) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("get domain XML description: %w", err)
 	}
-	vncPort, err := vncPortFromXML(xmlDesc)
+	displayPort, err := displayPortFromXML(xmlDesc)
 	if err != nil {
-		return 0, fmt.Errorf("parse VNC port from domain XML: %w", err)
+		return 0, fmt.Errorf("parse display port from domain XML: %w", err)
 	}
 
-	return vncPort, nil
+	return displayPort, nil
 }
 
-// note: bridge is unused
-func buildDomainXML(c *server.VMConfig, isoPath, diskPath, bridge, graphicsType string) string {
+func buildDomainXML(c *server.VMConfig, isoPath, extraISOPath, diskPath, graphicsType string) string {
 	var firmwareXML string
 	var extraFeatures string
 	var diskDevPrefix string
@@ -91,8 +117,9 @@ func buildDomainXML(c *server.VMConfig, isoPath, diskPath, bridge, graphicsType 
 	if runtime.GOARCH == "arm64" {
 		// slog.Info("enabling UEFI firmware and GICv3 for arm64 VM")
 		// for aarch64, we need to specify UEFI firmware
+		// libvirt gives each VM its own copy of the nvram template
 		firmwareXML = `<loader readonly='yes' type='pflash'>/usr/share/AAVMF/AAVMF_CODE.fd</loader>
-  	<nvram template='/usr/share/AAVMF/AAVMF_VARS.fd'>/var/lib/libvirt/qemu/nvram/yogurt_VARS.fd</nvram>`
+  	<nvram template='/usr/share/AAVMF/AAVMF_VARS.fd'/>`
 		// and we need to enable some extra features
 		extraFeatures = `<gic version='2'/>`
 		diskDevPrefix = "vd"
@@ -117,6 +144,7 @@ func buildDomainXML(c *server.VMConfig, isoPath, diskPath, bridge, graphicsType 
 		DiskBus:          diskBus,
 		BootDiskDevice:   bootDiskDevice,
 		ISOPath:          isoPath,
+		ExtraISOPath:     extraISOPath,
 		DriversISOPath:   filepath.Join(dataDir, "drivers", "virtio-win.iso"),
 		GraphicsType:     graphicsType,
 	})
@@ -125,9 +153,6 @@ func buildDomainXML(c *server.VMConfig, isoPath, diskPath, bridge, graphicsType 
 }
 
 func createDisk(path string, sizeGiB uint) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
-	}
 	// qemu-img must be installed on the host (it's part of qemu-utils i think)
 	cmd := exec.Command("qemu-img", "create", "-f", "qcow2", path, fmt.Sprintf("%dG", sizeGiB))
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -137,6 +162,13 @@ func createDisk(path string, sizeGiB uint) error {
 }
 
 func validateConfig(config *server.VMConfig) error {
+	if err := vmspec.ValidateFileName(config.BootFile); err != nil {
+		return fmt.Errorf("invalid VM boot file: %w", err)
+	}
+	return validateSize(config)
+}
+
+func validateSize(config *server.VMConfig) error {
 	if err := vmspec.ValidateVMName(config.Name); err != nil {
 		return err
 	}
@@ -145,9 +177,6 @@ func validateConfig(config *server.VMConfig) error {
 	}
 	if config.MemoryMiB < 128 || config.MemoryMiB > MAX_MEMORY_MiB {
 		return fmt.Errorf("invalid VM memory (should be between 128 MiB and %d MiB)", MAX_MEMORY_MiB)
-	}
-	if err := vmspec.ValidateFileName(config.BootFile); err != nil {
-		return fmt.Errorf("invalid VM boot file: %w", err)
 	}
 	if _, err := vmspec.ValidateGraphicsType(config.GraphicsType); err != nil {
 		return err

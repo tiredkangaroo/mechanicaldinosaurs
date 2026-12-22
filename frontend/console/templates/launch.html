@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Launch a VM · Mechanical Dinosaurs</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-2" />
+    <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <script src="{% static 'launch.js' %}?v=20261222-1" defer></script>
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow" id="launch" data-options-url="{% url 'launch_options_data' %}" data-launch-url="{% url 'launch_vms' %}"
+      data-status-url="{% url 'vm_launch' 'MACHINE' 'NAME' %}" data-vm-url="{% url 'vm_detail' 'MACHINE' 'NAME' %}">
+      <a class="back-link" href="{% url 'index' %}">← Overview</a>
+      <header class="page-heading"><div><h1>Launch a VM</h1><p>Pick a system and get a VM that is already set up, with your files in its Downloads folder.</p></div></header>
+      {% csrf_token %}
+      <p class="error-flash" role="alert" data-error hidden></p>
+
+      <section class="panel" data-waiting hidden>
+        <h2>Being prepared</h2>
+        <ul class="launch-list" data-waiting-list></ul>
+      </section>
+
+      <section class="panel launch-progress" data-progress hidden>
+        <h2 data-progress-title></h2>
+        <p role="status" data-progress-step></p>
+        <progress data-progress-bar aria-label="Launching"></progress>
+        <p class="help-text" data-progress-note>You can leave this page: the launch goes on, and is listed here until its VM is running.</p>
+        <div class="form-actions">
+          <a class="button button-secondary" data-watch hidden>Watch the installation</a>
+          <button class="button-secondary" type="button" data-cancel>Cancel</button>
+        </div>
+      </section>
+
+      <p data-loading role="status">Loading what your machines can launch…</p>
+      <form class="form-card" data-form hidden>
+        <div class="launch-choices">
+          <label class="form-group">Operating system<select name="os" required></select></label>
+          <label class="form-group">Architecture
+            <select name="arch" required>
+              <option value="amd64">x86-64 (Intel, AMD)</option>
+              <option value="arm64">ARM64</option>
+            </select>
+          </label>
+        </div>
+        <label class="form-group">Files to download, one URL per line
+          <textarea name="urls" rows="4" spellcheck="false" autocomplete="off" placeholder="https://example.com/setup.exe"></textarea>
+          <small>The VM downloads them itself. They never touch the machine it runs on.</small>
+        </label>
+        <label class="checkbox-row" data-desktop-row><input type="checkbox" name="desktop" checked /> With a desktop and a browser</label>
+        <label class="checkbox-row" data-license-row hidden><input type="checkbox" name="accept_windows_license" />
+          <span>I accept <a href="https://www.microsoft.com/en-us/useterms/" target="_blank" rel="noopener">Microsoft's license terms</a> for the evaluation version</span></label>
+        <details class="file-connect">
+          <summary>More options</summary>
+          <div class="launch-more">
+            <label class="form-group">Machine<select name="machine"></select></label>
+            <label class="form-group">VM name
+              <input name="name" autocomplete="off" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9.\-]*" title="Letters, digits, . and -, starting with a letter or digit" placeholder="Chosen for you" /></label>
+            <label class="form-group">vCPUs<input type="number" name="vcpus" min="1" step="1" required /></label>
+            <label class="form-group">Memory (GiB)<input type="number" name="memory_gib" step="0.5" required /></label>
+            <label class="form-group">Disk (GiB)<input type="number" name="disk_gib" step="1" required /></label>
+          </div>
+        </details>
+        <p class="help-text" data-note></p>
+        <div class="form-actions"><button type="submit">Launch</button></div>
+      </form>
+    </main>
+  </body>
+</html>
