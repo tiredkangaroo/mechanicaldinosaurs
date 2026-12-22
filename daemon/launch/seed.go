@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 //go:embed guest/launch.sh
@@ -77,10 +76,10 @@ func linuxSeed(hostname, instanceID string, files []cloudFile, command []string)
 }
 
 // launchSeed is the CD for a VM that was launched with files to download.
-func launchSeed(img image, name, instanceID, reportURL string, urls []string) (map[string][]byte, error) {
+func launchSeed(img image, name, instanceID, reportURL string, files []download) (map[string][]byte, error) {
 	list := ""
-	for _, u := range urls {
-		list += u + "\t" + fileName(u) + "\n"
+	for _, f := range files {
+		list += f.url + "\t" + f.name + "\n"
 	}
 	if img.Family == windows {
 		return map[string][]byte{
@@ -128,13 +127,7 @@ func fileName(raw string) string {
 	if decoded, err := url.PathUnescape(name); err == nil {
 		name = decoded
 	}
-	name = strings.Map(func(r rune) rune {
-		if !unicode.IsPrint(r) || strings.ContainsRune(`<>:"/\|?*`, r) { // what Windows doesn't allow
-			return '_'
-		}
-		return r
-	}, strings.ToValidUTF8(name, "_"))
-	return strings.Trim(name, ". ")
+	return strings.Trim(safeFileName(name), ". ")
 }
 
 func hostname(name string) string {

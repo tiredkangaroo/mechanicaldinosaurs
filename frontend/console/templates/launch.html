@@ -3,18 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Launch a VM · Mechanical Dinosaurs</title>
+    <title>Quick launch · Mechanical Dinosaurs</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-2" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-3" />
     <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
-    <script src="{% static 'launch.js' %}?v=20261222-1" defer></script>
+    <script src="{% static 'launch.js' %}?v=20261222-2" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
     <main class="page-wrap page-wrap-narrow" id="launch" data-options-url="{% url 'launch_options_data' %}" data-launch-url="{% url 'launch_vms' %}"
-      data-status-url="{% url 'vm_launch' 'MACHINE' 'NAME' %}" data-vm-url="{% url 'vm_detail' 'MACHINE' 'NAME' %}">
+      data-status-url="{% url 'vm_launch' 'MACHINE' 'NAME' %}" data-upload-url="{% url 'vm_launch_content' 'MACHINE' 'NAME' %}"
+      data-vm-url="{% url 'vm_detail' 'MACHINE' 'NAME' %}">
       <a class="back-link" href="{% url 'index' %}">← Overview</a>
-      <header class="page-heading"><div><h1>Launch a VM</h1><p>Pick a system and get a VM that is already set up, with your files in its Downloads folder.</p></div></header>
+      <header class="page-heading"><div><h1>Quick launch</h1><p>Pick a system and get a VM that is already set up, with your files in its Downloads folder.</p></div></header>
       {% csrf_token %}
       <p class="error-flash" role="alert" data-error hidden></p>
 
@@ -27,7 +28,9 @@
         <h2 data-progress-title></h2>
         <p role="status" data-progress-step></p>
         <progress data-progress-bar aria-label="Launching"></progress>
-        <p class="help-text" data-progress-note>You can leave this page: the launch goes on, and is listed here until its VM is running.</p>
+        <p role="status" data-upload-text hidden></p>
+        <progress max="1" value="0" data-upload-bar aria-label="Uploading" hidden></progress>
+        <p class="help-text" data-progress-note></p>
         <div class="form-actions">
           <a class="button button-secondary" data-watch hidden>Watch the installation</a>
           <button class="button-secondary" type="button" data-cancel>Cancel</button>
@@ -45,9 +48,18 @@
             </select>
           </label>
         </div>
+        <div class="form-group" role="group" aria-labelledby="launch-files-label">
+          <span id="launch-files-label">Files from your computer</span>
+          <div class="launch-drop" data-drop>
+            <ul class="launch-list" data-chosen hidden></ul>
+            <div class="launch-drop-row"><button class="button-secondary" type="button" data-choose>Choose files</button><span>or drop them here</span></div>
+            <input type="file" multiple hidden data-file-input />
+          </div>
+          <small>They are kept on the machine only until the VM has them, and never run there.</small>
+        </div>
         <label class="form-group">Files to download, one URL per line
           <textarea name="urls" rows="4" spellcheck="false" autocomplete="off" placeholder="https://example.com/setup.exe"></textarea>
-          <small>The VM downloads them itself. They never touch the machine it runs on.</small>
+          <small>The VM downloads these itself. They never touch the machine it runs on.</small>
         </label>
         <label class="checkbox-row" data-desktop-row><input type="checkbox" name="desktop" checked /> With a desktop and a browser</label>
         <label class="checkbox-row" data-license-row hidden><input type="checkbox" name="accept_windows_license" />

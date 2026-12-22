@@ -396,6 +396,10 @@ func TestRefusedLaunches(t *testing.T) {
 		"space":          {System: "debian-13", URLs: []string{"https://a.com/a b"}},
 		"no host":        {System: "debian-13", URLs: []string{"https://:80/a"}},
 		"too many":       {System: "debian-13", URLs: make([]string, 21)},
+		"too many both":  {System: "debian-13", URLs: []string{"https://a.com/"}, Files: make([]server.VMLaunchUpload, 20)},
+		"file name":      {System: "debian-13", Files: []server.VMLaunchUpload{{Name: ".."}}},
+		"negative size":  {System: "debian-13", Files: []server.VMLaunchUpload{{Name: "a", Size: -1}}},
+		"too big":        {System: "debian-13", Files: []server.VMLaunchUpload{{Name: "a", Size: 1 << 60}, {Name: "b", Size: 40 << 30}}},
 		"name":           {System: "debian-13", Name: "../x"},
 		"taken":          {System: "debian-13", Name: "taken"},
 		"vcpus":          {System: "debian-13", VCPUs: 5},
@@ -415,7 +419,8 @@ func TestRefusedLaunches(t *testing.T) {
 
 func TestSeeds(t *testing.T) {
 	img, _ := findImage("debian-13", "arm64", false)
-	seed, err := launchSeed(img, "My.Box", "abc", "http://h/launch/t", []string{"https://a/$(reboot)'\""})
+	seed, err := launchSeed(img, "My.Box", "abc", "http://h/launch/t",
+		downloads([]server.VMLaunchFile{{URL: "https://a/$(reboot)'\""}, {Name: "my app.exe"}}, "http://h/launch/t"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,7 +436,7 @@ func TestSeeds(t *testing.T) {
 		t.Errorf("hostname = %q", config.Hostname)
 	}
 	list, _ := base64.StdEncoding.DecodeString(config.Files[1].Content)
-	if string(list) != "https://a/$(reboot)'\"\t$(reboot)'_\n" {
+	if string(list) != "https://a/$(reboot)'\"\t$(reboot)'_\nhttp://h/launch/t/files/1\tmy app.exe\n" {
 		t.Errorf("urls = %q", list)
 	}
 

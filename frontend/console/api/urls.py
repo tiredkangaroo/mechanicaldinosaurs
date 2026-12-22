@@ -20,6 +20,7 @@ urlpatterns = [
     path("launch-options/", views.api_launch_options, name="api_launch_options"),
     path("launches/", views.api_launches, name="api_launches"),
     path(f"{VM}/launch/", views.api_vm_launch, name="api_vm_launch"),
+    path(f"{VM}/launch/content/", views.api_vm_launch_content, name="api_vm_launch_content"),
     path(f"{M}/vm-options/", views.api_vm_options, name="api_vm_options"),
     path(f"{M}/vms/", views.api_vms, name="api_vms"),
     path(f"{VM}/", views.api_vm, name="api_vm"),

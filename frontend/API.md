@@ -195,16 +195,17 @@ What can be used to create a VM:
 {"boot_files": ["debian-12.iso"], "max_memory_mb": 16384, "max_cpus": 8, "max_disk_gb": 476}
 ```
 
-### Launching VMs
+### Quick launch
 
-Makes a VM whose system is already set up and logged in, and has the VM
-download files into its Downloads folder.
+Makes a VM whose system is already set up and logged in, and puts
+files into its Downloads folder: the VM downloads URLs itself, and gets files that
+you upload from the machine.
 
 - `GET /launch-options/` — `vms:read` — what each machine can launch:
 
   ```json
   {"browser_display": true, "machines": [
-    {"machine": "box", "arch": "amd64", "max_vcpus": 8, "launches": [],
+    {"machine": "box", "arch": "amd64", "max_vcpus": 8, "uploads": true, "launches": [],
      "systems": [{"id": "debian-13", "name": "Debian 13", "family": "linux", "variants": [
        {"desktop": true, "ready": false, "vcpus": 2, "memory_mib": 4096, "disk_gib": 40,
         "min_memory_mib": 2048, "min_disk_gib": 20}]}]},
@@ -212,14 +213,16 @@ download files into its Downloads folder.
   ```
 
   `ready` is false if the system has to be downloaded or installed first, which
-  the first launch does. `launches` holds the launches that have no VM (yet).
+  the first launch does. `uploads` is true if the machine takes `files` (below).
+  `launches` holds the launches that have no VM (yet).
 - `POST /launches/` — `vms:write` — launches a VM. Returns `202` with the
   launch, before the VM exists.
 
   | Field | Type | |
   | --- | --- | --- |
   | `os` | string | Required, a system `id` |
-  | `urls` | list of strings | At most 20 `http` or `https` URLs |
+  | `urls` | list of strings | `http` or `https` URLs |
+  | `files` | list of objects | Files you will upload, as `{"name": "setup.sh", "size": 1234}`. At most 20 with `urls` |
   | `desktop` | boolean | Linux with a desktop. Default `false`; Windows always has one |
   | `arch` | string | `amd64` or `arm64`: the architecture the machine must have |
   | `machine` | string | Chosen for you if left out |
@@ -228,6 +231,20 @@ download files into its Downloads folder.
   | `accept_windows_license` | boolean | Must be `true` for Windows: accepts Microsoft's evaluation license terms |
 
   `409` if no machine can launch it.
+- `PUT /machines/{machine}/vms/{vm}/launch/content/?file=1&offset=0` — `vms:write`
+  — uploads one of the launch's `files`; the VM starts once all have arrived. `file`
+  is its position (from 0) in the `files` of the launch that `POST` returned, where
+  uploads come after URLs and have an empty `url`. The body is the raw content, with a
+  `Content-Length`. Send large files in parts, in order, with the `offset` each starts
+  at; a part that failed can be sent again. Returns
+  `{"name": "setup.sh", "received": 1234, "complete": true}`. The launch fails if
+  nothing arrives for 30 minutes, and the files are deleted from the machine once the
+  VM has them.
+
+  ```bash
+  curl -X PUT -H "Authorization: Bearer $KEY" --data-binary @setup.sh \
+    "https://…/api/v1/machines/box/vms/debian-13-x7kq/launch/content/?file=0"
+  ```
 - `GET /machines/{machine}/vms/{vm}/launch/` — `vms:read` — how it's going:
 
   ```json
@@ -853,7 +870,7 @@ Event names are `<area>.<what happened>`. Common ones:
 | `auth` | `login`, `login_failed`, `logout`, `login_page_viewed` |
 | `dashboard` | `viewed`, `data_loaded` |
 | `machine` | `list_viewed`, `viewed`, `data_loaded`, `created`, `deleted`, `tunnel_linked`, `tunnel_unlinked`, `iso_downloaded`, `shell_opened`, `shell_closed`, `shell_sessions_viewed` |
-| `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed`, `launch_form_viewed`, `launch_options_viewed`, `launched`, `launch_viewed`, `launch_cancelled`, `display_opened`, `shared_folder_viewed`, `shared_folder_set`, `shared_folder_deleted`, `shared_files_listed`, `shared_file_created`, `shared_file_uploaded`, `shared_file_downloaded`, `shared_file_moved`, `shared_file_deleted` |
+| `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed`, `launch_form_viewed`, `launch_file_uploaded`, `launch_options_viewed`, `launched`, `launch_viewed`, `launch_cancelled`, `display_opened`, `shared_folder_viewed`, `shared_folder_set`, `shared_folder_deleted`, `shared_files_listed`, `shared_file_created`, `shared_file_uploaded`, `shared_file_downloaded`, `shared_file_moved`, `shared_file_deleted` |
 | `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `metrics_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
 | `pod` | `logs_viewed` |
 | `automation` | `list_viewed`, `viewed`, `create_form_viewed`, `edit_form_viewed`, `created`, `updated`, `run`, `dry_run`, `webhook_called`, `webhook_regenerated`, `enabled`, `disabled`, `deleted`, `history_cleared` |
@@ -882,6 +899,7 @@ The full list is in `console/audit_events.py`.
 | GET | `/launch-options/` | `vms:read` |
 | POST | `/launches/` | `vms:write` |
 | GET, DELETE | `/machines/{m}/vms/{vm}/launch/` | `vms:read`, `vms:write` |
+| PUT | `/machines/{m}/vms/{vm}/launch/content/` | `vms:write` |
 | GET | `/machines/{m}/vm-options/` | `vms:read` |
 | GET, POST | `/machines/{m}/vms/` | `vms:read`, `vms:write` |
 | GET, DELETE | `/machines/{m}/vms/{vm}/` | `vms:read`, `vms:write` |

@@ -714,6 +714,7 @@ api_vm_session = endpoint(DELETE=(V_W, vm_session_close))
 api_launch_options = endpoint(GET=(V_R, launching.options_get))
 api_launches = endpoint(POST=(V_W, launching.launch_create))
 api_vm_launch = endpoint(GET=(V_R, launching.launch_get), DELETE=(V_W, launching.launch_cancel))
+api_vm_launch_content = endpoint(PUT=(V_W, launching.launch_upload))
 api_vm_shared_folder = endpoint(
     GET=(V_R, shared.folder_get), PUT=(V_W, shared.folder_set), DELETE=(V_W, shared.folder_delete),
 )

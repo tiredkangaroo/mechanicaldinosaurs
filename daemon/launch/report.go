@@ -38,7 +38,7 @@ func parseReport(text string) (guestReport, bool) {
 			number, rest, _ := strings.Cut(rest, " ")
 			result, detail, _ := strings.Cut(rest, " ")
 			index, err := strconv.Atoi(number)
-			if err != nil || index < 0 || index >= maxURLs {
+			if err != nil || index < 0 || index >= maxFiles {
 				continue
 			}
 			report.files[index] = fileReport{ok: result == "ok", detail: clean(detail, 255)}
@@ -64,9 +64,14 @@ func clean(s string, limit int) string {
 	return s
 }
 
-// ServeHTTP takes reports from VMs, on their own network: POST /launch/<token>.
+// ServeHTTP takes reports from VMs, on their own network: POST /launch/<token>. It also
+// gives them the files that were uploaded for them.
 func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token := strings.TrimPrefix(r.URL.Path, "/launch/")
+	if token, number, ok := strings.Cut(token, "/files/"); ok && r.Method == http.MethodGet {
+		m.serveUpload(w, r, token, number)
+		return
+	}
 	if r.Method != http.MethodPost || token == "" {
 		http.NotFound(w, r)
 		return
@@ -88,15 +93,20 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// byToken finds the launch a VM's token belongs to. m.mu is held.
+func (m *Manager) byToken(token string) *record {
+	for _, l := range m.launches {
+		if l.Token == token {
+			return l
+		}
+	}
+	return nil
+}
+
 func (m *Manager) receive(token string, report guestReport) bool {
 	m.mu.Lock()
 	b := m.buildTokens[token]
-	var l *record
-	for _, candidate := range m.launches {
-		if candidate.Token == token {
-			l = candidate
-		}
-	}
+	l := m.byToken(token)
 	m.mu.Unlock()
 
 	if b != nil {
@@ -124,8 +134,14 @@ func (m *Manager) receive(token string, report guestReport) bool {
 			case ok && file.ok:
 				l.Files[i].State, l.Files[i].Name, l.Files[i].Error = "done", file.detail, ""
 			case ok:
-				l.Files[i].State, l.Files[i].Name, l.Files[i].Error = "failed", "", dv(file.detail, "the download failed")
+				l.Files[i].State, l.Files[i].Error = "failed", dv(file.detail, "the download failed")
+				if l.Files[i].URL != "" {
+					l.Files[i].Name = ""
+				}
 			}
+		}
+		if l.State != stateDownloading {
+			m.removeUploads(l) // the VM has them
 		}
 	})
 	return true

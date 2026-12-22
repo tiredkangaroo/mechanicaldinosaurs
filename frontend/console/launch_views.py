@@ -1,7 +1,9 @@
-"""Launching VMs whose system is already set up, with files downloaded into them.
+"""Quick launch: VMs whose system is already set up, with files put into them.
 
 The machine's daemon does the work (daemon/launch); the console picks the machine and
-shows how it is going. The same handlers serve the launch page and the v1 API.
+shows how it is going. Files added
+from a computer pass through the console to the daemon, which keeps them until the VM
+has fetched them. The same handlers serve the quick launch page and the v1 API.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -15,9 +17,10 @@ from .api.base import APIError, body_fields, respond, ui_endpoint
 from .machine_views import get_machine
 from .models import Machine
 from .ops import OperationError
-from .shared_folder_views import daemon_json, daemon_call
+from .shared_folder_views import TRANSFER_TIMEOUT, daemon_call, daemon_json, upload_body, whole_number
 
-FEATURE = "launching VMs"
+FEATURE = "quick launch"
+UPLOAD_FEATURE = "adding your own files to a quick launch"
 LAUNCH_PATH = "/api/vms/launch"
 LAUNCH_TIMEOUT = (2, 60)  # another VM may be being created on the machine
 
@@ -50,16 +53,21 @@ def launch_options():
         return list(executor.map(machine_launch_options, machines))
 
 
-def choose_machine(options, system, arch, desktop):
+def choose_machine(options, system, arch, desktop, uploads=False):
     """The machine to use when none was asked for: preferably one that has the system ready."""
     candidates = []
+    outdated = False
     for machine in options:
         if arch and machine.get("arch") != arch:
             continue
         for candidate in machine.get("systems", ()):
-            if candidate["id"] == system:
+            if candidate["id"] == system and uploads and not machine.get("uploads"):
+                outdated = True
+            elif candidate["id"] == system:
                 ready = any(v["ready"] for v in candidate["variants"] if v["desktop"] == desktop or candidate["family"] == "windows")
                 candidates.append((not ready, len(candidates), machine["machine"]))
+    if not candidates and outdated:
+        raise _too_old_for_uploads()
     if not candidates:
         problems = "; ".join(f"{m['machine']}: {m['error']}" for m in options if m.get("error"))
         raise OperationError(
@@ -67,6 +75,10 @@ def choose_machine(options, system, arch, desktop):
             status=409,
         )
     return min(candidates)[2]
+
+
+def _too_old_for_uploads():
+    return OperationError(f"This machine's daemon is too old for {UPLOAD_FEATURE}. Update it to the latest release.", status=502)
 
 
 # --- handlers (request.api_data holds the JSON body) -----------------------------------
@@ -88,7 +100,7 @@ def options_get(request):
 
 
 def launch_create(request):
-    data = body_fields(request.api_data, (*TEXT_FIELDS, *NUMBER_FIELDS, *FLAG_FIELDS, "urls"), required=("os",))
+    data = body_fields(request.api_data, (*TEXT_FIELDS, *NUMBER_FIELDS, *FLAG_FIELDS, "urls", "files"), required=("os",))
     for field in TEXT_FIELDS:
         if not isinstance(data.get(field, ""), str):
             raise APIError(f"{field} must be a string.")
@@ -102,6 +114,13 @@ def launch_create(request):
     urls = data.get("urls", [])
     if not isinstance(urls, list) or not all(isinstance(url, str) for url in urls):
         raise APIError("urls must be a list of strings.")
+    files = data.get("files", [])
+    if not isinstance(files, list) or not all(
+        isinstance(file, dict) and set(file) == {"name", "size"} and isinstance(file["name"], str)
+        and isinstance(file["size"], int) and not isinstance(file["size"], bool) and 0 <= file["size"] < 2 ** 63
+        for file in files
+    ):
+        raise APIError('files must be a list of objects with a "name" and a "size" in bytes.')
     arch = data.get("arch", "")
     if arch not in ("", "amd64", "arm64"):
         raise APIError('arch must be "amd64" or "arm64".')
@@ -110,16 +129,20 @@ def launch_create(request):
     machine_name = data.get("machine", "")
     if machine_name:
         machine = get_machine(machine_name)
-        if arch:
-            actual = daemon_json(machine, "GET", LAUNCH_PATH + "-options", feature=FEATURE)["arch"]
-            if actual != arch:
-                raise OperationError(f"{machine_name} is {actual}, not {arch}.", status=409)
+        if arch or files:
+            options = daemon_json(machine, "GET", LAUNCH_PATH + "-options", feature=FEATURE)
+            if arch and options["arch"] != arch:
+                raise OperationError(f"{machine_name} is {options['arch']}, not {arch}.", status=409)
+            if files and not options.get("uploads"):  # it would launch the VM without them
+                raise _too_old_for_uploads()
     else:
-        machine = get_machine(choose_machine(launch_options(), data["os"], arch, desktop))
+        machine = get_machine(choose_machine(launch_options(), data["os"], arch, desktop, bool(files)))
     # The URLs themselves aren't recorded: they can hold secrets.
-    audit.annotate(request, metadata={"os": data["os"], "desktop": desktop, "url_count": len(urls), "machine": machine.name})
+    audit.annotate(request, metadata={
+        "os": data["os"], "desktop": desktop, "url_count": len(urls), "file_count": len(files), "machine": machine.name,
+    })
     launch = daemon_json(machine, "POST", LAUNCH_PATH, feature=FEATURE, timeout=LAUNCH_TIMEOUT, json={
-        "system": data["os"], "urls": urls, "name": data.get("name", "").strip(),
+        "system": data["os"], "urls": urls, "files": files, "name": data.get("name", "").strip(),
         **{field: data.get(field, 0) for field in NUMBER_FIELDS},
         **{field: data.get(field, False) for field in FLAG_FIELDS},
     })
@@ -137,6 +160,28 @@ def launch_cancel(request, machine_name, vm_name):
     return respond(status=204)
 
 
+def launch_upload(request, machine_name, vm_name):
+    """Take part of a file for a launch: the raw body, from ``offset`` on."""
+    index = whole_number(request, "file", "")
+    offset = whole_number(request, "offset", "0")
+    audit.annotate(request, context={"file_path": f"file {index}"})
+    body, length = upload_body(request)
+    result = daemon_json(
+        get_machine(machine_name), "PUT", LAUNCH_PATH + "/content", feature=UPLOAD_FEATURE, timeout=TRANSFER_TIMEOUT,
+        data=body, params={"name": vm_name, "file": index, "offset": offset},
+    )
+    if result["complete"]:
+        audit.annotate(request, context={"file_path": result["name"]}, metadata={"file_path": result["name"], "size": result["received"]})
+    elif offset + length > result["received"]:
+        raise APIError("The upload was cut short. Send this part again.")
+    else:
+        request.audit_skip = True  # one audit entry per file, when it is complete
+    return respond(result)
+
+
+launch_upload.raw_body = True
+
+
 @login_required
 def launch_page(request):
     return render(request, "launch.html")
@@ -145,3 +190,4 @@ def launch_page(request):
 launch_options_data = ui_endpoint(GET=options_get)
 launch_vms = ui_endpoint(POST=launch_create)
 vm_launch = ui_endpoint(GET=launch_get, DELETE=launch_cancel)
+vm_launch_content = ui_endpoint(PUT=launch_upload)

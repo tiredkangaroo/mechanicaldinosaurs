@@ -190,7 +190,7 @@ def content_get(request, machine_name, vm_name):
     return response
 
 
-def _whole_number(request, name, default):
+def whole_number(request, name, default):
     try:
         value = int(request.GET.get(name, default))
     except ValueError:
@@ -198,6 +198,15 @@ def _whole_number(request, name, default):
     if value < 0:
         raise APIError(f"{name} must be a whole number.")
     return value
+
+
+def upload_body(request):
+    """The raw request body, to pass on without holding it in memory, and its length."""
+    if "Transfer-Encoding" in request.headers:
+        raise APIError("Send a Content-Length header instead of a chunked body.", status=411)
+    length = int(request.META.get("CONTENT_LENGTH") or 0)
+    # an empty generator would be sent without a body length, so use bytes for that
+    return (iter(lambda: request.read(READ_SIZE), b"") if length else b""), length
 
 
 def content_put(request, machine_name, vm_name):
@@ -208,20 +217,16 @@ def content_put(request, machine_name, vm_name):
     """
     file_path = _path(request.GET.get("path", ""))
     _audit_path(request, file_path)
-    if "Transfer-Encoding" in request.headers:
-        raise APIError("Send a Content-Length header instead of a chunked body.", status=411)
-    length = int(request.META.get("CONTENT_LENGTH") or 0)
+    body, length = upload_body(request)
     upload_id = request.GET.get("upload_id")
     if upload_id:
-        offset = _whole_number(request, "offset", "")
-        total = _whole_number(request, "total", "")
+        offset = whole_number(request, "offset", "")
+        total = whole_number(request, "total", "")
     else:
         if "offset" in request.GET or "total" in request.GET:
             raise APIError("offset and total need an upload_id.")
         upload_id, offset, total = str(uuid.uuid4()), 0, length
 
-    # an empty generator would be sent without a body length, so use bytes for that
-    body = iter(lambda: request.read(READ_SIZE), b"") if length else b""
     result = upload_chunk(
         get_machine(machine_name), vm_name, file_path, body, upload_id=upload_id, offset=offset, total=total,
     )

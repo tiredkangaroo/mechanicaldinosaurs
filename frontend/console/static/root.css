@@ -460,6 +460,13 @@ iframe { border: 1px solid var(--app-line) !important; border-radius: 8px; backg
 .launch-progress progress { width: 100%; height: 8px; accent-color: var(--app-accent-strong); }
 .launch-list { margin: 0; padding: 0; list-style: none; font-size: 13px; overflow-wrap: anywhere; }
 .launch-list li { padding: 5px 0; color: var(--app-muted); }
+#launch-files-label { font-size: 13px; font-weight: 600; }
+.launch-drop { border: 1px dashed var(--app-line); border-radius: 9px; padding: 12px 14px; font-weight: 400; }
+.launch-drop.is-dropping { border-color: var(--app-accent); outline: 1px solid var(--app-accent); }
+.launch-drop .launch-list { margin-bottom: 10px; }
+.launch-drop .launch-list li { display: flex; align-items: baseline; gap: 10px; }
+.launch-drop .launch-list button { margin-left: auto; }
+.launch-drop-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--app-muted); font-size: 13px; }
 .launch-list strong { color: var(--app-ink); }
 .launch-status .is-error { color: var(--app-danger); }
 

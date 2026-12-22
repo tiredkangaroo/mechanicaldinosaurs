@@ -300,6 +300,7 @@ var DeleteSharedFileRequest = StaticRequestInfo[SharedFileReq, struct{}]{
 type VMLaunchOptions struct {
 	Arch     string           `json:"arch"` // "amd64" or "arm64"
 	MaxVCPUs uint             `json:"max_vcpus"`
+	Uploads  bool             `json:"uploads"` // whether files can be uploaded for a launch
 	Systems  []VMLaunchSystem `json:"systems"`
 }
 
@@ -323,15 +324,32 @@ type VMLaunchVariant struct {
 
 // LaunchVMReq asks for a VM. Everything but the system can be left out.
 type LaunchVMReq struct {
-	System               string   `json:"system"`
-	Desktop              bool     `json:"desktop"` // Windows always has one
-	URLs                 []string `json:"urls"`
-	Name                 string   `json:"name"`
-	VCPUs                uint     `json:"vcpus"`
-	MemoryMiB            uint     `json:"memory_mib"`
-	DiskGiB              uint     `json:"disk_gib"`
-	AcceptWindowsLicense bool     `json:"accept_windows_license"`
+	System               string           `json:"system"`
+	Desktop              bool             `json:"desktop"` // Windows always has one
+	URLs                 []string         `json:"urls"`
+	Files                []VMLaunchUpload `json:"files"` // to be sent with PUT on VMLaunchContentPath
+	Name                 string           `json:"name"`
+	VCPUs                uint             `json:"vcpus"`
+	MemoryMiB            uint             `json:"memory_mib"`
+	DiskGiB              uint             `json:"disk_gib"`
+	AcceptWindowsLicense bool             `json:"accept_windows_license"`
 }
+
+type VMLaunchUpload struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// VMLaunchUploaded answers a part of a file.
+type VMLaunchUploaded struct {
+	Name     string `json:"name"`
+	Received int64  `json:"received"`
+	Complete bool   `json:"complete"`
+}
+
+// VMLaunchContentPath takes the files of a launch, in parts, with the query parameters
+// name (the VM's), file (its position in the launch's files) and offset.
+const VMLaunchContentPath = "/api/vms/launch/content"
 
 type VMLaunch struct {
 	Name       string `json:"name"`
@@ -349,8 +367,9 @@ type VMLaunch struct {
 }
 
 type VMLaunchFile struct {
-	URL   string `json:"url"`
-	State string `json:"state"` // "waiting", "done" or "failed"
+	URL   string `json:"url"`            // empty if the file is uploaded
+	Size  int64  `json:"size,omitempty"` // of an uploaded file
+	State string `json:"state"`          // "uploading", "waiting", "done" or "failed"
 	Name  string `json:"name,omitempty"`
 	Error string `json:"error,omitempty"`
 }

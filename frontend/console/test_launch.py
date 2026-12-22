@@ -19,15 +19,15 @@ def system(id, family="linux", ready=False):
 
 
 OPTIONS = {
-    "intel1": {"arch": "amd64", "max_vcpus": 8, "systems": [system("debian-13"), system("windows-11", "windows")]},
+    "intel1": {"arch": "amd64", "max_vcpus": 8, "uploads": True, "systems": [system("debian-13"), system("windows-11", "windows")]},
     "intel2": {"arch": "amd64", "max_vcpus": 8, "systems": [system("debian-13", ready=True), system("windows-11", "windows")]},
-    "pi": {"arch": "arm64", "max_vcpus": 4, "systems": [system("debian-13")]},
+    "pi": {"arch": "arm64", "max_vcpus": 4, "uploads": True, "systems": [system("debian-13")]},
 }
 
 
 def launch(name="box", state="preparing", has_vm=False):
     return {"name": name, "system": "debian-13", "system_name": "Debian 13", "desktop": True, "state": state, "has_vm": has_vm,
-            "files": [{"url": SECRET_URL, "state": "waiting"}], "created_at": "2026-12-22T09:00:00Z"}
+            "files": [{"url": SECRET_URL, "state": "waiting"}, {"url": "", "name": "a.txt", "size": 5, "state": "uploading"}], "created_at": "2026-12-22T09:00:00Z"}
 
 
 class FakeDaemons:
@@ -45,6 +45,11 @@ class FakeDaemons:
             return FakeResponse(data=OPTIONS[machine.name])
         if path == "/api/vms/launches":
             return FakeResponse(data=[launch(), launch("done", "ready", True)])
+        if path == "/api/vms/launch/content":
+            body = kwargs["data"] if isinstance(kwargs["data"], bytes) else b"".join(kwargs["data"])
+            self.posted.append((machine.name, method, path, (params, body)))
+            received = params["offset"] + len(body)
+            return FakeResponse(data={"name": "a.txt", "received": received, "complete": received == 5})
         self.posted.append((machine.name, method, path, json))
         if method == "GET" and params["name"] == "missing":
             return FakeResponse(404, {"error": "this VM wasn't launched from an image"})
@@ -80,7 +85,7 @@ class LaunchTests(APITestCase):
         machines = {m["machine"]: m for m in data["machines"]}
         self.assertEqual(set(machines), {"intel1", "intel2", "pi", "old", "off"})
         self.assertEqual([entry["name"] for entry in machines["pi"]["launches"]], ["box"])
-        self.assertIn("too old for launching VMs", machines["old"]["error"])
+        self.assertIn("too old for quick launch", machines["old"]["error"])
         self.assertIn("Could not reach", machines["off"]["error"])
 
     def test_chooses_a_machine(self):
@@ -103,7 +108,7 @@ class LaunchTests(APITestCase):
         name, method, path, sent = self.daemons.posted[-1]
         self.assertEqual((name, method, path), ("intel2", "POST", "/api/vms/launch"))
         self.assertEqual(sent, {
-            "system": "debian-13", "urls": [SECRET_URL], "name": "box", "vcpus": 0, "memory_mib": 4096, "disk_gib": 0,
+            "system": "debian-13", "urls": [SECRET_URL], "files": [], "name": "box", "vcpus": 0, "memory_mib": 4096, "disk_gib": 0,
             "desktop": True, "accept_windows_license": False,
         })
         event = self.last_event()
@@ -114,10 +119,46 @@ class LaunchTests(APITestCase):
         for data in (
             {}, {"os": 5}, {"os": "debian-13", "urls": "x"}, {"os": "debian-13", "urls": [1]}, {"os": "debian-13", "arch": "mips"},
             {"os": "debian-13", "vcpus": -1}, {"os": "debian-13", "vcpus": True}, {"os": "debian-13", "desktop": "yes"},
-            {"os": "debian-13", "extra": 1},
+            {"os": "debian-13", "extra": 1}, {"os": "debian-13", "files": "a"}, {"os": "debian-13", "files": [{"name": "a"}]},
+            {"os": "debian-13", "files": [{"name": "a", "size": "5"}]}, {"os": "debian-13", "files": [{"name": "a", "size": -1}]},
+            {"os": "debian-13", "files": [{"name": "a", "size": 1, "url": ""}]},
         ):
             self.assertEqual(self.launch(**data).status_code, 400, data)
         self.assertEqual(self.daemons.posted, [])
+
+    def test_files_need_a_daemon_that_takes_them(self):
+        files = [{"name": "a.txt", "size": 5}]
+        # intel2 has the system ready, but would launch the VM without the files
+        response = self.launch(os="debian-13", desktop=True, files=files)
+        self.assertEqual((response.status_code, response.json()["machine"]), (202, "intel1"))
+        self.assertEqual(self.daemons.posted[-1][3]["files"], files)
+        response = self.launch(os="debian-13", machine="intel2", files=files)
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("too old for adding your own files", response.json()["error"])
+        Machine.objects.filter(name="intel1").delete()
+        response = self.launch(os="debian-13", arch="amd64", files=files)
+        self.assertIn("too old for adding your own files", response.json()["error"])
+        self.assertEqual(len(self.daemons.posted), 1)
+
+    def test_upload(self):
+        url = reverse("api_vm_launch_content", kwargs={"machine_name": "pi", "vm_name": "box"})
+        headers = {"Authorization": f"Bearer {self.key}"}
+
+        def put(query, body, key_headers=headers):
+            return self.client.put(url + query, body, content_type="application/octet-stream", headers=key_headers)
+
+        before = AuditLog.objects.count()
+        self.assertEqual(put("?file=1&offset=0", b"he").json(), {"name": "a.txt", "received": 2, "complete": False})
+        self.assertEqual(AuditLog.objects.count(), before)
+        self.assertTrue(put("?file=1&offset=2", b"llo").json()["complete"])
+        self.assertEqual(self.daemons.posted[-1], ("pi", "PUT", "/api/vms/launch/content", ({"name": "box", "file": 1, "offset": 2}, b"llo")))
+        event = self.last_event()
+        self.assertEqual((event.action, event.target_id), ("vm.launch_file_uploaded", "pi/box"))
+        self.assertEqual((event.metadata["file_path"], event.metadata["size"]), ("a.txt", 5))
+        for query in ("", "?file=x", "?file=-1", "?file=1&offset=x"):
+            self.assertEqual(put(query, b"a").status_code, 400, query)
+        reader = _make_key(self.user, ["vms:read"])
+        self.assertEqual(put("?file=1", b"hello", {"Authorization": f"Bearer {reader}"}).status_code, 403)
 
     def test_status_and_cancel(self):
         url = reverse("api_vm_launch", kwargs={"machine_name": "pi", "vm_name": "box"})

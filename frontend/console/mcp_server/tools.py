@@ -287,13 +287,13 @@ TOOLS = [
          "DELETE", VM_PATH + "sessions/{session_id}/",
          params={**VM_ARGS, "session_id": SESSION_ID}, destructive=True),
 
-    # Launching
-    Tool("get_launch_options", "Get launch options",
-         "The systems each machine can launch already set up (Ubuntu, Debian, Fedora, Windows), whether "
+    # Quick launch
+    Tool("get_launch_options", "Get quick launch options",
+         "Quick launch: the systems each machine can launch already set up (Ubuntu, Debian, Fedora, Windows), whether "
          "they are ready or have to be installed first, and the launches that have no VM yet.",
          "GET", "/api/v1/launch-options/"),
-    Tool("launch_vm", "Launch VM",
-         "Make a VM whose system is already set up and logged in, and have it download files into its "
+    Tool("launch_vm", "Quick launch VM",
+         "Quick launch: make a VM whose system is already set up and logged in, and have it download files into its "
          "Downloads folder. Returns at once; follow it with get_vm_launch. The first launch of Windows on a "
          "machine takes about an hour, of a Linux desktop about 10 minutes, later ones a few minutes at most.",
          "POST", "/api/v1/launches/", params={
@@ -308,11 +308,11 @@ TOOLS = [
              "disk_gib": integer("Disk size in GiB. Leave out for a sensible size.", minimum=1),
              "accept_windows_license": boolean("Must be true for Windows. Only set it if the user accepts Microsoft's evaluation license terms."),
          }, required=("os",)),
-    Tool("get_vm_launch", "Get VM launch",
-         "How launching a VM is going (preparing, starting, downloading, ready or failed), and each file's result.",
+    Tool("get_vm_launch", "Get VM quick launch",
+         "How quick launching a VM is going (preparing, starting, downloading, ready or failed), and each file's result.",
          "GET", VM_PATH + "launch/", params=VM_ARGS),
-    Tool("cancel_vm_launch", "Cancel VM launch",
-         "Cancel a launch that has no VM yet. If it has one, use delete_vm.",
+    Tool("cancel_vm_launch", "Cancel VM quick launch",
+         "Cancel a quick launch that has no VM yet. If it has one, use delete_vm.",
          "DELETE", VM_PATH + "launch/", params=VM_ARGS, destructive=True),
 
     # Shared folders

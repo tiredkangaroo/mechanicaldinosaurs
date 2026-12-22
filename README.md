@@ -35,7 +35,7 @@ it provides this info by running a server in the background and collecting this 
 the UI for the whole thing. you can manage multiple machines from the console. you can:
 
 - view a machine, it's stats and the virtual machines running on it
-- launch a vm with ubuntu, debian, fedora or windows already set up and your files downloaded into it
+- quick launch a vm with ubuntu, debian, fedora or windows already set up and your files in it
 - make & manage virtual machines, see and use their display in the browser, and share files with them
 - make & manage kubernutes deployments
 - view a machine's ports, the services related to the ports (deployments, native processes, etc.) and the cloudflare tunnel ingress to these ports (if any)
@@ -107,9 +107,9 @@ sudo virsh net-autostart default
 
 2. make sure cgroups is enabled (this is disabled by default on raspberry pis!!!). [here's](https://docs.k3s.io/installation/requirements?os=pi#cgroups) some information.
 
-### launching vms
+### quick launch
 
-"Launch VM" on the overview makes a vm that is already set up: pick a system, an architecture and the URLs of the files you want, and you end up on the vm's display, logged in, with the files in its downloads folder. the vm downloads the files itself, so they never touch the daemon's machine.
+"Quick launch" on the overview makes a vm that is already set up: pick a system, an architecture and your files (from your computer, or URLs), and you end up on the vm's display, logged in, with the files in its downloads folder. the vm downloads URLs itself, so those files never touch the daemon's machine. files from your computer are kept in `launches` in the daemon's data folder until the vm has them. they're never run there.
 
 - linux: ubuntu 26.04 and 24.04, debian 13 and 12, fedora 45, on x86-64 and arm64, with or without a desktop (xfce). made from the official cloud images.
 - windows: windows 11 enterprise, server 2025 and server 2022, on x86-64 only. these are microsoft's free evaluation editions, whose license you have to accept: they work for 90 days (windows 11) or 180 days (server) from when they were installed.

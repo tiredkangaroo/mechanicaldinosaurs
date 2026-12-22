@@ -1,8 +1,8 @@
 // Package launch makes VMs whose operating system is already set up: pick a system,
-// give it some URLs, and get a running VM that has downloaded them.
+// give it some files, and get a running VM that has them.
 //
 // The VM downloads the files itself, as an ordinary user. This machine never fetches
-// or opens them.
+// URLs, and only stores files that are uploaded until the VM has them; see uploads.go.
 //
 // The package has no libvirt dependency so it can be built and tested on any OS.
 package launch
@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ const (
 )
 
 const (
-	maxURLs      = 20
+	maxFiles     = 20 // URLs and uploads together
 	maxURLLength = 2048
 )
 
@@ -70,7 +71,9 @@ type record struct {
 	Token     string          `json:"token"` // lets the VM say how it is doing, and nothing else
 	BaseImage string          `json:"base_image"`
 
-	cancel context.CancelFunc
+	cancel     context.CancelFunc
+	writing    bool      // part of an upload is being written
+	lastUpload time.Time // when the last part arrived, or the launch started
 }
 
 // Manager runs launches.
@@ -145,7 +148,7 @@ func (m *Manager) reportURL(token string) (string, error) {
 
 // Options is what can be launched on this machine.
 func (m *Manager) Options() server.VMLaunchOptions {
-	options := server.VMLaunchOptions{Arch: m.arch, MaxVCPUs: m.vms.MaxVCPUs(), Systems: []server.VMLaunchSystem{}}
+	options := server.VMLaunchOptions{Arch: m.arch, MaxVCPUs: m.vms.MaxVCPUs(), Uploads: true, Systems: []server.VMLaunchSystem{}}
 	for _, system := range Systems {
 		if _, ok := system.Source[m.arch]; !ok {
 			continue
@@ -178,15 +181,27 @@ func (m *Manager) Launch(req server.LaunchVMReq) (*server.VMLaunch, error) {
 	if img.Family == windows && !req.AcceptWindowsLicense {
 		return nil, invalid("Windows can only be launched if you accept Microsoft's license terms for the evaluation version")
 	}
-	if len(req.URLs) > maxURLs {
-		return nil, invalid("at most %d URLs can be given", maxURLs)
+	if len(req.URLs)+len(req.Files) > maxFiles {
+		return nil, invalid("at most %d files can be given", maxFiles)
 	}
-	files := make([]server.VMLaunchFile, 0, len(req.URLs))
+	files := make([]server.VMLaunchFile, 0, len(req.URLs)+len(req.Files))
 	for _, raw := range req.URLs {
 		if err := checkURL(raw); err != nil {
 			return nil, err
 		}
-		files = append(files, server.VMLaunchFile{URL: raw, State: "waiting"})
+		files = append(files, server.VMLaunchFile{URL: raw, State: fileWaiting})
+	}
+	uploadSize := int64(0)
+	for _, f := range req.Files {
+		name, err := uploadName(f.Name)
+		if err != nil {
+			return nil, err
+		}
+		if f.Size < 0 || f.Size > math.MaxInt64-uploadSize {
+			return nil, invalid("%q has an impossible size", f.Name)
+		}
+		uploadSize += f.Size
+		files = append(files, server.VMLaunchFile{Name: name, Size: f.Size, State: fileUploading})
 	}
 
 	config := server.VMConfig{Name: req.Name, VCPUs: req.VCPUs, MemoryMiB: req.MemoryMiB, DiskGiB: req.DiskGiB, GraphicsType: "vnc"}
@@ -211,6 +226,9 @@ func (m *Manager) Launch(req server.LaunchVMReq) (*server.VMLaunch, error) {
 	}
 	if minMemory, minDisk := img.smallest(); config.MemoryMiB < minMemory || config.DiskGiB < minDisk {
 		return nil, invalid("%s needs at least %d MiB of memory and a %d GiB disk", img.Name, minMemory, minDisk)
+	}
+	if uint64(uploadSize)>>30 >= uint64(config.DiskGiB) {
+		return nil, invalid("the files don't fit on a %d GiB disk", config.DiskGiB)
 	}
 	if _, err := m.reportURL(""); err != nil {
 		return nil, server.ErrorResponse{Status: http.StatusServiceUnavailable, Message: err.Error()}
@@ -237,6 +255,7 @@ func (m *Manager) Launch(req server.LaunchVMReq) (*server.VMLaunch, error) {
 	if err := os.MkdirAll(m.launchDir(l.Name), 0755); err != nil {
 		return nil, err
 	}
+	m.removeUploads(l) // of an earlier launch that failed
 	if err := m.save(l); err != nil {
 		return nil, err
 	}
@@ -291,7 +310,7 @@ func (m *Manager) update(l *record, change func()) {
 // start runs l in the background. m.mu is held, or nothing else uses m yet.
 func (m *Manager) start(l *record) {
 	ctx, cancel := context.WithCancel(m.ctx)
-	l.cancel = cancel
+	l.cancel, l.lastUpload = cancel, time.Now()
 	go func() {
 		defer cancel()
 		err := m.run(ctx, l)
@@ -299,7 +318,10 @@ func (m *Manager) start(l *record) {
 			return
 		}
 		slog.Error("launching vm", "name", l.Name, "error", err)
-		m.update(l, func() { l.State, l.Step, l.Error = stateFailed, "", err.Error() })
+		m.update(l, func() {
+			l.State, l.Step, l.Error = stateFailed, "", err.Error()
+			m.removeUploads(l)
+		})
 	}()
 }
 
@@ -317,11 +339,14 @@ func (m *Manager) run(ctx context.Context, l *record) error {
 		base = b.path
 	}
 
+	if err := m.waitForUploads(ctx, l); err != nil {
+		return err
+	}
 	reportURL, err := m.reportURL(l.Token)
 	if err != nil {
 		return err
 	}
-	files, err := launchSeed(img, l.Name, l.Token[:12], reportURL, urls(l.Files))
+	files, err := launchSeed(img, l.Name, l.Token[:12], reportURL, downloads(l.Files, reportURL))
 	if err != nil {
 		return err
 	}
@@ -344,16 +369,24 @@ func (m *Manager) run(ctx context.Context, l *record) error {
 	if err != nil {
 		l.BaseImage = ""
 		l.State, l.Error = stateFailed, err.Error()
+		m.removeUploads(l)
 		return m.save(l)
 	}
 	m.removeOldImages()
 	return nil
 }
 
-func urls(files []server.VMLaunchFile) []string {
-	list := make([]string, len(files))
+// download is a file for the VM to fetch, and what to call it unless the server says.
+type download struct{ url, name string }
+
+func downloads(files []server.VMLaunchFile, reportURL string) []download {
+	list := make([]download, len(files))
 	for i, f := range files {
-		list[i] = f.URL
+		if f.URL != "" {
+			list[i] = download{f.URL, fileName(f.URL)}
+		} else {
+			list[i] = download{fmt.Sprintf("%s/files/%d", reportURL, i), f.Name}
+		}
 	}
 	return list
 }
@@ -364,6 +397,9 @@ func (m *Manager) describe(l *record) *server.VMLaunch {
 	out.HasVM = l.BaseImage != "" && l.State != statePreparing
 	out.Files = append([]server.VMLaunchFile{}, l.Files...)
 	if l.State == statePreparing {
+		if uploading(l) {
+			out.Step = "Waiting for the files to be uploaded"
+		}
 		if img, err := findImage(l.System, m.arch, l.Desktop); err == nil {
 			if b := m.builds[img.key()]; b != nil {
 				out.Step, out.InstallingIn = b.progress()
