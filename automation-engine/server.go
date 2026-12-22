@@ -1,44 +1,50 @@
 package main
 
 import (
-	"crypto/subtle"
+	"log"
 	"log/slog"
 	"os"
-	"sync/atomic"
 
 	"github.com/labstack/echo/v4"
+	"github.com/tiredkangaroo/mechanicaldinosaurs/server"
 )
 
 var AUTOMATION_ENGINE_PORT = os.Getenv("AUTOMATION_ENGINE_PORT")
 var AUTOMATION_ENGINE_SECRET = os.Getenv("AUTOMATION_ENGINE_SECRET")
 
-func serve() {
+// newEngineAuth builds the API's bearer-token check from AUTOMATION_ENGINE_SECRET.
+func newEngineAuth(secret string) (*server.BearerAuth, error) {
+	auth, err := server.NewBearerAuth("AUTOMATION_ENGINE_SECRET", secret)
+	if err != nil {
+		return nil, err
+	}
+	auth.OnFailure = func(e server.AuthEvent) {
+		slog.Warn("request blocked due to invalid authorization", "remote_host", e.RemoteHost, "token_sha256_prefix", e.Fingerprint, "now_blocked", e.Blocked)
+	}
+	return auth, nil
+}
+
+// mustEngineAuth stops the engine if AUTOMATION_ENGINE_SECRET is missing or too short.
+func mustEngineAuth() *server.BearerAuth {
+	auth, err := newEngineAuth(AUTOMATION_ENGINE_SECRET)
+	if err != nil {
+		log.Fatalf("refusing to start: %v", err)
+	}
+	return auth
+}
+
+func serve(auth *server.BearerAuth) {
 	srv := echo.New()
-	registerRoutes(srv)
+	registerRoutes(srv, auth)
 	if err := srv.Start(":" + AUTOMATION_ENGINE_PORT); err != nil {
 		slog.Error("server error", "error", err)
 	}
 }
 
-func registerRoutes(srv *echo.Echo) {
+func registerRoutes(srv *echo.Echo, auth *server.BearerAuth) {
 	api := srv.Group("/api")
 
-	var locked atomic.Bool
-	api.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c echo.Context) error {
-			if locked.Load() {
-				slog.Info("request blocked due to lock", "path", c.Path(), "remote_addr", c.Request().RemoteAddr)
-				return c.JSON(401, map[string]string{"error": "unauthorized"})
-			}
-			authorization := c.Request().Header.Get("Authorization")
-			if subtle.ConstantTimeCompare([]byte(authorization), []byte("Bearer "+AUTOMATION_ENGINE_SECRET)) != 1 {
-				slog.Info("request blocked due to invalid authorization", "path", c.Path(), "remote_addr", c.Request().RemoteAddr)
-				locked.Store(true) // permanently lock the server if an invalid authorization is received
-				return c.JSON(401, map[string]string{"error": "unauthorized"})
-			}
-			return next(c)
-		}
-	})
+	api.Use(auth.Middleware)
 
 	find := func(c echo.Context) (*Automation, error) {
 		a := registry.get(c.Param("id"))
