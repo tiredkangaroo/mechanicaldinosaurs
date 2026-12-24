@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
     <link rel="stylesheet" href="{% static 'usage-charts.css' %}?v=20261224-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
-    <script src="{% static 'usage-charts.js' %}?v=20261224-1"></script>
+    <script src="{% static 'usage-charts.js' %}?v=20261224-2"></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
   </head>
   <body class="app-page">
@@ -124,12 +124,12 @@
         { canvas: "cpu-chart", label: "CPU usage", unit: "percent", series: "cpu_percent" },
         {
           canvas: "memory-chart", label: "Memory usage", unit: "bytes", series: "memory_used_bytes",
-          references: [{ key: "memory_capacity_bytes", name: "Capacity", kind: "limit" }],
+          references: [{ key: "memory_capacity_bytes", kind: "limit" }],
         },
         { canvas: "temp-chart", label: "CPU temperature", unit: "celsius", series: "cpu_temp" },
         {
           canvas: "storage-chart", label: "Storage usage", unit: "bytes", series: "storage_used_bytes",
-          references: [{ key: "storage_capacity_bytes", name: "Capacity", kind: "limit" }],
+          references: [{ key: "storage_capacity_bytes", kind: "limit" }],
         },
       ], {
         onHistory({ latest, points }) {

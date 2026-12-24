@@ -30,6 +30,7 @@ from .deployment_sync import check_http_health, validate_health_check_url
 from .credential_crypto import decrypt_credentials
 from .tunnels_views import _route_origin_for_port, public_routes_for_deployment
 from .deployment_observability import deployment_resource_snapshot
+from .ops import OperationError
 from .views import _dashboard_deployments
 from . import k3
 
@@ -1081,6 +1082,57 @@ class AsyncConsolePageTests(TestCase):
         self.assertIn("No active shell sessions", fragments["sessions"])
         self.assertIn("Cloudflare is not configured", fragments["account_tunnels"])
 
+    DEPLOYMENT = {"namespace": "prod", "deployment_name": "web"}
+
+    @patch("console.k3_views.deployment_details")
+    @patch("console.k3_views.k3.configure")
+    def test_deployment_shell_does_not_wait_for_kubernetes(self, configure_kubernetes, details):
+        response = self.client.get(reverse("deployment_detail", kwargs=self.DEPLOYMENT))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-cache="off"')  # environment variables stay out of localStorage
+        self.assertContains(response, 'data-endpoint="/k3/deployments/prod/web/data/"')
+        self.assertContains(response, "Loading containers")
+        configure_kubernetes.assert_not_called()
+        details.assert_not_called()
+
+    @patch("console.k3_views.deployment_details")
+    def test_deployment_data_endpoint_renders_deployment_fragments(self, details):
+        details.return_value = {
+            "deployment": {
+                "name": "web", "namespace": "prod", "status": "Running", "strategy": "Recreate",
+                "replicas_desired": 2, "replicas_ready": 2, "replicas_running": 2, "labels": {"app": "web"},
+                "health_check_url": "",
+            },
+            "containers": [{
+                "name": "app", "image": "nginx:1", "image_pull_policy": "Always", "env": {"MODE": "<live>"},
+                "env_text": "MODE=<live>", "resources": {"requests": {"cpu": "250m"}, "limits": {}},
+            }],
+            "service_name": "web", "service_cluster_ip": "10.43.0.9", "public_routes_status": "available",
+            "service_ports": [{"port": 80, "target_port": 8080, "public_routes": []}],
+            "pods": [{"name": "web-abc", "status": "Running", "restarts": 0, "ip": "10.42.0.3", "node": "n1"}],
+        }
+        fragments = self.client.get(reverse("deployment_detail_data", kwargs=self.DEPLOYMENT)).json()
+
+        self.assertIn("/k3/deployments/prod/web/stop", fragments["actions"])
+        self.assertIn('form="deployment-update-form"', fragments["actions"])
+        self.assertIn('id="deployment-update-form"', fragments["overview"])
+        self.assertIn("csrfmiddlewaretoken", fragments["overview"])
+        self.assertIn('value="8080:80"', fragments["overview"])
+        self.assertIn("10.43.0.9", fragments["overview"])
+        self.assertIn("nginx:1", fragments["workload"])
+        self.assertIn("MODE=&lt;live&gt;", fragments["workload"])
+        self.assertIn("/k3/pod/prod/web-abc/logs", fragments["workload"])
+        self.assertEqual(AuditLog.objects.latest("id").action, "deployment.data_loaded")
+
+    @patch("console.k3_views.deployment_details", side_effect=OperationError("No <web> here.", status=404))
+    def test_deployment_data_endpoint_shows_why_it_failed(self, details):
+        fragments = self.client.get(reverse("deployment_detail_data", kwargs=self.DEPLOYMENT)).json()
+
+        self.assertIn("No &lt;web&gt; here.", fragments["overview"])
+        self.assertEqual((fragments["actions"], fragments["workload"]), ("", ""))
+        self.assertEqual(AuditLog.objects.latest("id").outcome, "failure")
+
     @patch("console.tunnels_views.k3.configure")
     @patch("console.tunnels_views.requests.get")
     def test_network_shell_shows_skeleton_without_loading_network_data(
@@ -1596,12 +1648,7 @@ class AuditEventRegistryTests(TestCase):
 
 
 class UIAuditLogTests(APITestCase):
-    @patch("console.k3_views.deployment_details", return_value={
-        "deployment": {}, "containers": [], "service_ports": [], "pods": [],
-        "service_name": None, "service_cluster_ip": None, "public_routes_status": "available",
-    })
-    @patch("console.k3_views.render", return_value=HttpResponse("ok"))
-    def test_viewing_a_deployment_is_a_semantic_event(self, render, details):
+    def test_viewing_a_deployment_is_a_semantic_event(self):
         self.client.force_login(self.user)
         self.client.get(reverse("deployment_detail", kwargs={"namespace": "prod", "deployment_name": "web"}))
 

@@ -91,6 +91,7 @@ urlpatterns = [
 
     path('k3/deploy/', k3_views.deploy, name='deploy'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/', k3_views.deployment_detail, name='deployment_detail'),
+    path('k3/deployments/<str:namespace>/<str:deployment_name>/data/', k3_views.deployment_detail_data, name='deployment_detail_data'),
     path(
         'k3/deployments/<str:namespace>/<str:deployment_name>/metrics/',
         k3_views.deployment_metrics,

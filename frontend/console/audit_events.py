@@ -175,6 +175,9 @@ EVENTS = {
         ),
     },
     "deployment_detail": Event("deployment.viewed", "Viewed deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+    "deployment_detail_data": Event(
+        "deployment.data_loaded", "Loaded details of deployment {deployment_name} in {namespace}", *DEPLOYMENT,
+    ),
     "deployment_metrics": Event("deployment.metrics_viewed", "Viewed resource usage for deployment {deployment_name} in {namespace}", *DEPLOYMENT),
     "deployment_metrics_history": Event(
         "deployment.metrics_history_viewed", "Viewed recorded resource usage for deployment {deployment_name} in {namespace}",

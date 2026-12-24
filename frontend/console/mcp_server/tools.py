@@ -202,8 +202,8 @@ def _deployment_path(suffix=""):
 DEPLOYMENT_ARGS = {"namespace": NAMESPACE, "deployment": DEPLOYMENT}
 MACHINE_ARGS = {"machine": MACHINE}
 USAGE_RANGE = string(
-    "How far back. Points cover 1 minute (1h), 5 minutes (24h, the default), 1 hour (7d, 30d) or 1 day (1y).",
-    enum=["1h", "24h", "7d", "30d", "1y"],
+    "How far back. Points cover 1 minute (1h), 5 minutes (24h, the default) or 1 hour (7d, 30d).",
+    enum=["1h", "24h", "7d", "30d"],
 )
 VM_ARGS = {"machine": MACHINE, "vm": VM}
 VM_PATH = "/api/v1/machines/{machine}/vms/{vm}/"

@@ -67,7 +67,7 @@ class UsageHistoryTests(TestCase):
         deployment_row(hour - timedelta(days=20), cpu=2, resolution=3600)
         deployment_row(hour - timedelta(days=200), cpu=3, resolution=3600)
         deployment_row(self.minute - timedelta(minutes=5), cpu=99)
-        expected = {"7d": [1], "30d": [2, 1], "1y": [3, 2, 1]}
+        expected = {"7d": [1], "30d": [2, 1]}
         for name, cpu in expected.items():
             data = self.get(range=name).json()
             self.assertEqual([p["cpu_millicores"] for p in data["points"]], cpu, name)
@@ -76,6 +76,7 @@ class UsageHistoryTests(TestCase):
     def test_nothing_recorded_and_bad_range(self):
         data = self.get().json()
         self.assertEqual((data["points"], data["latest"]), ([], None))
+        self.assertEqual(self.get(range="1y").status_code, 400)
         response = self.get(range="2h")
         self.assertEqual(response.status_code, 400)
         self.assertIn("1h, 24h", response.json()["error"])

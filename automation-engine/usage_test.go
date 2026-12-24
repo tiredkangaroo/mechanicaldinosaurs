@@ -135,7 +135,7 @@ func TestUsageDatabase(t *testing.T) {
 	check("hourly machine cpu", number("SELECT cpu_percent FROM console_machineusage WHERE resolution = 3600"), 25)
 	check("hourly temperature", number("SELECT cpu_temp FROM console_machineusage WHERE resolution = 3600"), 50)
 
-	// minutes go after a week and hours after a year; whole hours stay together
+	// minutes go after a week and hours after 30 days; whole hours stay together
 	now := time.Now()
 	cutoff := now.UTC().Add(-minuteRetention).Truncate(time.Hour)
 	const copyRow = `INSERT INTO console_machineusage (machine, resolution, sampled_at, samples, cpu_percent, cpu_percent_max,
@@ -143,7 +143,7 @@ func TestUsageDatabase(t *testing.T) {
 		VALUES ('old', $1, $2, 1, 1, 1, 1, 1, 1, 1, 1)`
 	exec(copyRow, 60, cutoff.Add(-time.Minute))
 	exec(copyRow, 60, cutoff)
-	exec(copyRow, 3600, now.Add(-hourRetention-2*time.Hour))
+	exec(copyRow, 3600, now.Add(-30*24*time.Hour-time.Minute))
 	exec(copyRow, 3600, cutoff.Add(-time.Hour))
 	if err := pruneUsage(ctx, now); err != nil {
 		t.Fatal(err)

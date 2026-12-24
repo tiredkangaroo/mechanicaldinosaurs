@@ -1,0 +1,17 @@
+<span class="status-line"><i class="status-indicator status-{{ deployment.status|lower }}"></i>{{ deployment.status }}</span>
+{% if deployment.status == "Stopped" %}
+<form method="POST" action="{% url 'start_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button>Start</button></form>
+{% else %}
+<form method="POST" action="{% url 'stop_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-secondary">Stop</button></form>
+{% endif %}
+<button
+  id="deployment-edit-button"
+  class="button-secondary"
+  type="button"
+  onclick="toggleDeploymentEditor()"
+>Edit</button>
+{% if containers %}
+<button id="deployment-save-button" class="hidden" type="submit" form="deployment-update-form">{% if deployment.replicas_running > 0 %}Save &amp; Restart{% else %}Save{% endif %}</button>
+{% endif %}
+<button id="deployment-cancel-button" class="button-secondary hidden" type="button" onclick="toggleDeploymentEditor()">Cancel</button>
+<form method="POST" action="{% url 'delete_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-dangerous">Delete</button></form>

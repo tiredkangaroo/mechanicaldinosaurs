@@ -178,7 +178,6 @@ how far back to go:
 | `1h` | 1 minute |
 | `24h` (default) | 5 minutes |
 | `7d`, `30d` | 1 hour |
-| `1y` | 1 day (UTC) |
 
 ```json
 {"range": "24h", "resolution_seconds": 300, "since": "…", "until": "…",
@@ -190,7 +189,7 @@ how far back to go:
              "storage_used_bytes": 1073741824, "storage_capacity_bytes": 512110190592}]}
 ```
 
-`time` is when the point starts. Values are averages, and `…_max` is the highest
+Nothing older than 30 days is kept. `time` is when the point starts. Values are averages, and `…_max` is the highest
 single reading. A time without a point wasn't recorded: the machine or the
 automation engine was off. `latest` is `null` if nothing was recorded in the
 last week. `cpu_temp` is `null` without a sensor.
@@ -910,7 +909,7 @@ Event names are `<area>.<what happened>`. Common ones:
 | `dashboard` | `viewed`, `data_loaded` |
 | `machine` | `list_viewed`, `viewed`, `data_loaded`, `metrics_history_viewed`, `created`, `deleted`, `tunnel_linked`, `tunnel_unlinked`, `iso_downloaded`, `shell_opened`, `shell_closed`, `shell_sessions_viewed` |
 | `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed`, `launch_form_viewed`, `launch_file_uploaded`, `launch_options_viewed`, `launched`, `launch_viewed`, `launch_cancelled`, `display_opened`, `shared_folder_viewed`, `shared_folder_set`, `shared_folder_deleted`, `shared_files_listed`, `shared_file_created`, `shared_file_uploaded`, `shared_file_downloaded`, `shared_file_moved`, `shared_file_deleted` |
-| `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `metrics_viewed`, `metrics_history_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
+| `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `data_loaded`, `metrics_viewed`, `metrics_history_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
 | `pod` | `logs_viewed` |
 | `automation` | `list_viewed`, `viewed`, `create_form_viewed`, `edit_form_viewed`, `created`, `updated`, `run`, `dry_run`, `webhook_called`, `webhook_regenerated`, `enabled`, `disabled`, `deleted`, `history_cleared` |
 | `network` | `viewed`, `data_loaded`, `public_route_created`, `public_route_deleted`, `public_route_options_viewed` |

@@ -8,7 +8,8 @@
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
     <link rel="stylesheet" href="{% static 'usage-charts.css' %}?v=20261224-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
-    <script src="{% static 'usage-charts.js' %}?v=20261224-1"></script>
+    <script src="{% static 'usage-charts.js' %}?v=20261224-2"></script>
+    <script src="{% static 'async-pages.js' %}?v=20261224-1" defer></script>
     <style>
     code {
         background-color: transparent;
@@ -124,174 +125,25 @@
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
-    <main class="page-wrap">
+    {# not cached in the browser: the fragments contain environment variables #}
+    <main class="page-wrap" data-async-page data-cache="off" data-endpoint="{{ data_url }}">
       <a class="back-link" href="{% url 'index' %}">← Overview</a>
       <header class="page-heading">
         <div><h1>{{ deployment.name }}</h1><p>Namespace: {{ deployment.namespace }}</p></div>
-        <div class="action-row">
-          <span class="status-line"><i class="status-indicator status-{{ deployment.status|lower }}"></i>{{ deployment.status }}</span>
-          {% if deployment.status == "Stopped" %}
-          <form method="POST" action="{% url 'start_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button>Start</button></form>
-          {% else %}
-          <form method="POST" action="{% url 'stop_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-secondary">Stop</button></form>
-          {% endif %}
-          <button
-            id="deployment-edit-button"
-            class="button-secondary"
-            type="button"
-            onclick="toggleDeploymentEditor()"
-          >Edit</button>
-          {% if containers %}
-          <button id="deployment-save-button" class="hidden" type="submit" form="deployment-update-form">{% if deployment.replicas_running > 0 %}Save &amp; Restart{% else %}Save{% endif %}</button>
-          {% endif %}
-          <button id="deployment-cancel-button" class="button-secondary hidden" type="button" onclick="toggleDeploymentEditor()">Cancel</button>
-          <form method="POST" action="{% url 'delete_deployment' deployment.namespace deployment.name %}">{% csrf_token %}<button class="button-dangerous">Delete</button></form>
+        <div class="action-row" data-fragment="actions" aria-live="polite">
+          <span class="skeleton skeleton-pill" aria-label="Loading deployment status"></span>
         </div>
       </header>
       {% for message in messages %}
       <div class="deployment-message {% if message.tags == 'error' %}error-flash{% else %}notice-success{% endif %}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">{{ message }}</div>
       {% endfor %}
 
-      {% if containers %}
-      <form id="deployment-update-form" method="POST" action="{% url 'update_deployment' deployment.namespace deployment.name %}">{% csrf_token %}</form>
-      {% endif %}
-
-      <section class="page-grid">
-        <div class="panel">
-          <h2>Deployment</h2>
-          <dl class="detail-list deployment-readonly">
-            <dt>Created</dt><dd>{{ deployment.created_at }}</dd>
-            <dt>Ready replicas</dt><dd>{{ deployment.replicas_ready }} / {{ deployment.replicas_desired }}</dd>
-            <dt>Strategy</dt><dd>{{ deployment.strategy }}</dd>
-            <dt>ClusterIP</dt><dd><code>{{ service_cluster_ip|default:"Unavailable" }}</code></dd>
-          </dl>
-          <fieldset class="deployment-editable hidden">
-            <legend>Scaling and rollout</legend>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="deployment-replicas">Desired replicas</label>
-                <input id="deployment-replicas" form="deployment-update-form" name="replicas" type="number" min="1" step="1" value="{{ deployment.replicas_desired }}" required />
-              </div>
-              <div class="form-group">
-                <label for="deployment-strategy">Strategy</label>
-                <select id="deployment-strategy" form="deployment-update-form" name="strategy">
-                  <option value="RollingUpdate" {% if deployment.strategy == "RollingUpdate" %}selected{% endif %}>Rolling update</option>
-                  <option value="Recreate" {% if deployment.strategy == "Recreate" %}selected{% endif %}>Recreate</option>
-                </select>
-              </div>
-            </div>
-          </fieldset>
-          <div class="page-section deployment-readonly">
-            <h3>HTTP health check</h3>
-            {% if deployment.health_check_url %}
-            <p><code>{{ deployment.health_check_url }}</code></p>
-            <p class="list-row-meta">
-              Result:
-              {% if deployment.health_check_healthy %}
-              Healthy · latest request returned a 2xx response
-              {% else %}
-              Unhealthy · latest request failed or returned a non-2xx response
-              {% endif %}
-            </p>
-            {% else %}
-            <p class="list-row-meta">Not configured</p>
-            {% endif %}
-          </div>
-          <fieldset class="deployment-editable hidden deployment-health-check-editor">
-            <legend>HTTP health check</legend>
-            <form method="POST" action="{% url 'update_deployment_health_check' deployment.namespace deployment.name %}">
-              {% csrf_token %}
-              <div class="form-group">
-                <label for="deployment-health-check-url">Health-check URL</label>
-                <input id="deployment-health-check-url" name="health_check_url" type="url" maxlength="512" value="{{ deployment.health_check_url }}" placeholder="https://example.com/health" />
-                <span class="help-text">Leave blank to disable. The check sends a GET request; any 2xx response is healthy.</span>
-              </div>
-              <button type="submit">Save health check</button>
-            </form>
-          </fieldset>
-        </div>
-        {% if service_ports or containers %}
-        <div class="panel">
-          <div class="page-section-heading">
-            <h2>Exposed ports</h2><a href="{% url 'tunnels' %}?highlight={{ deployment.name }}">Network view</a>
-          </div>
-          <div class="deployment-readonly">
-            <table>
-              <thead><tr><th scope="col">Internal</th><th scope="col">External</th><th scope="col">Public Route</th><th scope="col" aria-label="Actions"></th></tr></thead>
-              <tbody>
-                {% for port in service_ports %}
-                <tr>
-                  <td>{{ port.target_port }}</td>
-                  <td>{{ port.port }}</td>
-                  <td>
-                    {% if public_routes_status == "available" %}
-                      {% for route in port.public_routes %}
-                        <div class="deployment-public-route">
-                        <div class="deployment-public-route-content">
-                        {% if route.hostname %}
-                        <div class="public-route-primary-line">
-                          {% if route.type == "https" or route.type == "http" %}
-                        <a href="https://{{ route.hostname }}" target="_blank" rel="noopener noreferrer">https://{{ route.hostname }}</a>
-                          {% else %}
-                        <code>{{ route.type }}://{{ route.hostname }}</code>
-                          {% endif %}
-                        </div>
-                        <span class="list-row-meta">on <a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a></span>
-                        {% if route.path %}<span class="list-row-meta">Path match: <code>{{ route.path }}</code></span>{% endif %}
-                        {% else %}
-                        <span class="list-row-meta">Routed on <a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a> · hostname unavailable</span>
-                        {% endif %}
-                        </div>
-                        {% if route.hostname and route.tunnel_id %}
-                        <form method="POST" action="{{ public_route_delete_url }}" class="public-route-remove-form" onsubmit="return confirm('Remove this public route?')">
-                          {% csrf_token %}
-                          <input type="hidden" name="machine_name" value="{{ route.machine_name }}" />
-                          <input type="hidden" name="tunnel_id" value="{{ route.tunnel_id }}" />
-                          <input type="hidden" name="hostname" value="{{ route.hostname }}" />
-                          <input type="hidden" name="service_url" value="{{ route.service_url }}" />
-                          <input type="hidden" name="service_port" value="{{ route.service_port }}" />
-                          <input type="hidden" name="path" value="{{ route.path|default:'' }}" />
-                          <button class="public-route-remove-button" type="submit" title="Remove public route" aria-label="Remove public route for {{ route.hostname }}">
-                            <svg aria-hidden="true" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                              <path d="M2.5 4h11M6 4V2.5h4V4m2.5 0-.6 9H4.1l-.6-9m3 2.5v4.5m3-4.5v4.5" />
-                            </svg>
-                          </button>
-                        </form>
-                        {% endif %}
-                        </div>
-                      {% empty %}
-                      <span class="list-row-meta">Internal only</span>
-                      {% endfor %}
-                    {% elif public_routes_status == "not_configured" %}
-                    <span class="list-row-meta">Not configured · <a href="{% url 'linked_apis' %}?tab=cloudflare">configure Cloudflare</a></span>
-                    {% else %}
-                    <span class="list-row-meta">Public route lookup unavailable</span>
-                    {% endif %}
-                  </td>
-                  <td class="public-route-action-cell">
-                    <button
-                      class="icon-button public-route-add-button"
-                      type="button"
-                      aria-label="Add public route for port {{ port.port }}"
-                      title="Add public route"
-                      onclick="openPublicRouteDialog('{{ port.port }}')"
-                    >+</button>
-                  </td>
-                </tr>
-                {% empty %}
-                <tr><td colspan="4">No exposed ports.</td></tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-          <div class="form-group deployment-editable hidden">
-            <label for="ports">Port mappings</label>
-            <input id="ports" form="deployment-update-form" name="ports" value="{{ ports_text }}" placeholder="e.g. 80:8080,443:8443" />
-            <span class="help-text">Comma-separated containerPort:servicePort mappings. Leave blank to remove the associated Service.</span>
-          </div>
-        </div>
-        {% endif %}
-      </section>
+      <div data-fragment="overview" aria-live="polite">
+        <section class="page-grid" aria-label="Loading deployment">
+          <div class="panel"><h2>Deployment</h2><div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div></div>
+          <div class="panel"><h2>Exposed ports</h2><div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div></div>
+        </section>
+      </div>
 
       <section class="panel page-section" id="resource-usage" data-history-url="{{ deployment_metrics_history_url }}" aria-labelledby="resource-usage-heading">
         <div class="page-section-heading">
@@ -326,146 +178,16 @@
         </div>
       </section>
 
-      {% if deployment.labels %}
-      <section class="panel page-section">
-        <h2>Labels</h2>
-        <table><tbody>
-          {% for k, v in deployment.labels.items %}
-          <tr><th>{{ k }}</th><td>{{ v }}</td></tr>
-          {% endfor %}
-        </tbody></table>
-      </section>
-      {% endif %}
-
-      <section class="page-section">
-        <div class="page-section-heading"><h2>Containers</h2></div>
-        {% for container in containers %}
-        <article class="container-block">
-          <h3>{{ container.name }}</h3>
-          <dl class="detail-list{% if forloop.first %} deployment-readonly{% endif %}">
-            <dt>Image</dt><dd><code>{{ container.image }}</code></dd>
-            <dt>Pull Policy</dt><dd><code>{{ container.image_pull_policy }}</code></dd>
-          </dl>
-          {% if forloop.first %}
-          <div class="form-row deployment-editable hidden">
-            <div class="form-group">
-              <label for="deployment-image">Image</label>
-              <input id="deployment-image" form="deployment-update-form" name="image" value="{{ container.image }}" placeholder="e.g. nginx:latest" required spellcheck="false" autocomplete="off" />
-            </div>
-            <div class="form-group">
-              <label for="deployment-image-pull-policy">Pull policy</label>
-              <select id="deployment-image-pull-policy" form="deployment-update-form" name="image_pull_policy">
-                <option value="IfNotPresent"{% if container.image_pull_policy == "IfNotPresent" %} selected{% endif %}>IfNotPresent</option>
-                <option value="Always"{% if container.image_pull_policy == "Always" %} selected{% endif %}>Always</option>
-                <option value="Never"{% if container.image_pull_policy == "Never" %} selected{% endif %}>Never</option>
-              </select>
-            </div>
-          </div>
-          {% endif %}
-          {% if container.command %}<dl class="detail-list"><dt>Command</dt><dd><code>{{ container.command }}</code></dd></dl>{% endif %}
-          {% if container.ports %}
-          <h4>Ports</h4>
-          {% for port in container.ports %}
-          <p>{% if port.name %}<strong>{{ port.name }}: </strong>{% endif %}{{ port.container_port }}/{{ port.protocol }}</p>
-          {% endfor %}
-          {% endif %}
-          {% if forloop.first %}
-          <h4>Resources</h4>
-          <dl class="detail-list deployment-readonly">
-            {% for k, v in container.resources.requests.items %}<dt>Request · {{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
-            {% for k, v in container.resources.limits.items %}<dt>Limit · {{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
-            {% if not container.resources.requests and not container.resources.limits %}<dt>Configured</dt><dd>None</dd>{% endif %}
-          </dl>
-          <fieldset class="deployment-editable hidden">
-            <legend>Resource requests and limits</legend>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="cpuResourceRequest">CPU request</label>
-                <input id="cpuResourceRequest" form="deployment-update-form" name="cpuResourceRequest" value="{{ container.resources.requests.cpu|default:'' }}" placeholder="e.g. 250m" />
-              </div>
-              <div class="form-group">
-                <label for="memoryResourceRequest">Memory request</label>
-                <input id="memoryResourceRequest" form="deployment-update-form" name="memoryResourceRequest" value="{{ container.resources.requests.memory|default:'' }}" placeholder="e.g. 256Mi" />
-              </div>
-            </div>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="cpuResourceLimit">CPU limit</label>
-                <input id="cpuResourceLimit" form="deployment-update-form" name="cpuResourceLimit" value="{{ container.resources.limits.cpu|default:'' }}" placeholder="e.g. 500m" />
-              </div>
-              <div class="form-group">
-                <label for="memoryResourceLimit">Memory limit</label>
-                <input id="memoryResourceLimit" form="deployment-update-form" name="memoryResourceLimit" value="{{ container.resources.limits.memory|default:'' }}" placeholder="e.g. 512Mi" />
-              </div>
-            </div>
-          </fieldset>
-          {% elif container.resources.requests or container.resources.limits %}
-          <h4>Resources</h4>
-          {% if container.resources.requests %}<h5>Requests</h5><dl class="detail-list">{% for k, v in container.resources.requests.items %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
-          {% if container.resources.limits %}<h5>Limits</h5><dl class="detail-list">{% for k, v in container.resources.limits.items %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>{% endif %}
-          {% endif %}
-          {% if container.volume_mounts %}
-          <h4>Volume mounts</h4>
-          {% for mount in container.volume_mounts %}
-          <p><strong>{{ mount.mount_path }}</strong> · {{ mount.name }} · {{ mount.read_only|yesno:"Read only,Read/write" }}</p>
-          {% endfor %}
-          {% endif %}
-          <div class="deployment-readonly">
-            <div class="container-env-heading">
-              <h4>Environment variables</h4>
-              {% if container.env %}<button class="button-secondary" type="button" onclick="toggleSection('env-{{ forloop.counter }}', this)">Show</button>{% else %}<span class="list-row-meta">None</span>{% endif %}
-            </div>
-            {% if container.env %}
-            <div id="env-{{ forloop.counter }}" class="hidden">
-              <table><tbody>{% for var, val in container.env.items %}<tr><th>{{ var }}</th><td><code>{{ val }}</code></td></tr>{% endfor %}</tbody></table>
-            </div>
-            {% endif %}
-          </div>
-          {% if forloop.first %}
-          <div class="form-group deployment-editable hidden">
-            <label for="env_vars">Environment variables</label>
-            <textarea id="env_vars" form="deployment-update-form" name="env_vars" rows="5" placeholder="e.g. ENV=production&#10;DEBUG=false">{{ container.env_text }}</textarea>
-            <span class="help-text">One key=value pair per line. Secret/ConfigMap sourced variables are preserved unless replaced by a literal value.</span>
-          </div>
-          {% endif %}
-        </article>
-        {% empty %}
-        <div class="panel list-row-meta">No containers found.</div>
-        {% endfor %}
-      </section>
-
-      <section class="panel page-section">
-        <h2>Replica pods</h2>
-        {% if pods %}
-        <div class="page-grid">
-          {% for pod in pods %}
-          <article class="pod-card">
-            <div class="page-section-heading"><h3>{{ pod.name }}</h3><span class="status-line"><i class="status-indicator status-{{ pod.status|lower }}"></i>{{ pod.status }}</span></div>
-            <dl class="detail-list">
-              <dt>Created</dt><dd>{{ pod.created_at }} UTC</dd>
-              <dt>Restarts</dt><dd>{{ pod.restarts }}</dd>
-              <dt>IP</dt><dd>{{ pod.ip }}</dd>
-              <dt>Node</dt><dd>{% if pod.node_machine_name %}<a href="{% url 'machine_detail' pod.node_machine_name %}">{{ pod.node }}</a>{% else %}{{ pod.node }}{% endif %}</dd>
-            </dl>
-            {% if pod.volumes %}<h4>Volumes</h4><ul>{% for volume in pod.volumes %}<li><strong>{{ volume.name }}</strong>{% if volume.persistent_volume_claim %} · PVC {{ volume.persistent_volume_claim.claim_name }}{% endif %}</li>{% endfor %}</ul>{% endif %}
-          </article>
-          {% endfor %}
-        </div>
-        {% else %}<p class="list-row-meta">No active replica pods mapped to this deployment.</p>{% endif %}
-      </section>
-
-      <section class="page-section">
-        <div class="page-section-heading"><h2>Pod logs</h2></div>
-        {% for pod in pods %}
-        <article class="panel log-panel">
-          <div class="page-section-heading">
-            <h3>{{ pod.name }}</h3>
-            <button class="button-secondary" type="button" onclick="reloadPodLogs('pod-log-{{ forloop.counter }}')">Reload logs</button>
-          </div>
-          <iframe id="pod-log-{{ forloop.counter }}" title="Logs for {{ pod.name }}" src="{% url 'pod_logs' deployment.namespace pod.name %}"></iframe>
-        </article>
-        {% empty %}<p class="list-row-meta">No pod logs available.</p>{% endfor %}
-      </section>
+      <div data-fragment="workload" aria-live="polite">
+        <section class="page-section" aria-label="Loading containers">
+          <div class="page-section-heading"><h2>Containers</h2></div>
+          <div class="container-block"><div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div></div>
+        </section>
+        <section class="panel page-section" aria-label="Loading replica pods">
+          <h2>Replica pods</h2>
+          <div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
+        </section>
+      </div>
       {% include "partials/automations_panel.html" %}
     </main>
     <dialog class="theme-dialog" id="public-route-dialog" aria-labelledby="public-route-title">
@@ -642,15 +364,15 @@
         {
           canvas: "cpu-chart", label: "CPU usage", unit: "millicores", series: "cpu_millicores",
           references: [
-            { key: "cpu_request_millicores", name: "Request", kind: "request" },
-            { key: "cpu_limit_millicores", name: "Limit", kind: "limit" },
+            { key: "cpu_request_millicores", kind: "request" },
+            { key: "cpu_limit_millicores", kind: "limit" },
           ],
         },
         {
           canvas: "memory-chart", label: "Memory usage", unit: "bytes", series: "memory_bytes",
           references: [
-            { key: "memory_request_bytes", name: "Request", kind: "request" },
-            { key: "memory_limit_bytes", name: "Limit", kind: "limit" },
+            { key: "memory_request_bytes", kind: "request" },
+            { key: "memory_limit_bytes", kind: "limit" },
           ],
         },
       ]);
@@ -697,10 +419,18 @@
       refreshDeploymentMetrics();
       window.setInterval(refreshDeploymentMetrics, 15000);
 
+      // After an update the pods are still being replaced: look again a moment later.
       const pageUrl = new URL(window.location.href);
       if (pageUrl.searchParams.get("refresh") === "1") {
         pageUrl.searchParams.delete("refresh");
-        window.setTimeout(() => window.location.replace(pageUrl.toString()), 2000);
+        window.history.replaceState(null, "", pageUrl);
+        const page = document.querySelector("[data-async-page]");
+        page.addEventListener("async-page:loaded", () => {
+          window.setTimeout(() => {
+            const editing = document.getElementById("deployment-edit-button")?.classList.contains("hidden");
+            if (!editing) page.dispatchEvent(new Event("async-page:refresh"));
+          }, 2000);
+        }, { once: true });
       }
     </script>
     {% include "_console_footer.html" %}
