@@ -915,11 +915,169 @@ class DeploymentSyncTests(TestCase):
         stopped_record.replicas_desired = 4
         stopped_record.save()
         sync_deployment_records(
-            [deployment("worker", "production", 0, {"app": "worker"})], []
+            [deployment("worker", "production", 0, {"app": "worker"})],
+            [],
+            prunable_ids=[active_record.pk, stopped_record.pk],
         )
         stopped_record.refresh_from_db()
         self.assertEqual(stopped_record.replicas_desired, 4)
         self.assertFalse(Deployment.objects.filter(name="api").exists())
+
+    @staticmethod
+    def _k8s_deployment(name, namespace="production", replicas=2):
+        return SimpleNamespace(
+            metadata=SimpleNamespace(name=name, namespace=namespace),
+            spec=SimpleNamespace(
+                replicas=replicas,
+                template=SimpleNamespace(
+                    metadata=SimpleNamespace(labels={"app": name})
+                ),
+            ),
+        )
+
+    def test_unchanged_deployments_are_not_written(self):
+        Deployment.objects.create(
+            namespace="production", name="api", replicas_desired=2, service_name=None
+        )
+        Deployment.objects.create(
+            namespace="production", name="worker", replicas_desired=1, service_name=None
+        )
+        ids = list(Deployment.objects.values_list("pk", flat=True))
+
+        # One SELECT and nothing else: no per-row get_or_create, save or delete.
+        with self.assertNumQueries(1):
+            sync_deployment_records(
+                [self._k8s_deployment("api", replicas=2),
+                 self._k8s_deployment("worker", replicas=1)],
+                [],
+                prunable_ids=ids,
+            )
+
+    def test_only_changed_rows_and_fields_are_updated(self):
+        api = Deployment.objects.create(
+            namespace="production", name="api", replicas_desired=2,
+            service_name=None, health_check_url="https://api.example/health",
+        )
+        Deployment.objects.create(
+            namespace="production", name="worker", replicas_desired=1, service_name=None
+        )
+
+        # SELECT + one UPDATE for the single changed row.
+        with self.assertNumQueries(2):
+            sync_deployment_records(
+                [self._k8s_deployment("api", replicas=5),
+                 self._k8s_deployment("worker", replicas=1)],
+                [],
+            )
+
+        api.refresh_from_db()
+        self.assertEqual(api.replicas_desired, 5)
+        self.assertEqual(api.health_check_url, "https://api.example/health")
+
+    def test_record_created_after_snapshot_is_kept(self):
+        old = Deployment.objects.create(
+            namespace="production", name="old", replicas_desired=1, service_name=None
+        )
+        prunable_ids = [old.pk]
+        # Created by another request after the dashboard captured its ids and
+        # listed Kubernetes, so it is absent from the snapshot.
+        fresh = Deployment.objects.create(
+            namespace="production", name="fresh-deployment", replicas_desired=1,
+            service_name=None, health_check_url="https://fresh.example/health",
+        )
+
+        sync_deployment_records([], [], prunable_ids=prunable_ids)
+
+        self.assertFalse(Deployment.objects.filter(pk=old.pk).exists())
+        fresh.refresh_from_db()
+        self.assertEqual(fresh.health_check_url, "https://fresh.example/health")
+
+    def test_new_kubernetes_deployment_does_not_clobber_concurrent_record(self):
+        Deployment.objects.create(
+            namespace="production", name="api", replicas_desired=3,
+            service_name=None, health_check_url="https://api.example/health",
+        )
+        # Simulate the row appearing between this sync's read and its insert.
+        with patch.object(Deployment.objects, "only", return_value=[]):
+            sync_deployment_records([self._k8s_deployment("api")], [])
+
+        record = Deployment.objects.get(namespace="production", name="api")
+        self.assertEqual(record.health_check_url, "https://api.example/health")
+        self.assertEqual(record.replicas_desired, 3)
+
+
+@patch("console.views.check_http_health", return_value=None)
+@patch("console.views.k3.configure")
+class DashboardDeploymentSyncTests(TestCase):
+    def setUp(self):
+        self.record = Deployment.objects.create(
+            namespace="production", name="api", replicas_desired=2,
+            service_name=None, health_check_url="https://api.example/health",
+        )
+
+    @patch("console.views.k3.kube_core_api.list_service_for_all_namespaces")
+    @patch(
+        "console.views.k3.kube_app_api.list_deployment_for_all_namespaces",
+        side_effect=TimeoutError("timed out"),
+    )
+    def test_deployment_list_error_deletes_nothing(self, deployments_api, services_api, *_):
+        _, error = _dashboard_deployments()
+
+        self.assertIsNotNone(error)
+        self.assertTrue(Deployment.objects.filter(pk=self.record.pk).exists())
+
+    @patch(
+        "console.views.k3.kube_core_api.list_service_for_all_namespaces",
+        side_effect=TimeoutError("timed out"),
+    )
+    @patch(
+        "console.views.k3.kube_app_api.list_deployment_for_all_namespaces",
+        return_value=SimpleNamespace(items=[]),
+    )
+    def test_service_list_error_deletes_nothing(self, deployments_api, services_api, *_):
+        _, error = _dashboard_deployments()
+
+        self.assertIn("not synced", error)
+        self.assertTrue(Deployment.objects.filter(pk=self.record.pk).exists())
+
+    @patch(
+        "console.views.k3.kube_core_api.list_service_for_all_namespaces",
+        return_value=SimpleNamespace(items=[]),
+    )
+    @patch(
+        "console.views.k3.kube_app_api.list_deployment_for_all_namespaces",
+        return_value=SimpleNamespace(
+            items=[], metadata=SimpleNamespace(_continue="next-page")
+        ),
+    )
+    def test_partial_listing_deletes_nothing(self, deployments_api, services_api, *_):
+        _dashboard_deployments()
+
+        self.assertTrue(Deployment.objects.filter(pk=self.record.pk).exists())
+
+    @patch(
+        "console.views.k3.kube_core_api.list_service_for_all_namespaces",
+        return_value=SimpleNamespace(items=[]),
+    )
+    @patch("console.views.k3.kube_app_api.list_deployment_for_all_namespaces")
+    def test_deployment_created_during_snapshot_is_kept(
+        self, deployments_api, services_api, *_
+    ):
+        def create_during_listing(**kwargs):
+            Deployment.objects.create(
+                namespace="production", name="new-deployment", replicas_desired=1,
+                service_name=None, health_check_url="https://new.example/health",
+            )
+            return SimpleNamespace(items=[])
+
+        deployments_api.side_effect = create_during_listing
+
+        _dashboard_deployments()
+
+        # The pre-existing record is provably gone; the fresh one is kept.
+        self.assertFalse(Deployment.objects.filter(pk=self.record.pk).exists())
+        fresh = Deployment.objects.get(name="new-deployment")
+        self.assertEqual(fresh.health_check_url, "https://new.example/health")
 
 
 class DeploymentObservabilityTests(TestCase):

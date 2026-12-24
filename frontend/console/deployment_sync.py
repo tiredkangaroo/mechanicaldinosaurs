@@ -107,44 +107,70 @@ def deployment_for_service(service, deployments):
     return None
 
 
-def sync_deployment_records(deployments, services):
-    """Reconcile DB metadata with the current Kubernetes deployment snapshot."""
-    seen = set()
+def sync_deployment_records(deployments, services, prunable_ids=()):
+    """Reconcile DB metadata with a complete Kubernetes deployment snapshot.
 
+    Only rows whose values differ are written. Rows missing from the
+    snapshot are deleted only if their primary key is in ``prunable_ids``:
+    the caller passes the ids that existed *before* it listed Kubernetes, so
+    a record created while the snapshot was in flight (for example a new
+    deployment with a health-check URL) is never removed by a stale view.
+    """
+    observed = {}
     for deployment in deployments:
-        namespace = deployment.metadata.namespace
-        name = deployment.metadata.name
-        replicas = deployment.spec.replicas or 0
-        service_name = service_for_deployment(deployment, services)
-        record, created = Deployment.objects.get_or_create(
-            namespace=namespace,
-            name=name,
-            defaults={
+        key = (deployment.metadata.namespace, deployment.metadata.name)
+        observed[key] = (
+            deployment.spec.replicas or 0,
+            service_for_deployment(deployment, services),
+        )
+
+    records = {
+        (record.namespace, record.name): record
+        for record in Deployment.objects.only(
+            "id", "namespace", "name", "replicas_desired", "service_name"
+        )
+    }
+
+    to_create = []
+    to_update = {}
+    for key, (replicas, service_name) in observed.items():
+        record = records.get(key)
+        if record is None:
+            to_create.append(Deployment(
+                namespace=key[0],
+                name=key[1],
                 # A deployment already stopped when first discovered has no
                 # saved target replica count to restore; use one as a useful
                 # default, matching start_deployment's prior behavior.
-                "replicas_desired": replicas or 1,
-                "service_name": service_name,
-            },
-        )
+                replicas_desired=replicas or 1,
+                service_name=service_name,
+            ))
+            continue
 
-        updates = []
-        if not created:
-            # A zero replica count is how this app represents a stopped
-            # deployment. Keep the saved count so Start can restore it.
-            if replicas:
-                record.replicas_desired = replicas
-                updates.append("replicas_desired")
-            if record.service_name != service_name:
-                record.service_name = service_name
-                updates.append("service_name")
-            if updates:
-                record.save(update_fields=updates)
+        changed = []
+        # A zero replica count is how this app represents a stopped
+        # deployment. Keep the saved count so Start can restore it.
+        if replicas and record.replicas_desired != replicas:
+            record.replicas_desired = replicas
+            changed.append("replicas_desired")
+        if record.service_name != service_name:
+            record.service_name = service_name
+            changed.append("service_name")
+        if changed:
+            to_update.setdefault(tuple(changed), []).append(record)
 
-        seen.add((namespace, name))
+    if to_create:
+        # A concurrent request may have created the same row (with its
+        # health-check URL); keep that one rather than failing.
+        Deployment.objects.bulk_create(to_create, ignore_conflicts=True)
+    for fields, changed_records in to_update.items():
+        Deployment.objects.bulk_update(changed_records, list(fields))
 
-    # Remove records for Kubernetes deployments that no longer exist. Only
-    # called after both list requests succeeded, so this is a complete snapshot.
-    for record in Deployment.objects.all():
-        if (record.namespace, record.name) not in seen:
-            record.delete()
+    prunable_ids = set(prunable_ids)
+    stale_ids = [
+        record.pk
+        for key, record in records.items()
+        if key not in observed and record.pk in prunable_ids
+    ]
+    if stale_ids:
+        Deployment.objects.filter(pk__in=stale_ids).delete()
