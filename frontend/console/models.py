@@ -216,7 +216,7 @@ class ResourceUsage(models.Model):
     """Resource usage over time, written by the automation engine (automation-engine/usage.go).
 
     Each row covers ``resolution`` seconds from ``sampled_at``. Minute rows are kept
-    for a week and are rolled up into hourly rows, which are kept for a year. There is
+    for a week and are rolled up into hourly rows, which are kept for 30 days. There is
     no row for a time nothing could be measured. Columns without a suffix are averages.
     """
 

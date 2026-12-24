@@ -13,15 +13,12 @@ from .machine_views import get_machine
 from .models import DeploymentUsage, MachineUsage, ResourceUsage
 from .ops import OperationError
 
-DAY = 86400
-
 # range: (how far back, which rows to read, seconds per returned point)
 RANGES = {
     "1h": (timedelta(hours=1), ResourceUsage.MINUTE, 60),
     "24h": (timedelta(hours=24), ResourceUsage.MINUTE, 300),
     "7d": (timedelta(days=7), ResourceUsage.HOUR, 3600),
     "30d": (timedelta(days=30), ResourceUsage.HOUR, 3600),
-    "1y": (timedelta(days=365), ResourceUsage.HOUR, DAY),
 }
 DEFAULT_RANGE = "24h"
 

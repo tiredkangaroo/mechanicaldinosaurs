@@ -6,6 +6,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse, StreamingHttpResponse
 from django.shortcuts import HttpResponse, redirect, render, reverse
+from django.template.loader import render_to_string
+from django.utils.html import format_html
 from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.http import require_GET, require_POST
@@ -728,25 +730,43 @@ def deploy(request):
 
 @login_required
 def deployment_detail(request, namespace, deployment_name):
-    try:
-        context = deployment_details(namespace, deployment_name, request)
-    except OperationError as error:
-        return _error_response(request, error)
-
+    """The page without anything slow; deployment_detail_data fills in the rest."""
     from .automation_views import automations_for  # here: automation_views imports this module
 
     url_kwargs = {"namespace": namespace, "deployment_name": deployment_name}
-    context.update({
+    return render(request, 'deployment_detail.html', {
+        "deployment": {"name": deployment_name, "namespace": namespace},
+        "data_url": reverse("deployment_detail_data", kwargs=url_kwargs),
         "public_route_options_url": reverse("deployment_public_route_options", kwargs=url_kwargs),
         "public_route_create_url": reverse("create_deployment_public_route", kwargs=url_kwargs),
-        "public_route_delete_url": reverse("delete_deployment_public_route", kwargs=url_kwargs),
-        "ports_text": ", ".join(f"{p['target_port']}:{p['port']}" for p in context["service_ports"]),
         "deployment_metrics_url": reverse("deployment_metrics", kwargs=url_kwargs),
         "deployment_metrics_history_url": reverse("deployment_metrics_history", kwargs=url_kwargs),
         "related_automations": automations_for(namespace=namespace, deployment=deployment_name),
         "automation_target_query": urlencode({"deployment": f"{namespace}/{deployment_name}"}),
     })
-    return render(request, 'deployment_detail.html', context)
+
+
+@login_required
+@never_cache
+@require_GET
+def deployment_detail_data(request, namespace, deployment_name):
+    try:
+        context = deployment_details(namespace, deployment_name, request)
+    except OperationError as error:
+        audit.annotate(request, error=error.message)
+        return JsonResponse({
+            "actions": "",
+            "overview": format_html('<div class="error-flash" role="alert">{}</div>', error.message),
+            "workload": "",
+        })
+    context["public_route_delete_url"] = reverse(
+        "delete_deployment_public_route", kwargs={"namespace": namespace, "deployment_name": deployment_name},
+    )
+    context["ports_text"] = ", ".join(f"{p['target_port']}:{p['port']}" for p in context["service_ports"])
+    return JsonResponse({
+        name: render_to_string(f"partials/deployment_{name}.html", context, request=request)
+        for name in ("actions", "overview", "workload")
+    })
 
 
 def metrics_response(namespace, deployment_name):

@@ -20,7 +20,7 @@ const (
 	hourResolution   = 3600 // seconds a row covers
 
 	minuteRetention = 7 * 24 * time.Hour
-	hourRetention   = 365 * 24 * time.Hour
+	hourRetention   = 30 * 24 * time.Hour
 
 	// how long minutes that could not be written are kept to try again. The regular
 	// rollup looks further back than this, so late rows still reach the hourly ones.
@@ -355,10 +355,10 @@ func rollupUsage(ctx context.Context, since time.Time) error {
 func pruneUsage(ctx context.Context, now time.Time) error {
 	return inUsageTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		for _, table := range []string{"console_deploymentusage", "console_machineusage"} {
-			for resolution, keep := range map[int]time.Duration{
-				minuteResolution: minuteRetention, hourResolution: hourRetention,
+			for resolution, before := range map[int]time.Time{
+				minuteResolution: now.UTC().Add(-minuteRetention).Truncate(time.Hour), // whole hours, for rollupUsage
+				hourResolution:   now.Add(-hourRetention),
 			} {
-				before := now.UTC().Add(-keep).Truncate(time.Hour)
 				_, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE resolution = $1 AND sampled_at < $2", resolution, before)
 				if err != nil {
 					return fmt.Errorf("%s: %w", table, err)

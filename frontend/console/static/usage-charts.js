@@ -1,7 +1,7 @@
 // Resource usage charts: recorded history (console/usage_history.py), plus live readings on
 // pages that have them. Used by the deployment and machine pages.
 window.UsageCharts = (() => {
-  const RANGE_MS = { "1h": 3600e3, "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3, "1y": 365 * 24 * 3600e3 };
+  const RANGE_MS = { "1h": 3600e3, "24h": 24 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3 };
   const REFRESH_MS = 60e3;
   const LIVE_LIMIT = 240; // an hour of readings, one every 15 seconds
   const PADDING = { top: 18, right: 9, bottom: 24, left: 56 };
@@ -44,7 +44,7 @@ window.UsageCharts = (() => {
     const date = { month: "short", day: "numeric" };
     if (range === "1h") return timeText(time, clock);
     if (range === "24h") return timeText(time, { ...date, ...clock });
-    return timeText(time, range === "1y" ? { ...date, year: "numeric" } : date);
+    return timeText(time, date);
   }
 
   class Chart {
@@ -127,7 +127,7 @@ window.UsageCharts = (() => {
       const point = this.hovered;
       this.tooltip.hidden = !point;
       if (!point) return;
-      const { unit, series, references } = this.options;
+      const { unit, series } = this.options;
       const line = (name, value) => {
         const row = document.createElement("div");
         const strong = document.createElement("strong");
@@ -136,15 +136,12 @@ window.UsageCharts = (() => {
         return row;
       };
       const when = document.createElement("div");
-      when.textContent = timeText(point.time, this.view.step >= 86400
-        ? { month: "short", day: "numeric", year: "numeric" }
-        : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      when.textContent = timeText(point.time, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
       const peak = point[`${series}_max`];
       this.tooltip.replaceChildren(
         when,
         line(peak == null ? "now" : "average", format(unit, this.value(point))),
         ...(peak == null ? [] : [line("peak", format(unit, peak))]),
-        ...references.filter(({ key }) => point[key]).map(({ key, name }) => line(name.toLowerCase(), format(unit, point[key]))),
       );
       const x = this.x(point.time);
       const width = this.tooltip.offsetWidth;

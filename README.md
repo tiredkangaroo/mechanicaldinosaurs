@@ -35,7 +35,7 @@ it provides this info by running a server in the background and collecting this 
 the UI for the whole thing. you can manage multiple machines from the console. you can:
 
 - view a machine, it's stats and the virtual machines running on it
-- see how much CPU, memory and storage your machines and deployments used over the last hour, up to the last year (needs the automation engine)
+- see how much CPU, memory and storage your machines and deployments used over the last hour, up to the last 30 days (needs the automation engine)
 - quick launch a vm with ubuntu, debian, fedora or windows already set up and your files in it
 - make & manage virtual machines, see and use their display in the browser, and share files with them
 - make & manage kubernutes deployments
@@ -54,7 +54,7 @@ an automation is: **when** (a trigger) â†’ **only if** (conditions, optional) â†
 
 the engine polls the console for deployment state every 20 seconds and the daemons every 30 seconds, and turns changes into events. deployment and VM actions are carried out by the console, so they're in the audit log. every automation keeps its last 50 runs, and you can run it by hand or do a dry run from its page. see `frontend/API.md` for the full format.
 
-the engine also records resource usage in the background, from the same polls: CPU and memory of every deployment, and CPU, temperature, memory and storage of every machine. it's saved to the database once a minute. the averages per minute are kept for a week, and averages and peaks per hour for a year. the charts on the deployment and machine pages show it. nothing is recorded while the engine isn't running, and a machine that's offline (or a cluster without metrics-server) shows up as a gap. when you upgrade to a version with this, run `python manage.py migrate` first, then restart the console and then the engine.
+the engine also records resource usage in the background, from the same polls: CPU and memory of every deployment, and CPU, temperature, memory and storage of every machine. it's saved to the database once a minute. the averages per minute are kept for a week, and averages and peaks per hour for 30 days. the charts on the deployment and machine pages show it. nothing is recorded while the engine isn't running, and a machine that's offline (or a cluster without metrics-server) shows up as a gap. when you upgrade to a version with this, run `python manage.py migrate` first, then restart the console and then the engine.
 
 after upgrading from the old automation format, run `python manage.py migrate` (it converts existing automations) and then restart the automation engine.
 

@@ -96,6 +96,7 @@
       if (cacheEnabled) writeCache(fragments);
       hasCachedData = true;
       page.querySelector("[data-async-error]")?.remove();
+      page.dispatchEvent(new Event("async-page:loaded"));
     } catch {
       if (!hasCachedData) {
         const message = "Some page data could not be loaded.";
@@ -112,6 +113,8 @@
       loading = false;
     }
   }
+
+  page.addEventListener("async-page:refresh", refresh);
 
   const cachedFragments = cacheEnabled ? readCache() : null;
   if (cachedFragments) {
