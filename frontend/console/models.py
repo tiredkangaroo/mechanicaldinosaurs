@@ -212,6 +212,73 @@ class Automation(models.Model):
     automation_id = models.CharField(max_length=36, primary_key=True)
     json_data = models.JSONField()  # AutomationData in automation-engine/model.go (see automation_schema.py)
 
+class ResourceUsage(models.Model):
+    """Resource usage over time, written by the automation engine (automation-engine/usage.go).
+
+    Each row covers ``resolution`` seconds from ``sampled_at``. Minute rows are kept
+    for a week and are rolled up into hourly rows, which are kept for a year. There is
+    no row for a time nothing could be measured. Columns without a suffix are averages.
+    """
+
+    MINUTE = 60
+    HOUR = 3600
+
+    resolution = models.PositiveIntegerField()
+    sampled_at = models.DateTimeField()
+    samples = models.PositiveIntegerField()  # how many readings were averaged
+
+    class Meta:
+        abstract = True
+
+
+class DeploymentUsage(ResourceUsage):
+    """Summed over the deployment's pods. A request or limit that isn't set is 0."""
+
+    namespace = models.CharField(max_length=256)
+    deployment = models.CharField(max_length=256)
+    pod_count = models.FloatField()
+    cpu_millicores = models.FloatField()
+    cpu_millicores_max = models.FloatField()
+    memory_bytes = models.BigIntegerField()
+    memory_bytes_max = models.BigIntegerField()
+    cpu_request_millicores = models.FloatField()
+    cpu_limit_millicores = models.FloatField()
+    memory_request_bytes = models.BigIntegerField()
+    memory_limit_bytes = models.BigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["namespace", "deployment", "resolution", "sampled_at"],
+                name="unique_deployment_usage",
+            )
+        ]
+        indexes = [models.Index(fields=["resolution", "sampled_at"], name="deployment_usage_time")]
+
+
+class MachineUsage(ResourceUsage):
+    # The name rather than a foreign key: history survives removing a machine and
+    # adding it again (the only way to change its address).
+    machine = models.CharField(max_length=64)
+    cpu_percent = models.FloatField()
+    cpu_percent_max = models.FloatField()
+    cpu_temp = models.FloatField(null=True)  # Celsius; null when the machine has no sensor
+    cpu_temp_max = models.FloatField(null=True)
+    memory_used_bytes = models.BigIntegerField()
+    memory_used_bytes_max = models.BigIntegerField()
+    memory_capacity_bytes = models.BigIntegerField()
+    storage_used_bytes = models.BigIntegerField()
+    storage_capacity_bytes = models.BigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["machine", "resolution", "sampled_at"], name="unique_machine_usage",
+            )
+        ]
+        indexes = [models.Index(fields=["resolution", "sampled_at"], name="machine_usage_time")]
+
+
 class AuditLog(models.Model):
     """An append-only record of something a person (or API key) did.
 

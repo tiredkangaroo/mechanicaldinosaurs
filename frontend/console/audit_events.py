@@ -104,6 +104,9 @@ EVENTS = {
     },
     "machine_detail": Event("machine.viewed", "Viewed machine {machine_name}", *MACHINE),
     "machine_detail_data": Event("machine.data_loaded", "Loaded status, VMs and sessions for machine {machine_name}", *MACHINE),
+    "machine_metrics_history": Event(
+        "machine.metrics_history_viewed", "Viewed recorded resource usage for machine {machine_name}", *MACHINE, fields=("range",),
+    ),
     "machine_delete": Event("machine.deleted", "Deleted machine {machine_name}", *MACHINE),
     "add_tunnel": Event(
         "machine.tunnel_linked", "Linked Cloudflare tunnel {tunnel_id} to machine {machine_name}",
@@ -173,6 +176,10 @@ EVENTS = {
     },
     "deployment_detail": Event("deployment.viewed", "Viewed deployment {deployment_name} in {namespace}", *DEPLOYMENT),
     "deployment_metrics": Event("deployment.metrics_viewed", "Viewed resource usage for deployment {deployment_name} in {namespace}", *DEPLOYMENT),
+    "deployment_metrics_history": Event(
+        "deployment.metrics_history_viewed", "Viewed recorded resource usage for deployment {deployment_name} in {namespace}",
+        *DEPLOYMENT, fields=("range",),
+    ),
     "update_deployment": Event(
         "deployment.updated", "Updated deployment {deployment_name} in {namespace}", *DEPLOYMENT,
         fields=UPDATE_DEPLOYMENT_FIELDS,
@@ -294,6 +301,8 @@ API_EVENTS = {
     "api_deployment_stop": EVENTS["stop_deployment"],
     "api_restart_deployment": Event("deployment.restarted", "Restarted deployment {deployment_name} in {namespace}", *DEPLOYMENT),
     "api_deployment_metrics": EVENTS["deployment_metrics"],
+    "api_deployment_metrics_history": EVENTS["deployment_metrics_history"],
+    "api_machine_metrics_history": EVENTS["machine_metrics_history"],
     "api_deployment_public_route_options": EVENTS["deployment_public_route_options"],
     "api_deployment_public_routes": {
         "GET": Event("deployment.public_routes_viewed", "Listed public routes for deployment {deployment_name} in {namespace}", *DEPLOYMENT),

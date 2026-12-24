@@ -25,6 +25,7 @@ import (
 func main() {
 	e := echo.New()
 	auth := newAuth(API_SECRET)
+	go cpuUsage.run()
 	api := e.Group("", auth.Middleware)
 
 	server.Handle(api, server.GetInfoRequest, func(c echo.Context, req struct{}) (*server.Info, error) {

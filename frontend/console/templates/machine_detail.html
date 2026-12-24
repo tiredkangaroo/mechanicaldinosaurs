@@ -6,7 +6,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ machine.name }} · Machine</title>
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'usage-charts.css' %}?v=20261224-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
+    <script src="{% static 'usage-charts.js' %}?v=20261224-1"></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
   </head>
   <body class="app-page">
@@ -32,6 +34,48 @@
           <div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
         </section>
       </div>
+
+      <section class="panel page-section" id="resource-usage" data-history-url="{{ metrics_history_url }}" aria-labelledby="resource-usage-heading">
+        <div class="page-section-heading">
+          <h2 id="resource-usage-heading">Resource usage</h2>
+          <span class="list-row-meta" id="metrics-updated"></span>
+        </div>
+        {% include "partials/usage_ranges.html" %}
+        <div class="observability-grid">
+          <article class="observability-stat">
+            <h3>CPU</h3>
+            <p class="observability-value" id="cpu-current">—</p>
+            <p class="observability-meta" id="cpu-meta"></p>
+            <canvas class="observability-chart" id="cpu-chart"></canvas>
+          </article>
+          <article class="observability-stat">
+            <h3>Memory</h3>
+            <p class="observability-value" id="memory-current">—</p>
+            <p class="observability-meta" id="memory-meta"></p>
+            <canvas class="observability-chart" id="memory-chart"></canvas>
+            <div class="observability-legend" aria-label="Memory graph legend">
+              <span><i class="observability-key"></i>Used</span>
+              <span><i class="observability-key observability-key-limit"></i>Capacity</span>
+            </div>
+          </article>
+          <article class="observability-stat" id="temp-stat">
+            <h3>CPU temperature</h3>
+            <p class="observability-value" id="temp-current">—</p>
+            <p class="observability-meta" id="temp-meta"></p>
+            <canvas class="observability-chart" id="temp-chart"></canvas>
+          </article>
+          <article class="observability-stat">
+            <h3>Storage</h3>
+            <p class="observability-value" id="storage-current">—</p>
+            <p class="observability-meta" id="storage-meta"></p>
+            <canvas class="observability-chart" id="storage-chart"></canvas>
+            <div class="observability-legend" aria-label="Storage graph legend">
+              <span><i class="observability-key"></i>Used</span>
+              <span><i class="observability-key observability-key-limit"></i>Capacity</span>
+            </div>
+          </article>
+        </div>
+      </section>
 
       <section class="panel page-section">
         <div class="page-section-heading">
@@ -75,6 +119,37 @@
       </section>
       {% include "partials/automations_panel.html" %}
     </main>
+    <script>
+      UsageCharts.mount(document.getElementById("resource-usage"), [
+        { canvas: "cpu-chart", label: "CPU usage", unit: "percent", series: "cpu_percent" },
+        {
+          canvas: "memory-chart", label: "Memory usage", unit: "bytes", series: "memory_used_bytes",
+          references: [{ key: "memory_capacity_bytes", name: "Capacity", kind: "limit" }],
+        },
+        { canvas: "temp-chart", label: "CPU temperature", unit: "celsius", series: "cpu_temp" },
+        {
+          canvas: "storage-chart", label: "Storage usage", unit: "bytes", series: "storage_used_bytes",
+          references: [{ key: "storage_capacity_bytes", name: "Capacity", kind: "limit" }],
+        },
+      ], {
+        onHistory({ latest, points }) {
+          const set = (id, text) => { document.getElementById(id).textContent = text; };
+          const { format } = UsageCharts;
+          // machines without a sensor have no temperature at all
+          document.getElementById("temp-stat").hidden =
+            latest !== null && latest.cpu_temp === null && points.every((point) => point.cpu_temp === null);
+          if (!latest) return;
+          const share = (used, capacity) => capacity ? ` · ${format("percent", 100 * used / capacity)}` : "";
+          set("cpu-current", format("percent", latest.cpu_percent));
+          set("memory-current", format("bytes", latest.memory_used_bytes));
+          set("memory-meta", `of ${format("bytes", latest.memory_capacity_bytes)}${share(latest.memory_used_bytes, latest.memory_capacity_bytes)}`);
+          set("temp-current", latest.cpu_temp === null ? "—" : format("celsius", latest.cpu_temp));
+          set("storage-current", format("bytes", latest.storage_used_bytes));
+          set("storage-meta", `of ${format("bytes", latest.storage_capacity_bytes)}${share(latest.storage_used_bytes, latest.storage_capacity_bytes)}`);
+          set("metrics-updated", `Last recorded ${new Date(latest.time).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`);
+        },
+      });
+    </script>
     {% include "_console_footer.html" %}
   </body>
 </html>

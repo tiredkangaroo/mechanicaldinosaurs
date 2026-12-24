@@ -201,6 +201,10 @@ def _deployment_path(suffix=""):
 
 DEPLOYMENT_ARGS = {"namespace": NAMESPACE, "deployment": DEPLOYMENT}
 MACHINE_ARGS = {"machine": MACHINE}
+USAGE_RANGE = string(
+    "How far back. Points cover 1 minute (1h), 5 minutes (24h, the default), 1 hour (7d, 30d) or 1 day (1y).",
+    enum=["1h", "24h", "7d", "30d", "1y"],
+)
 VM_ARGS = {"machine": MACHINE, "vm": VM}
 VM_PATH = "/api/v1/machines/{machine}/vms/{vm}/"
 SHARED_PATH = string("Path in the shared folder, e.g. tools/setup.sh.")
@@ -215,6 +219,10 @@ TOOLS = [
     Tool("get_machine", "Get machine",
          "Get a machine's live info from its daemon (CPU, memory, disks, VMs, linked tunnels, shell sessions).",
          "GET", "/api/v1/machines/{machine}/", params=MACHINE_ARGS),
+    Tool("get_machine_metrics_history", "Get machine metrics history",
+         "Recorded CPU, temperature, memory and storage use of a machine over time, averages and peaks. "
+         "Times without a point weren't recorded, for example because the machine was offline.",
+         "GET", "/api/v1/machines/{machine}/metrics/history/", params={**MACHINE_ARGS, "range": USAGE_RANGE}),
     Tool("add_machine", "Add machine", "Register a machine running the machine daemon.",
          "POST", "/api/v1/machines/", params={
              "name": string("Machine name: letters, digits, - and _."),
@@ -402,6 +410,10 @@ TOOLS = [
     Tool("get_deployment_metrics", "Get deployment metrics",
          "Current CPU and memory use summed over the deployment's pods (needs metrics-server).",
          "GET", _deployment_path("metrics/"), params=DEPLOYMENT_ARGS),
+    Tool("get_deployment_metrics_history", "Get deployment metrics history",
+         "Recorded CPU and memory use over time, averages and peaks, summed over the deployment's pods. "
+         "Times without a point weren't recorded.",
+         "GET", _deployment_path("metrics/history/"), params={**DEPLOYMENT_ARGS, "range": USAGE_RANGE}),
     Tool("get_pod_logs", "Get pod logs", "Get the last lines of a pod's logs.",
          "GET", "/api/v1/pods/{namespace}/{pod}/logs/", params={
              "namespace": NAMESPACE,

@@ -12,6 +12,7 @@ urlpatterns = [
 
     path("machines/", views.api_machines, name="api_machines"),
     path(f"{M}/", views.api_machine, name="api_machine"),
+    path(f"{M}/metrics/history/", views.api_machine_metrics_history, name="api_machine_metrics_history"),
     path(f"{M}/tunnels/", views.api_machine_tunnels, name="api_machine_tunnels"),
     path(f"{M}/tunnels/<str:tunnel_id>/", views.api_machine_tunnel, name="api_machine_tunnel"),
     path(f"{M}/isos/", views.api_machine_isos, name="api_machine_isos"),
@@ -39,6 +40,7 @@ urlpatterns = [
     path(f"{D}/stop/", views.api_deployment_stop, name="api_deployment_stop"),
     path(f"{D}/restart/", views.api_restart_deployment, name="api_restart_deployment"),
     path(f"{D}/metrics/", views.api_deployment_metrics, name="api_deployment_metrics"),
+    path(f"{D}/metrics/history/", views.api_deployment_metrics_history, name="api_deployment_metrics_history"),
     path(f"{D}/public-routes/", views.api_deployment_public_routes, name="api_deployment_public_routes"),
     path(
         f"{D}/public-route-options/",

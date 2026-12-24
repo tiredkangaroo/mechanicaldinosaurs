@@ -58,6 +58,7 @@ from ..tunnels_views import (
     remove_machine_public_route,
     unlink_tunnel,
 )
+from ..usage_history import deployment_history, machine_history
 from ..views import _dashboard_deployments
 from ..vm_views import (
     close_session,
@@ -698,6 +699,7 @@ ANY = tuple(sorted(VALID_PERMISSIONS))  # /me works with any key
 api_me = endpoint(GET=(ANY, me))
 api_machines = endpoint(GET=(M_R, machines_list), POST=(M_W, machines_create))
 api_machine = endpoint(GET=(M_R, machine_get), DELETE=(M_W, machine_delete))
+api_machine_metrics_history = endpoint(GET=(M_R, machine_history))
 api_machine_tunnels = endpoint(POST=(M_W, machine_tunnel_link))
 api_machine_tunnel = endpoint(DELETE=(M_W, machine_tunnel_unlink))
 api_machine_isos = endpoint(POST=(V_W, machine_iso_download))
@@ -729,6 +731,7 @@ api_deployment_start = endpoint(POST=(D_W, deployment_start))
 api_deployment_stop = endpoint(POST=(D_W, deployment_stop))
 api_restart_deployment = endpoint(POST=((D_W, RESTART_DEPLOYMENT_PERMISSION), deployment_restart))
 api_deployment_metrics = endpoint(GET=(D_R, deployment_metrics))
+api_deployment_metrics_history = endpoint(GET=(D_R, deployment_history))
 api_deployment_public_routes = endpoint(
     GET=((D_R, N_R), deployment_routes_list),
     POST=(N_W, deployment_route_create),

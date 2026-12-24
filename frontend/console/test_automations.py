@@ -290,9 +290,15 @@ class StateTests(TestCase):
         self.assertIsNone(snap["metrics"]["memory_percent_of_request"])
         self.assertEqual(snap["metrics"]["unavailable_replicas"], 1.0)
         self.assertEqual(snap["rollout"], "progressing")
+        self.assertEqual(snap["usage"], {
+            "pod_count": 2, "cpu_millicores": 800.0, "memory_bytes": 256.0 * 1024 * 1024,
+            "cpu_request_millicores": 500.0, "memory_request_bytes": 0.0,
+            "cpu_limit_millicores": 1000.0, "memory_limit_bytes": 512.0 * 1024 * 1024,
+        })
         unknown = deployment_snapshot(deployment, [], None, None)
         self.assertIsNone(unknown["metrics"]["cpu_millicores"])
         self.assertIsNone(unknown["health_check"])
+        self.assertIsNone(unknown["usage"])
 
 
 @patch(SECRET, "engine-secret")

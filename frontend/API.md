@@ -168,6 +168,33 @@ empty if unknown, and missing for daemons from before it was added.
 }
 ```
 
+### `GET /machines/{machine}/metrics/history/` — `machines:read`
+
+Resource usage recorded in the background by the automation engine. `range` is
+how far back to go:
+
+| `range` | Each point covers |
+|---|---|
+| `1h` | 1 minute |
+| `24h` (default) | 5 minutes |
+| `7d`, `30d` | 1 hour |
+| `1y` | 1 day (UTC) |
+
+```json
+{"range": "24h", "resolution_seconds": 300, "since": "…", "until": "…",
+ "latest": {…the last recorded minute, as in points…},
+ "points": [{"time": "2026-12-24T10:00:00+00:00",
+             "cpu_percent": 12.5, "cpu_percent_max": 48.1, "cpu_temp": 51.2, "cpu_temp_max": 55,
+             "memory_used_bytes": 4294967296, "memory_used_bytes_max": 4509715660,
+             "memory_capacity_bytes": 17179869184,
+             "storage_used_bytes": 1073741824, "storage_capacity_bytes": 512110190592}]}
+```
+
+`time` is when the point starts. Values are averages, and `…_max` is the highest
+single reading. A time without a point wasn't recorded: the machine or the
+automation engine was off. `latest` is `null` if nothing was recorded in the
+last week. `cpu_temp` is `null` without a sensor.
+
 ### `DELETE /machines/{machine}/` — `machines:write`
 
 Removes the machine from the console (nothing on the machine is touched). `204`.
@@ -513,6 +540,17 @@ metrics-server; `503` without it):
  "cpu_request_millicores": 500, "memory_request_bytes": 536870912,
  "cpu_limit_millicores": 2000, "memory_limit_bytes": 1073741824}
 ```
+
+### `GET /deployments/{namespace}/{name}/metrics/history/` — `deployments:read`
+
+Recorded usage over time, with the same `range` and response as
+[a machine's](#get-machinesmachinemetricshistory--machinesread). Each point has
+`pod_count`, `cpu_millicores`, `cpu_millicores_max`, `memory_bytes`,
+`memory_bytes_max`, and the requests and limits at the time
+(`cpu_request_millicores`, `cpu_limit_millicores`, `memory_request_bytes`,
+`memory_limit_bytes`; `0` if not set). Nothing is recorded while a deployment
+has no pods. A deleted deployment's history can still be read. A deployment that
+never existed has no points, instead of a `404`.
 
 ### `GET /pods/{namespace}/{pod}/logs/` — `deployments:read`
 
@@ -870,9 +908,9 @@ Event names are `<area>.<what happened>`. Common ones:
 | --- | --- |
 | `auth` | `login`, `login_failed`, `logout`, `login_page_viewed` |
 | `dashboard` | `viewed`, `data_loaded` |
-| `machine` | `list_viewed`, `viewed`, `data_loaded`, `created`, `deleted`, `tunnel_linked`, `tunnel_unlinked`, `iso_downloaded`, `shell_opened`, `shell_closed`, `shell_sessions_viewed` |
+| `machine` | `list_viewed`, `viewed`, `data_loaded`, `metrics_history_viewed`, `created`, `deleted`, `tunnel_linked`, `tunnel_unlinked`, `iso_downloaded`, `shell_opened`, `shell_closed`, `shell_sessions_viewed` |
 | `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed`, `launch_form_viewed`, `launch_file_uploaded`, `launch_options_viewed`, `launched`, `launch_viewed`, `launch_cancelled`, `display_opened`, `shared_folder_viewed`, `shared_folder_set`, `shared_folder_deleted`, `shared_files_listed`, `shared_file_created`, `shared_file_uploaded`, `shared_file_downloaded`, `shared_file_moved`, `shared_file_deleted` |
-| `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `metrics_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
+| `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `metrics_viewed`, `metrics_history_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |
 | `pod` | `logs_viewed` |
 | `automation` | `list_viewed`, `viewed`, `create_form_viewed`, `edit_form_viewed`, `created`, `updated`, `run`, `dry_run`, `webhook_called`, `webhook_regenerated`, `enabled`, `disabled`, `deleted`, `history_cleared` |
 | `network` | `viewed`, `data_loaded`, `public_route_created`, `public_route_deleted`, `public_route_options_viewed` |
@@ -892,6 +930,7 @@ The full list is in `console/audit_events.py`.
 | GET | `/me/` | any |
 | GET, POST | `/machines/` | `machines:read`, `machines:write` |
 | GET, DELETE | `/machines/{m}/` | `machines:read`, `machines:write` |
+| GET | `/machines/{m}/metrics/history/` | `machines:read` |
 | POST | `/machines/{m}/tunnels/` | `machines:write` |
 | DELETE | `/machines/{m}/tunnels/{tunnel_id}/` | `machines:write` |
 | POST | `/machines/{m}/isos/` | `vms:write` |
@@ -914,7 +953,7 @@ The full list is in `console/audit_events.py`.
 | GET, PATCH, DELETE | `/deployments/{ns}/{d}/` | `deployments:read`, `deployments:write` |
 | POST | `/deployments/{ns}/{d}/start/`, `stop/` | `deployments:write` |
 | POST | `/deployments/{ns}/{d}/restart/` | `deployments:write` or `restart_deployment` |
-| GET | `/deployments/{ns}/{d}/metrics/` | `deployments:read` |
+| GET | `/deployments/{ns}/{d}/metrics/`, `metrics/history/` | `deployments:read` |
 | GET | `/deployments/{ns}/{d}/public-routes/` | `deployments:read` or `network:read` |
 | POST, DELETE | `/deployments/{ns}/{d}/public-routes/` | `network:write` |
 | GET | `/deployments/{ns}/{d}/public-route-options/` | `deployments:read` or `network:read` |
