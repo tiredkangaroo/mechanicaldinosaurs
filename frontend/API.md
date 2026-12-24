@@ -697,6 +697,11 @@ working.
 Variables are dotted paths: `event.*` (what fired the trigger),
 `deployments.<namespace>.<name>.*`, `machines.<name>.*`,
 `vms.<machine>.<vm>.*`, `automation.*` and `time.hour`, `time.weekday`, ….
+`event.deployment`, `event.machine` and `event.vm` are names (text); the
+fields of what fired the trigger are on `event` itself, such as
+`event.status`. Every variable and its type is listed in
+`console/automation_variables.py`, which the automation builder uses to
+suggest them.
 
 ### Actions
 

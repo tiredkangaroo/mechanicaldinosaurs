@@ -12,6 +12,7 @@ import (
 
 // Context is the data conditions and templates can read: the trigger's event, the
 // latest observed state of deployments, machines and VMs, the automation and the time.
+// The automation builder suggests these from console/automation_variables.py; keep it in step.
 type Context struct {
 	Data map[string]any
 }

@@ -12,6 +12,7 @@ from django.urls import reverse
 from . import automation_actions, automation_schema
 from .automation_schema import clean_definition, describe, upgrade_v1
 from .automation_state import deployment_snapshot
+from .automation_variables import TYPES, variable_schema
 from .models import AuditLog, Automation, Deployment, Machine
 from .ops import OperationError
 
@@ -533,6 +534,43 @@ class RelatedAutomationsTests(TestCase):
         self.assertEqual(names(automations_for(namespace="prod", deployment="api")), ["Any critical", "Nightly stop"])
         self.assertEqual(names(automations_for(machine="box")), ["Box offline"])
         self.assertEqual(names(automations_for(machine="other")), [])
+
+
+class VariableSchemaTests(TestCase):
+    """The types the builder shows must be those of the data the engine gets."""
+
+    def test_every_trigger_has_typed_event_fields(self):
+        schema = variable_schema()
+        self.assertEqual(set(schema["events"]), set(automation_schema.TRIGGERS))
+        for trigger, fields in schema["events"].items():
+            for name, field in fields.items():
+                self.assertIn(field["type"], ("text", "number", "boolean", "any"), f"{trigger} {name}")
+                self.assertTrue(set(field.get("events", [])) <= set(automation_schema.TRIGGER_EVENTS.get(trigger, [])))
+
+    def test_deployment_type_matches_the_snapshot(self):
+        snap = deployment_snapshot(fake_deployment(), [], None, None)
+        metrics = snap.pop("metrics")
+        snap.pop("usage")
+        data = {**snap, **metrics}
+        fields = TYPES["Deployment"]
+        self.assertEqual(set(fields), set(data))
+        python_types = {"text": str, "number": (int, float), "boolean": bool}
+        for name, value in data.items():
+            if value is None:
+                self.assertTrue(fields[name].get("nullable"), name)
+            else:
+                self.assertIsInstance(value, python_types[fields[name]["type"]], name)
+
+    def test_metrics_a_trigger_can_watch_are_numbers(self):
+        for kind, metrics in (("Deployment", automation_schema.DEPLOYMENT_METRICS), ("Machine", automation_schema.MACHINE_METRICS)):
+            for metric in metrics:
+                self.assertEqual(TYPES[kind][metric]["type"], "number")
+
+    def test_form_gets_the_types(self):
+        self.client.force_login(User.objects.create_user("ops3", password="pw"))
+        page = self.client.get(reverse("create_automation")).content.decode()
+        options = json.loads(page.split('id="automation-options">')[1].split("</script>")[0])
+        self.assertEqual(options["variables"]["events"]["deployment.status"]["deployment"]["type"], "text")
 
 
 @patch(ENGINE, "http://engine")
