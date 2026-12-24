@@ -5,106 +5,83 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mechanical Dinosaurs</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-4" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
     <link rel="icon" type="image/x-icon" href="{% static 'favicon.png' %}">
-    <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
   </head>
   <body class="dashboard-page">
-    <header class="console-topbar">
-      <a class="console-brand" href="{% url 'index' %}">
-        <img class="brand-logo" src="{% static 'favicon.png' %}" alt="" />
-        <span>mechanical dinosaurs</span>
-      </a>
-      <nav class="console-nav" aria-label="Main navigation">
-        <a href="{% url 'tunnels' %}">Network</a>
-        <a href="{% url 'console_settings' %}">Settings</a>
-      </nav>
-      <div class="topbar-actions">
-        <a class="topbar-logout" href="{% url 'logout' %}">Log out</a>
-      </div>
-    </header>
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap dashboard-content" data-async-page data-endpoint="{{ index_data_url }}" data-cache-key="{{ cache_key }}">
+      <section class="section-panel" id="machines" aria-labelledby="machines-heading">
+        <div class="section-heading">
+          <h1 id="machines-heading">Machines</h1>
+          <a class="button button-primary" href="{% url 'add_machine' %}">Add machine</a>
+        </div>
+        <div class="resource-list" data-fragment="machines" aria-live="polite">
+          {% for machine in machines %}
+          <a class="resource-row machine-row" href="{% url 'machine_detail' machine.name %}">
+            <span class="resource-icon resource-icon-asset"><img src="{% static 'server.png' %}" alt="" /></span>
+            <span class="resource-name"><strong>{{ machine.name }}</strong><small>{{ machine.hostport }}</small></span>
+            <span class="skeleton skeleton-pill" aria-label="Loading machine status"></span>
+          </a>
+          {% empty %}
+          <div class="empty-row">No machines yet. <a href="{% url 'add_machine' %}">Add a machine</a></div>
+          {% endfor %}
+        </div>
+      </section>
 
-    <div class="dashboard-shell">
-      <aside class="dashboard-rail" aria-label="Sections">
-        <a class="rail-link" data-section-link href="#machines">Machines</a>
-        <a class="rail-link" data-section-link href="#vms">Virtual machines</a>
-        <a class="rail-link" data-section-link href="#deployments">Deployments</a>
-        <a class="rail-link" data-section-link href="#automations">Automations</a>
-        <button class="appearance-button" type="button" data-open-themes>Appearance</button>
-      </aside>
+      <section class="section-panel" id="vms" aria-labelledby="vms-heading">
+        <div class="section-heading">
+          <h2 id="vms-heading">Virtual machines</h2>
+          <div class="action-row">
+            <button class="button button-secondary" type="button" popovertarget="add-vm-dialog">Create VM</button>
+            <a class="button button-primary" href="{% url 'launch' %}">Quick launch</a>
+          </div>
+        </div>
+        <div class="resource-list" data-fragment="vms" aria-live="polite">
+          {% if machines %}
+          <div class="skeleton-row" aria-label="Loading virtual machines"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
+          <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
+          {% else %}
+          <div class="empty-row">No virtual machines found.</div>
+          {% endif %}
+        </div>
+      </section>
 
-      <main class="dashboard-content" data-async-page data-endpoint="{{ index_data_url }}" data-cache-key="{{ cache_key }}">
-        <section class="section-panel" id="machines" aria-labelledby="machines-heading">
-          <div class="section-heading">
-            <h1 id="machines-heading">Machines</h1>
-            <a class="button button-primary" href="{% url 'add_machine' %}">Add machine</a>
-          </div>
-          <div class="resource-list" data-fragment="machines" aria-live="polite">
-            {% for machine in machines %}
-            <a class="resource-row machine-row" href="{% url 'machine_detail' machine.name %}">
-              <span class="resource-icon resource-icon-asset"><img src="{% static 'server.png' %}" alt="" /></span>
-              <span class="resource-name"><strong>{{ machine.name }}</strong><small>{{ machine.hostport }}</small></span>
-              <span class="skeleton skeleton-pill" aria-label="Loading machine status"></span>
-            </a>
-            {% empty %}
-            <div class="empty-row">No machines yet. <a href="{% url 'add_machine' %}">Add a machine</a></div>
-            {% endfor %}
-          </div>
-        </section>
+      <section class="section-panel" id="deployments" aria-labelledby="deployments-heading">
+        <div class="section-heading">
+          <h2 id="deployments-heading">Deployments</h2>
+          <a class="button button-primary" href="{% url 'deploy' %}">New deployment</a>
+        </div>
+        <div data-fragment="deployments" aria-live="polite">
+          <div class="skeleton-row" aria-label="Loading deployments"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
+          <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
+        </div>
+      </section>
 
-        <section class="section-panel" id="vms" aria-labelledby="vms-heading">
-          <div class="section-heading">
-            <h2 id="vms-heading">Virtual machines</h2>
-            <div class="action-row">
-              <button class="button button-secondary" type="button" popovertarget="add-vm-dialog">Create VM</button>
-              <a class="button button-primary" href="{% url 'launch' %}">Quick launch</a>
-            </div>
-          </div>
-          <div class="resource-list" data-fragment="vms" aria-live="polite">
-            {% if machines %}
-            <div class="skeleton-row" aria-label="Loading virtual machines"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
-            <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
-            {% else %}
-            <div class="empty-row">No virtual machines found.</div>
-            {% endif %}
-          </div>
-        </section>
-
-        <section class="section-panel" id="deployments" aria-labelledby="deployments-heading">
-          <div class="section-heading">
-            <h2 id="deployments-heading">Deployments</h2>
-            <a class="button button-primary" href="{% url 'deploy' %}">New deployment</a>
-          </div>
-          <div data-fragment="deployments" aria-live="polite">
-            <div class="skeleton-row" aria-label="Loading deployments"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
-            <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
-          </div>
-        </section>
-
-        <section class="section-panel" id="automations" aria-labelledby="automations-heading">
-          <div class="section-heading">
-            <h2 id="automations-heading">Automations</h2>
-            <a class="button button-primary" href="{% url 'create_automation' %}">Create automation</a>
-          </div>
-          <div class="resource-list">
-            {% for automation in automations %}
-            <a class="resource-row automation-row" href="{% url 'automation_detail' automation.id %}">
-              <span class="resource-icon resource-icon-letter" aria-hidden="true">↻</span>
-              <span class="resource-name">
-                <strong>{{ automation.name }}</strong><small>{{ automation.trigger_summary }}</small>
-              </span>
-              <span class="resource-detail automation-condition">{{ automation.conditions_summary }}</span>
-              <span class="resource-detail">{{ automation.action_summaries|join:", then " }}</span>
-              <span class="status-pill {% if automation.enabled %}status-running{% else %}status-stopped{% endif %}"><i></i>{{ automation.enabled|yesno:"Enabled,Disabled" }}</span>
-            </a>
-            {% empty %}
-            <div class="empty-row">No automations yet. <a href="{% url 'create_automation' %}">Create an automation</a></div>
-            {% endfor %}
-          </div>
-        </section>
-      </main>
-    </div>
+      <section class="section-panel" id="automations" aria-labelledby="automations-heading">
+        <div class="section-heading">
+          <h2 id="automations-heading">Automations</h2>
+          <a class="button button-primary" href="{% url 'create_automation' %}">Create automation</a>
+        </div>
+        <div class="resource-list">
+          {% for automation in automations %}
+          <a class="resource-row automation-row" href="{% url 'automation_detail' automation.id %}">
+            <span class="resource-icon resource-icon-letter" aria-hidden="true">↻</span>
+            <span class="resource-name">
+              <strong>{{ automation.name }}</strong><small>{{ automation.trigger_summary }}</small>
+            </span>
+            <span class="resource-detail automation-condition">{{ automation.conditions_summary }}</span>
+            <span class="resource-detail">{{ automation.action_summaries|join:", then " }}</span>
+            <span class="status-pill {% if automation.enabled %}status-running{% else %}status-stopped{% endif %}"><i></i>{{ automation.enabled|yesno:"Enabled,Disabled" }}</span>
+          </a>
+          {% empty %}
+          <div class="empty-row">No automations yet. <a href="{% url 'create_automation' %}">Create an automation</a></div>
+          {% endfor %}
+        </div>
+      </section>
+    </main>
 
     <div id="add-vm-dialog" class="vm-popover" popover>
       <div class="popover-heading">

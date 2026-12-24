@@ -1,10 +1,10 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap');
 
 :root {
   color-scheme: light;
-  font-family: 'DM Sans', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #382c2b;
-  background: #fff8f6;
+  font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #18181b;
+  background: #f3f3f3;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -16,9 +16,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
-  background:
-    radial-gradient(ellipse at 50% 38%, rgb(255 255 255 / 92%) 0, transparent 54%),
-    #fff8f6;
+  background: #f3f3f3;
 }
 
 .error-shell {
@@ -37,8 +35,8 @@ body {
   align-items: center;
   gap: 10px;
   margin-bottom: 34px;
-  color: #493735;
-  font: 750 14px/1.2 'Manrope', sans-serif;
+  color: #18181b;
+  font: 500 14px/1.2 'Geist', sans-serif;
   text-decoration: none;
 }
 
@@ -69,7 +67,7 @@ body {
   border-radius: 19px;
   background: #fff0ed;
   color: #a4433e;
-  font: 800 30px/1 'Manrope', sans-serif;
+  font: 500 30px/1 'Geist', sans-serif;
   box-shadow: 0 7px 18px rgb(164 67 62 / 8%);
 }
 
@@ -82,19 +80,19 @@ body {
   text-transform: uppercase;
 }
 
-.error-code { margin-top: 8px; color: #a18c88; letter-spacing: .1em; }
+.error-code { margin-top: 8px; color: #737373; letter-spacing: .1em; }
 
 h1 {
   margin: 10px 0 12px;
-  color: #382c2b;
-  font: 750 clamp(27px, 5vw, 38px)/1.15 'Manrope', sans-serif;
+  color: #18181b;
+  font: 400 clamp(27px, 5vw, 38px)/1.15 'Geist', sans-serif;
   letter-spacing: -.045em;
 }
 
 .error-message {
   max-width: 520px;
   margin: 0 auto;
-  color: #746562;
+  color: #666;
   font-size: 15px;
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -109,29 +107,28 @@ h1 {
 }
 
 .button {
-  min-height: 43px;
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 6px;
   padding: 0 16px;
-  font: 650 13px 'DM Sans', sans-serif;
+  font: 500 13px 'Geist', sans-serif;
   text-decoration: none;
   cursor: pointer;
-  transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease;
 }
 
-.button:hover { transform: translateY(-1px); }
-.button-primary { background: #a4433e; color: #fff; }
-.button-primary:hover { background: #873631; }
-.button-secondary { border-color: #eadbd7; background: #fff; color: #574845; }
-.button-secondary:hover { border-color: #d9b9b2; background: #fff8f6; }
-.button:focus-visible, .brand:focus-visible { outline: 3px solid #d68178; outline-offset: 3px; }
+.button-primary { background: #18181b; color: #fff; }
+.button-primary:hover { background: #38383b; }
+.button-secondary { border-color: #e2e2e2; background: #fff; color: #18181b; }
+.button-secondary:hover { border-color: #c8c8c8; background: #f3f3f3; }
+.button:focus-visible, .brand:focus-visible { outline: 3px solid #8a8a8c; outline-offset: 3px; }
 
 .footer-note {
   margin: 24px 0 0;
-  color: #a18c88;
+  color: #737373;
   font-size: 12px;
   text-align: center;
 }

@@ -5,10 +5,10 @@
   const palettes = {
     cloud: {
       name: "Soft cloud",
-      background: "#f4f6f8",
+      background: "#f3f3f3",
       surface: "#ffffff",
-      ink: "#26333c",
-      accent: "#47756e",
+      ink: "#18181b",
+      accent: "#18181b",
     },
     dusk: {
       name: "Warm dusk",
@@ -113,13 +113,10 @@
     root.style.setProperty("--app-surface", resolvedPalette.surface);
     root.style.setProperty("--app-ink", resolvedPalette.ink);
     root.style.setProperty("--app-accent", resolvedPalette.accent);
-    root.style.setProperty("--app-muted", `color-mix(in srgb, ${resolvedPalette.ink} 58%, ${resolvedPalette.background})`);
+    root.style.setProperty("--app-muted", `color-mix(in srgb, ${resolvedPalette.ink} 62%, ${resolvedPalette.background})`);
     root.style.setProperty("--app-line", `color-mix(in srgb, ${resolvedPalette.ink} 11%, ${resolvedPalette.surface})`);
     root.style.setProperty("--app-accent-strong", accentStrong);
-    root.style.setProperty("--app-accent-soft", `color-mix(in srgb, ${resolvedPalette.accent} 13%, ${resolvedPalette.surface})`);
-    root.style.setProperty("--app-danger-soft", `color-mix(in srgb, #b35f56 10%, ${resolvedPalette.surface})`);
     root.style.setProperty("--app-button-text", contrastText(accentStrong, resolvedPalette));
-    root.style.setProperty("--app-hover-button-text", contrastText(resolvedPalette.ink, resolvedPalette));
     delete root.dataset.themeStyle;
     root.style.colorScheme = mode;
   };
@@ -158,17 +155,26 @@
     return `#${rgb.map((channel) => Math.round((channel + match) * 255).toString(16).padStart(2, "0")).join("")}`;
   }
 
+  const NEUTRAL_SATURATION = 0.06;
+  const isNeutral = (hex) => hexToHsl(hex)[1] < NEUTRAL_SATURATION;
+  // Greys stay grey; anything with a hue is kept within a readable range.
+  const tint = (saturation, min, max) =>
+    saturation < NEUTRAL_SATURATION ? 0 : Math.min(Math.max(saturation, min), max);
+
   function darkVariant(palette) {
     const [bgHue, bgSaturation] = hexToHsl(palette.background);
-    const [surfaceHue, surfaceSaturation] = hexToHsl(palette.surface);
+    // A white surface has no hue of its own, so it takes the background's.
+    const [surfaceHue, surfaceSaturation] = hexToHsl(isNeutral(palette.surface) ? palette.background : palette.surface);
     const [inkHue, inkSaturation] = hexToHsl(palette.ink);
     const [accentHue, accentSaturation] = hexToHsl(palette.accent);
     return {
       ...palette,
-      background: hslToHex(bgHue, Math.min(Math.max(bgSaturation, 0.1), 0.32), 0.12),
-      surface: hslToHex(surfaceHue, Math.min(Math.max(surfaceSaturation, 0.1), 0.32), 0.18),
-      ink: hslToHex(inkHue, Math.min(Math.max(inkSaturation, 0.08), 0.3), 0.9),
-      accent: hslToHex(accentHue, Math.max(accentSaturation, 0.42), 0.72),
+      background: hslToHex(bgHue, tint(bgSaturation, 0.1, 0.32), 0.08),
+      surface: hslToHex(surfaceHue, tint(surfaceSaturation, 0.1, 0.32), 0.12),
+      ink: hslToHex(inkHue, tint(inkSaturation, 0.08, 0.3), 0.92),
+      accent: isNeutral(palette.accent)
+        ? hslToHex(accentHue, accentSaturation, 0.92)
+        : hslToHex(accentHue, Math.max(accentSaturation, 0.42), 0.72),
     };
   }
 

@@ -1,4 +1,5 @@
 {% load static %}
+{% with route=request.resolver_match.url_name %}
 <script src="{% static 'back-links.js' %}?v=1" defer></script>
 <header class="console-topbar">
   <a class="console-brand" href="{% url 'index' %}">
@@ -6,8 +7,46 @@
     <span>mechanical dinosaurs</span>
   </a>
   <nav class="console-nav" aria-label="Main navigation">
-    <a class="{% if request.resolver_match.url_name == 'tunnels' %}is-active{% endif %}" href="{% url 'tunnels' %}">Network</a>
-    <a class="{% if request.resolver_match.url_name == 'console_settings' or request.resolver_match.url_name == 'api_keys' or request.resolver_match.url_name == 'create_api_key' or request.resolver_match.url_name == 'revoke_api_key' or request.resolver_match.url_name == 'linked_apis' or request.resolver_match.url_name == 'kubernetes_settings' or request.resolver_match.url_name == 'cloudflare_settings' %}is-active{% endif %}" href="{% url 'console_settings' %}">Settings</a>
+    <div class="nav-group">
+      <a class="nav-link" {% if route == 'index' %}data-section-link{% endif %} href="{% url 'index' %}#machines">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.5" /><rect x="3" y="13" width="18" height="7" rx="1.5" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
+        Machines
+      </a>
+      <a class="nav-link" {% if route == 'index' %}data-section-link{% endif %} href="{% url 'index' %}#vms">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5" /><path d="M12 16v4M8 20h8" /></svg>
+        Virtual machines
+      </a>
+      <a class="nav-link" {% if route == 'index' %}data-section-link{% endif %} href="{% url 'index' %}#deployments">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9" /></svg>
+        Deployments
+      </a>
+      <a class="nav-link" {% if route == 'index' %}data-section-link{% endif %} href="{% url 'index' %}#automations">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l9-11h-6.5z" /></svg>
+        Automations
+      </a>
+    </div>
+    <div class="nav-group">
+      <a class="nav-link {% if route == 'tunnels' %}is-active{% endif %}" href="{% url 'tunnels' %}">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c5 5.5 5 12.5 0 18-5-5.5-5-12.5 0-18" /></svg>
+        Network
+      </a>
+      <a class="nav-link {% if route == 'console_settings' or route == 'api_keys' or route == 'create_api_key' or route == 'revoke_api_key' or route == 'linked_apis' or route == 'kubernetes_settings' or route == 'cloudflare_settings' %}is-active{% endif %}" href="{% url 'console_settings' %}">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></svg>
+        Settings
+      </a>
+    </div>
   </nav>
-  <a class="topbar-logout" href="{% url 'logout' %}">Log out</a>
+  <div class="topbar-actions">
+    {% if route == 'index' %}
+    <button class="nav-link" type="button" data-open-themes>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" /></svg>
+      Appearance
+    </button>
+    {% endif %}
+    <a class="nav-link" href="{% url 'logout' %}">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9" /></svg>
+      Log out
+    </a>
+  </div>
 </header>
+{% endwith %}

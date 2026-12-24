@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ deployment.name }} · {{ deployment.namespace }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-4" />
-    <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <style>
     code {
         background-color: transparent;
@@ -74,7 +74,6 @@
         width: 34px;
         min-height: 34px;
         padding: 0;
-        border-radius: 50%;
         font-size: 20px;
         line-height: 1;
     }
@@ -88,7 +87,7 @@
         padding: 0 8px;
         color: var(--app-muted);
         font-size: 13px;
-        font-weight: 700;
+        font-weight: 500;
     }
     .observability-grid {
         display: grid;
@@ -97,20 +96,19 @@
     }
     .observability-stat {
         min-width: 0;
-        border: 1px solid var(--app-line);
-        border-radius: 9px;
-        padding: 14px;
+        border-radius: 8px;
+        padding: 18px;
         background: var(--app-surface);
     }
-    .observability-stat h3 { margin: 0 0 8px; }
-    .observability-value { margin: 0; font-size: 21px; font-weight: 700; }
+    .observability-stat h3 { margin: 0 0 6px; color: var(--app-muted); font-size: 13px; font-weight: 400; }
+    .observability-value { margin: 0; font-family: var(--font-mono); font-size: 26px; font-weight: 400; letter-spacing: -.03em; }
     .observability-meta { min-height: 20px; margin: 2px 0 8px; color: var(--app-muted); font-size: 12px; }
     .observability-chart { display: block; width: 100%; height: 150px; }
     .observability-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; color: var(--app-muted); font-size: 11px; }
     .observability-legend span { display: inline-flex; align-items: center; gap: 5px; }
     .observability-key { width: 14px; height: 0; border-top: 2px solid var(--app-accent-strong); }
-    .observability-key-request { border-top: 1px dashed #83958e; }
-    .observability-key-limit { border-top: 1px dashed #ad5f56; }
+    .observability-key-request { border-top: 1px dashed #8f8f8f; }
+    .observability-key-limit { border-top: 1px dashed #d0453b; }
     .observability-note { margin: 8px 0 0; color: var(--app-muted); font-size: 12px; }
     .public-route-form {
         display: grid;
@@ -750,13 +748,13 @@
           ? `${(value / memoryDivisor).toFixed(maxValue < 10 * memoryDivisor ? 1 : 0)} ${memoryUnits}`
           : Math.round(value).toLocaleString();
         const muted = getComputedStyle(document.documentElement)
-          .getPropertyValue("--app-muted").trim() || "#707c78";
+          .getPropertyValue("--app-muted").trim() || "#737373";
         const lineColor = getComputedStyle(document.documentElement)
-          .getPropertyValue("--app-accent-strong").trim() || "#456c61";
+          .getPropertyValue("--app-accent-strong").trim() || "#18181b";
 
         context.clearRect(0, 0, width, height);
         context.strokeStyle = getComputedStyle(document.documentElement)
-          .getPropertyValue("--app-line").trim() || "#e2e8e5";
+          .getPropertyValue("--app-line").trim() || "#e5e5e5";
         context.lineWidth = 1;
         context.font = "10px system-ui, sans-serif";
         context.fillStyle = muted;
@@ -785,8 +783,8 @@
           context.stroke();
           context.setLineDash([]);
         };
-        drawThreshold(request, "#83958e", [4, 4]);
-        drawThreshold(limit, "#ad5f56", [3, 3]);
+        drawThreshold(request, "#8f8f8f", [4, 4]);
+        drawThreshold(limit, "#d0453b", [3, 3]);
 
         if (points.length) {
           context.beginPath();

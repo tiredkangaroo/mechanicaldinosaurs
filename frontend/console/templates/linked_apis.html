@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Settings</title>
     {% load static dict_filters %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261222-4" />
-    <script src="{% static 'theme.js' %}?v=20261127-13" defer></script>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'email-test-dialog.js' %}?v=20261127-1" defer></script>
   </head>
   <body class="app-page">
@@ -19,7 +19,6 @@
 
       <div class="settings-layout">
         <aside class="settings-sidebar" aria-label="Settings sections">
-          <p class="settings-sidebar-label">Settings</p>
           <nav aria-label="Settings sections">
             <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=kubernetes"
               {% if active_tab == 'kubernetes' %}aria-current="page"{% endif %}>Kubernetes</a>
