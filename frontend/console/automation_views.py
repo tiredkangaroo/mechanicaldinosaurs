@@ -35,6 +35,7 @@ from .automation_schema import (
     webhook_token_hash,
 )
 from .automation_state import deployments_state
+from .automation_variables import variable_schema
 from .models import Automation, Deployment, Machine
 from .ops import NotFound, OperationError
 
@@ -318,6 +319,7 @@ def form_options():
         "deployment_metrics": [{"value": k, "label": v} for k, v in DEPLOYMENT_METRICS.items()],
         "machine_metrics": [{"value": k, "label": v} for k, v in MACHINE_METRICS.items()],
         "operators": OPERATORS,
+        "variables": variable_schema(),
         "machines": [m.name for m in Machine.objects.order_by("name")],
         "deployments": [{"namespace": ns, "name": name} for ns, name in deployments],
         "automations": [{"id": k, "name": v} for k, v in sorted(automation_names().items(), key=lambda kv: kv[1].lower())],

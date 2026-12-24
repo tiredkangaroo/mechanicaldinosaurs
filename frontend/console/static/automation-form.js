@@ -19,6 +19,8 @@
     cooldown_seconds: definition.cooldown_seconds || 0,
   };
 
+  const variables = window.createAutomationVariables(options, () => state.trigger);
+
   // --- small DOM helpers ------------------------------------------------------
 
   let uid = 0;
@@ -71,6 +73,18 @@
       control,
       opts && opts.help ? el("small", {}, opts.help) : null,
     );
+  }
+
+  // A text that can hold {{ variables }}, with typed suggestions.
+  function templateField(label, control, opts) {
+    const group = field(label, control, opts);
+    const { info, insert } = variables.attach(control, "template");
+    const heading = el("div", { class: "var-label" });
+    group.firstChild.replaceWith(heading);
+    heading.append(el("label", { for: control.id }, label),
+      el("button", { type: "button", class: "link-button", onmousedown: (e) => e.preventDefault(), onclick: insert }, "Insert variable"));
+    group.append(info);
+    return group;
   }
 
   // --- value controls ------------------------------------------------------------
@@ -178,7 +192,7 @@
   function eventControl(t) {
     const choices = options.trigger_events[t.type];
     if (t.event === undefined || !choices.includes(t.event)) t.event = choices[0];
-    return selectOf(choices.map((c) => [c, EVENT_LABELS[c] || c]), t.event, (v) => { t.event = v; });
+    return selectOf(choices.map((c) => [c, EVENT_LABELS[c] || c]), t.event, (v) => { t.event = v; variables.refresh(); });
   }
 
   function thresholdFields(t, metrics, unitHelp) {
@@ -253,31 +267,12 @@
     },
   };
 
-  // what {{ event.* }} holds for each trigger, for hints
-  const DEPLOYMENT_EVENT = ["namespace", "deployment", "status", "image", "desired_replicas", "ready_replicas", "restarts", "cpu_percent_of_limit", "memory_mib"];
-  const MACHINE_EVENT = ["machine", "online", "cpu_usage", "cpu_temp", "memory_percent", "storage_percent", "hostname"];
-  const EVENT_FIELDS = {
-    "schedule.once": ["time"], "schedule.interval": ["count"], "schedule.cron": ["time"],
-    "deployment.status": ["from", "to", ...DEPLOYMENT_EVENT],
-    "deployment.metric": ["metric", "value", "threshold", ...DEPLOYMENT_EVENT],
-    "deployment.health": ["health_check", ...DEPLOYMENT_EVENT],
-    "deployment.pods": ["event", "reason", ...DEPLOYMENT_EVENT],
-    "deployment.rollout": ["event", "previous_image", ...DEPLOYMENT_EVENT],
-    "deployment.lifecycle": ["event", ...DEPLOYMENT_EVENT],
-    "machine.connectivity": ["error", ...MACHINE_EVENT],
-    "machine.metric": ["metric", "value", "threshold", ...MACHINE_EVENT],
-    "machine.rebooted": ["previous_uptime", ...MACHINE_EVENT],
-    "vm.status": ["machine", "vm", "from", "to"],
-    webhook: ["payload"], manual: [],
-    "automation.finished": ["automation_name", "outcome", "run_id"],
-  };
-
   const triggerType = document.getElementById("trigger-type");
   const triggerFields = document.getElementById("trigger-fields");
 
   function renderTrigger() {
     triggerFields.replaceChildren(...TRIGGER_FIELDS[state.trigger.type](state.trigger));
-    renderHints();
+    variables.refresh();
   }
 
   triggerType.replaceWith(selectOf(options.triggers, state.trigger.type, (value) => {
@@ -301,6 +296,50 @@
     return typeof value === "number" ? "number" : typeof value === "boolean" ? "boolean" : "text";
   }
 
+  const NUMBER_OPERATORS = ["equals", "greater than", "less than", "greater than or equal", "less than or equal"];
+  const OPERATORS_FOR = {
+    text: ["equals", "contains", "starts with", "ends with", "regex match"],
+    number: NUMBER_OPERATORS,
+    boolean: ["equals"],
+  };
+
+  // The control for a condition's value. type is what the variable is known to be, or
+  // null when it isn't known (a webhook's payload), where the type is chosen by hand.
+  function valueControl(c, type) {
+    if (!type) {
+      let kind = valueKind(c.value);
+      const input = el("input", { type: "text", value: c.value ?? "", "aria-label": "Value" });
+      const setValue = () => {
+        const raw = input.value;
+        c.value = kind === "number" ? (raw === "" ? "" : Number(raw)) : kind === "boolean" ? raw.trim().toLowerCase() === "true" : raw;
+      };
+      input.addEventListener("input", setValue);
+      return el("div", { class: "builder-inline" }, input,
+        selectOf([["text", "text"], ["number", "number"], ["boolean", "true/false"]], kind, (v) => { kind = v; setValue(); }, { class: "builder-unit", "aria-label": "Type" }));
+    }
+    if (type.type === "boolean") {
+      c.value = typeof c.value === "boolean" ? c.value : String(c.value).trim().toLowerCase() !== "false";
+      return selectOf([["true", "true"], ["false", "false"]], String(c.value), (v) => { c.value = v === "true"; });
+    }
+    const isNumber = type.type === "number";
+    if (isNumber && typeof c.value !== "number") {
+      const number = typeof c.value === "string" && c.value.trim() ? Number(c.value) : NaN;
+      c.value = Number.isFinite(number) ? number : "";
+    }
+    if (type.values && (isNumber || c.op === "equals")) {
+      const choices = type.values.map(([v, label]) => [String(v), label]);
+      const value = String(c.value ?? "");
+      if (value && !choices.some(([v]) => v === value)) choices.push([value, `${value} (not a value it takes)`]);
+      return selectOf([["", "Choose…"], ...choices], value, (v) => { c.value = isNumber && v !== "" ? Number(v) : v; }, { required: true });
+    }
+    if (isNumber) {
+      const input = numberControl(c, "value", { required: true });
+      return type.unit ? el("div", { class: "builder-inline" }, input, el("span", { class: "help-text" }, type.unit)) : input;
+    }
+    const list = { deployments: "deployment-name-suggestions", namespaces: "namespace-suggestions", machines: "machine-suggestions" }[type.suggest];
+    return textControl(c, "value", { list });
+  }
+
   function conditionCard(c, index) {
     const remove = el("button", { type: "button", class: "icon-button", "aria-label": "Remove condition", onclick: () => { state.conditions.items.splice(index, 1); renderConditions(); } }, "×");
     const negate = checkboxControl(c, "not", "Not (the opposite)");
@@ -319,21 +358,32 @@
           field("Time zone", timezoneControl(c, "timezone")),
           negate));
     }
-    let kind = valueKind(c.value);
-    const valueInput = el("input", { type: "text", value: c.value ?? "", "aria-label": "Value" });
-    const setValue = () => {
-      const raw = valueInput.value;
-      c.value = kind === "number" ? (raw === "" ? "" : Number(raw)) : kind === "boolean" ? raw.trim().toLowerCase() === "true" : raw;
-    };
-    valueInput.addEventListener("input", setValue);
+    const variableInput = textControl(c, "variable", { placeholder: "event.ready_replicas" });
+    const comparison = el("div", { class: "builder-fields builder-wide" });
+    let shown = null;
+    // show the operators and the kind of value that suit the variable's type
+    function renderComparison(node) {
+      const type = node && variables.isLeaf(node) && node.type !== "any" ? node : null;
+      const key = JSON.stringify(type && [type.type, type.values, type.suggest, type.unit]);
+      if (key === shown) return;
+      const allowed = type ? options.operators.filter((op) => OPERATORS_FOR[type.type].includes(op)) : options.operators;
+      if (!c.op) c.op = "equals";
+      // keep a saved operator, but not one left over from another variable
+      if (!allowed.includes(c.op)) { if (shown === null) allowed.push(c.op); else c.op = "equals"; }
+      shown = key;
+      const valueSlot = el("div", {});
+      const renderValue = () => valueSlot.replaceChildren(field("Value", valueControl(c, type)));
+      comparison.replaceChildren(
+        field("Is", selectOf(allowed, c.op, (v) => { c.op = v; renderValue(); })), valueSlot);
+      renderValue();
+    }
+    const { info } = variables.attach(variableInput, "path", renderComparison);
+    renderComparison(variables.lookup(c.variable || "").node);
+    const variableField = field("Value of", variableInput, { wide: true });
+    variableField.append(info);
     return el("div", { class: "builder-card" },
       el("div", { class: "builder-card-heading" }, el("strong", {}, "Compare a value"), remove),
-      el("div", { class: "builder-fields" },
-        field("Value of", textControl(c, "variable", { list: "variable-suggestions", placeholder: "event.ready_replicas" }), { wide: true, help: "event.* is what fired the trigger; deployments.<namespace>.<name>.*, machines.<name>.*, vms.<machine>.<vm>.* and time.hour / time.weekday are live." }),
-        field("Is", selectOf(options.operators, c.op || "equals", (v) => { c.op = v; })),
-        field("Value", el("div", { class: "builder-inline" }, valueInput,
-          selectOf([["text", "text"], ["number", "number"], ["boolean", "true/false"]], kind, (v) => { kind = v; setValue(); }, { class: "builder-unit" }))),
-        negate));
+      el("div", { class: "builder-fields" }, variableField, comparison, negate));
   }
 
   function renderConditions() {
@@ -344,6 +394,7 @@
   document.getElementById("add-compare").addEventListener("click", () => {
     state.conditions.items.push({ type: "compare", variable: "", op: "equals", value: "", not: false });
     renderConditions();
+    conditionList.lastElementChild.querySelector("input").focus(); // opens the list of variables
   });
   document.getElementById("add-time-window").addEventListener("click", () => {
     state.conditions.items.push({ type: "time_window", from: "09:00", to: "18:00", weekdays: [1, 2, 3, 4, 5], timezone: browserZone, not: false });
@@ -378,19 +429,19 @@
   const ACTION_FIELDS = {
     email: (a) => [
       field("To", textControl(a, "to", { type: "email", placeholder: "someone@example.com" })),
-      field("Subject", textControl(a, "subject")),
-      field("Body", textareaControl(a, "body"), { wide: true }),
+      templateField("Subject", textControl(a, "subject")),
+      templateField("Body", textareaControl(a, "body"), { wide: true }),
     ],
     slack: (a) => [
       field("Conversation ID", textControl(a, "conversation_id", { placeholder: "C1234567890" })),
-      field("Message", textareaControl(a, "message"), { wide: true }),
+      templateField("Message", textareaControl(a, "message"), { wide: true }),
     ],
     webhook: (a) => {
       if (!a.method) a.method = "POST";
       return [
         field("URL", textControl(a, "url", { type: "url", placeholder: "https://example.com/hook" })),
         field("Method", selectOf(["POST", "PUT", "PATCH", "GET", "DELETE"], a.method, (v) => { a.method = v; })),
-        field("Body", textareaControl(a, "body", { placeholder: "Empty sends JSON with the automation, the event and the time." }), { wide: true }),
+        templateField("Body", textareaControl(a, "body", { placeholder: "Empty sends JSON with the automation, the event and the time." }), { wide: true }),
       ];
     },
     "deployment.scale": (a) => {
@@ -471,26 +522,13 @@
     renderActions();
   });
 
-  // --- hints, limits, submit --------------------------------------------------
-
-  function renderHints() {
-    const fields = EVENT_FIELDS[state.trigger.type] || [];
-    document.getElementById("template-help").textContent = fields.length
-      ? `Texts can use {{ event.${fields.slice(0, 6).join(" }}, {{ event.")} }} and {{ automation.name }}.`
-      : "Texts can use {{ automation.name }} and {{ time.iso }}.";
-    const suggestions = fields.map((f) => `event.${f}`);
-    for (const d of options.deployments) {
-      for (const f of ["status", "ready_replicas", "desired_replicas", "cpu_percent_of_limit", "memory_percent_of_limit", "health_check"]) {
-        suggestions.push(`deployments.${d.namespace}.${d.name}.${f}`);
-      }
-    }
-    for (const m of options.machines) for (const f of ["online", "cpu_temp", "cpu_usage", "memory_percent", "storage_percent"]) suggestions.push(`machines.${m}.${f}`);
-    suggestions.push("time.hour", "time.weekday");
-    document.getElementById("variable-suggestions").replaceChildren(...suggestions.map((s) => el("option", { value: s })));
-  }
+  // --- limits, submit --------------------------------------------------
 
   document.getElementById("deployment-suggestions").replaceChildren(
     ...options.deployments.map((d) => el("option", { value: `${d.namespace}/${d.name}` })));
+  const fillNames = (id, names) => document.getElementById(id).replaceChildren(...[...new Set(names)].map((name) => el("option", { value: name })));
+  fillNames("deployment-name-suggestions", options.deployments.map((d) => d.name));
+  fillNames("namespace-suggestions", options.deployments.map((d) => d.namespace));
   document.getElementById("machine-suggestions").replaceChildren(...options.machines.map((m) => el("option", { value: m })));
 
   document.getElementById("limit-fields").replaceChildren(

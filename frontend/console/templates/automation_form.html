@@ -4,9 +4,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-2" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
-    <script src="{% static 'automation-form.js' %}?v=20261216-1" defer></script>
+    <script src="{% static 'automation-variables.js' %}?v=20261224-1" defer></script>
+    <script src="{% static 'automation-form.js' %}?v=20261224-1" defer></script>
     <title>{% if automation %}Edit {{ automation.name }}{% else %}Create automation{% endif %}</title>
   </head>
   <body class="app-page">
@@ -63,7 +64,6 @@
             <button type="button" class="button-secondary" id="add-compare">+ Compare a value</button>
             <button type="button" class="button-secondary" id="add-time-window">+ Time window</button>
           </div>
-          <datalist id="variable-suggestions"></datalist>
         </section>
 
         <section class="builder-section" aria-labelledby="then-heading">
@@ -73,7 +73,6 @@
             <select id="new-action-type" aria-label="Action to add"></select>
             <button type="button" class="button-secondary" id="add-action">+ Add action</button>
           </div>
-          <p class="help-text" id="template-help"></p>
         </section>
 
         <section class="builder-section" aria-labelledby="limits-heading">
@@ -82,6 +81,8 @@
         </section>
 
         <datalist id="deployment-suggestions"></datalist>
+        <datalist id="deployment-name-suggestions"></datalist>
+        <datalist id="namespace-suggestions"></datalist>
         <datalist id="machine-suggestions"></datalist>
 
         <div class="form-actions">
