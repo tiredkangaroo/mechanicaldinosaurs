@@ -184,6 +184,7 @@ def machine_detail(request, machine_name):
         'machine': machine,
         'proxy_enabled': proxy_enabled,
         'data_url': reverse("machine_detail_data", kwargs={"machine_name": machine.name}),
+        'metrics_history_url': reverse("machine_metrics_history", kwargs={"machine_name": machine.name}),
         'cache_key': f"machine:{request.user.pk}:{machine.pk}",
         'related_automations': automations_for(machine=machine.name),
         'automation_target_query': urlencode({"machine": machine.name}),

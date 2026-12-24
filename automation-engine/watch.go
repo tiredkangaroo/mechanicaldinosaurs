@@ -42,6 +42,7 @@ func watch(ctx context.Context) {
 				return
 			}
 			currentState.setDeployments(current)
+			usage.addDeployments(time.Now(), current)
 			for _, ev := range diffDeployments(previous, current) {
 				dispatch(ev)
 			}
@@ -60,6 +61,7 @@ func watch(ctx context.Context) {
 				return
 			}
 			currentState.setMachines(machines, vms)
+			usage.addMachines(time.Now(), machines)
 			for _, ev := range diffMachines(previousMachines, machines, previousVMs, vms) {
 				dispatch(ev)
 			}

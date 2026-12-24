@@ -1,4 +1,5 @@
 from django.urls import include, path, re_path
+from django.views.decorators.cache import never_cache
 from . import views
 from . import auth_views
 from . import machine_views
@@ -14,8 +15,13 @@ from . import cloudflare_views
 from . import email_views
 from . import linked_apis_views
 from . import api_key_views
+from . import usage_history
+from .api.base import ui_endpoint
 from .mcp_server import views as mcp_views
 from . import oauth
+
+deployment_metrics_history = never_cache(ui_endpoint(GET=usage_history.deployment_history))
+machine_metrics_history = never_cache(ui_endpoint(GET=usage_history.machine_history))
 
 urlpatterns = [
     path('', views.index, name='index'),
@@ -78,6 +84,8 @@ urlpatterns = [
     path("machine/<str:machine_name>/vms/<str:vm_name>/<str:session_id>/disconnect", vm_views.vm_disconnect, name="vm_disconnect"), 
     path("machine/<str:machine_name>/download-iso", vm_views.download_iso, name="download_iso"),
 
+    path("machine/<str:machine_name>/metrics/history/", machine_metrics_history, name="machine_metrics_history"),
+
     path("machine/<str:machine_name>/shell", shell_views.shell, name="shell"),
     path("machine/<str:machine_name>/shell/<str:session_id>/kill", shell_views.kill_shell_session, name="kill_shell_session"),
 
@@ -87,6 +95,11 @@ urlpatterns = [
         'k3/deployments/<str:namespace>/<str:deployment_name>/metrics/',
         k3_views.deployment_metrics,
         name='deployment_metrics',
+    ),
+    path(
+        'k3/deployments/<str:namespace>/<str:deployment_name>/metrics/history/',
+        deployment_metrics_history,
+        name='deployment_metrics_history',
     ),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/update', k3_views.update_deployment, name='update_deployment'),
     path(

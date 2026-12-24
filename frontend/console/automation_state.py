@@ -92,9 +92,11 @@ def deployment_snapshot(deployment, pods, metric_pods, health_check_healthy):
         "cpu_percent_of_request": None, "cpu_percent_of_limit": None,
         "memory_percent_of_request": None, "memory_percent_of_limit": None,
     }
+    usage = None  # what the engine records for the usage charts
     if metric_pods is not None:
         totals, pod_count = aggregate_usage(deployment, metric_pods)
         if pod_count:
+            usage = {"pod_count": pod_count, **{key: float(value) for key, value in totals.items()}}
             metrics.update({
                 "cpu_millicores": float(totals["cpu_millicores"]),
                 "memory_mib": round(float(totals["memory_bytes"]) / MIB, 2),
@@ -119,6 +121,7 @@ def deployment_snapshot(deployment, pods, metric_pods, health_check_healthy):
         "crash_looping": crash_looping,
         "rollout": _rollout_state(deployment),
         "metrics": metrics,
+        "usage": usage,
     }
 
 

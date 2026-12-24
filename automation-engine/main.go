@@ -33,6 +33,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	watch(ctx)
+	go usage.run(ctx)
 	serve(auth)
 }
 

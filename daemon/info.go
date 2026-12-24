@@ -7,9 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/shirou/gopsutil/v4/mem"
@@ -34,9 +32,7 @@ func GetServerInfo() (*server.Info, error) {
 	info.CPU, _ = fieldValueFromProcFile("/proc/cpuinfo", "model name")
 	info.CPUArch = runtime.GOARCH
 	info.CPUNum = runtime.NumCPU()
-	if cpuUsage, err := cpu.Percent(time.Millisecond*25, false); err == nil {
-		info.CPUUsage = cpuUsage[0]
-	}
+	info.CPUUsage = cpuUsage.percent()
 	info.CPUTemp, _ = getCPUTemp()
 
 	// memory info stuff

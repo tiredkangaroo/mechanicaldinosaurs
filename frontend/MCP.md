@@ -74,6 +74,7 @@ call fails, the result has `isError: true` and the text says why, for example
 | `whoami` | GET `/me/` | any |
 | `list_machines` | GET `/machines/` | `machines:read` |
 | `get_machine` | GET `/machines/{machine}/` | `machines:read` |
+| `get_machine_metrics_history` | GET `/machines/{machine}/metrics/history/` | `machines:read` |
 | `add_machine` | POST `/machines/` | `machines:write` |
 | `remove_machine` | DELETE `/machines/{machine}/` | `machines:write` |
 | `link_machine_tunnel` | POST `/machines/{machine}/tunnels/` | `machines:write` |
@@ -114,6 +115,7 @@ call fails, the result has `isError: true` and the text says why, for example
 | `stop_deployment` | POST `/deployments/{namespace}/{deployment}/stop/` | `deployments:write` |
 | `restart_deployment` | POST `/deployments/{namespace}/{deployment}/restart/` | `deployments:write` or `restart_deployment` |
 | `get_deployment_metrics` | GET `/deployments/{namespace}/{deployment}/metrics/` | `deployments:read` |
+| `get_deployment_metrics_history` | GET `/deployments/{namespace}/{deployment}/metrics/history/` | `deployments:read` |
 | `get_pod_logs` | GET `/pods/{namespace}/{pod}/logs/` | `deployments:read` |
 | `list_deployment_public_routes` | GET `/deployments/{namespace}/{deployment}/public-routes/` | `deployments:read` or `network:read` |
 | `get_deployment_public_route_options` | GET `/deployments/{namespace}/{deployment}/public-route-options/` | `deployments:read` or `network:read` |

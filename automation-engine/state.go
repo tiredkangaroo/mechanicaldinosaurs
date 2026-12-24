@@ -22,6 +22,7 @@ type DeploymentState struct {
 	CrashLooping          bool                `json:"crash_looping"`
 	Rollout               string              `json:"rollout"` // progressing, complete or failed
 	Metrics               map[string]*float64 `json:"metrics"` // null when unknown (no metrics server, no limit, …)
+	Usage                 *DeploymentUsage    `json:"usage"`   // recorded for the usage charts (usage.go); null when unknown
 }
 
 func (d DeploymentState) Key() string { return d.Namespace + "/" + d.Deployment }
@@ -31,6 +32,7 @@ func (d DeploymentState) Key() string { return d.Namespace + "/" + d.Deployment 
 func (d DeploymentState) Map() map[string]any {
 	m := toMap(d)
 	delete(m, "metrics")
+	delete(m, "usage")
 	for k, v := range d.Metrics {
 		if v == nil {
 			m[k] = nil
