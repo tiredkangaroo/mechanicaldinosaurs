@@ -30,6 +30,14 @@ def _settings_event(kind, label, fields):
     return event
 
 
+def _service_action_event(request, data):
+    from .services_views import ACTIONS
+    done = ACTIONS.get(str(data.get("action")))
+    if done is None:
+        return Event("service.unknown_action", "Sent an unknown action for service {service_name} on machine {machine_name}", *SERVICE)
+    return Event(f"service.{done}", f"{done.capitalize()} service {{service_name}} on machine {{machine_name}}", *SERVICE)
+
+
 KUBERNETES_FIELDS = ("action", "api_server", "clear_saved_credentials")
 CLOUDFLARE_FIELDS = ("action", "account_id", "clear_saved_credentials")
 EMAIL_FIELDS = ("action", "email_address", "domain", "test_email", "clear_saved_credentials")
@@ -37,6 +45,7 @@ EMAIL_FIELDS = ("action", "email_address", "domain", "test_email", "clear_saved_
 DEPLOYMENT = ("deployment", "{namespace}/{deployment_name}")
 MACHINE = ("machine", "{machine_name}")
 VM = ("vm", "{machine_name}/{vm_name}")
+SERVICE = ("service", "{machine_name}/{service_name}")
 AUTOMATION = ("automation", "{automation_id}")
 
 DEPLOY_FIELDS = (
@@ -123,6 +132,22 @@ EVENTS = {
     "kill_shell_session": Event(
         "machine.shell_closed", "Closed shell session {session_id} on machine {machine_name}", *MACHINE,
     ),
+
+    # --- Services ----------------------------------------------------------
+    "services": Event("service.list_viewed", "Viewed the services of machine {machine_name}", *MACHINE),
+    "services_data": {
+        "GET": Event("service.list_loaded", "Loaded the services of machine {machine_name}", *MACHINE),
+        "POST": Event("service.created", "Created service {service_name} on machine {machine_name}", *SERVICE),
+    },
+    "create_service": Event("service.create_form_viewed", "Opened the new service form for machine {machine_name}", *MACHINE),
+    "service_detail": Event("service.viewed", "Viewed service {service_name} on machine {machine_name}", *SERVICE),
+    "service_data": {
+        "GET": Event("service.data_loaded", "Loaded service {service_name} on machine {machine_name}", *SERVICE),
+        "PUT": Event("service.updated", "Changed the file of service {service_name} on machine {machine_name}", *SERVICE),
+        "DELETE": Event("service.deleted", "Deleted the file of service {service_name} on machine {machine_name}", *SERVICE),
+    },
+    "service_action": {"POST": _service_action_event},
+    "service_logs": Event("service.logs_viewed", "Viewed the logs of service {service_name} on machine {machine_name}", *SERVICE),
 
     # --- Virtual machines --------------------------------------------------
     "create_vm": {

@@ -17,6 +17,7 @@ from . import linked_apis_views
 from . import api_key_views
 from . import usage_history
 from . import network_log_views
+from . import services_views
 from .api.base import ui_endpoint
 from .mcp_server import views as mcp_views
 from . import oauth
@@ -86,6 +87,15 @@ urlpatterns = [
     path("machine/<str:machine_name>/download-iso", vm_views.download_iso, name="download_iso"),
 
     path("machine/<str:machine_name>/metrics/history/", machine_metrics_history, name="machine_metrics_history"),
+
+    path("machine/<str:machine_name>/services/", services_views.services, name="services"),
+    # names of services end in .service, so these can't be one
+    path("machine/<str:machine_name>/services/data/", services_views.services_data, name="services_data"),
+    path("machine/<str:machine_name>/services/new/", services_views.create_service, name="create_service"),
+    path("machine/<str:machine_name>/services/<str:service_name>/", services_views.service_detail, name="service_detail"),
+    path("machine/<str:machine_name>/services/<str:service_name>/data/", services_views.service_data, name="service_data"),
+    path("machine/<str:machine_name>/services/<str:service_name>/action/", services_views.service_action, name="service_action"),
+    path("machine/<str:machine_name>/services/<str:service_name>/logs/", services_views.service_logs_data, name="service_logs"),
 
     path("machine/<str:machine_name>/shell", shell_views.shell, name="shell"),
     path("machine/<str:machine_name>/shell/<str:session_id>/kill", shell_views.kill_shell_session, name="kill_shell_session"),

@@ -87,6 +87,16 @@
         </div>
       </section>
 
+      {% if user.is_superuser %}
+      <section class="panel page-section">
+        <div class="page-section-heading">
+          <h2>Services</h2>
+          <a class="button button-secondary" href="{% url 'services' machine_name=machine.name %}">Manage services</a>
+        </div>
+        <p class="list-row-meta">Start, stop, edit and add the systemd services of this machine.</p>
+      </section>
+      {% endif %}
+
       {% if proxy_enabled %}
       <section class="panel page-section">
         <div class="page-section-heading">

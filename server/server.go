@@ -60,13 +60,6 @@ func (i Info) Map() map[string]any {
 	}
 }
 
-type Service struct {
-	Name        string `json:"name"` // will be in form: name.service
-	Description string `json:"description"`
-	Status      string `json:"status"`
-	Contents    string `json:"contents"` // full content of the service file
-}
-
 type VMConfig struct {
 	Name          string `json:"name"`
 	VCPUs         uint   `json:"vcpus"`
