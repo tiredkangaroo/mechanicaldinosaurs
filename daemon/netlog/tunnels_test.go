@@ -107,12 +107,22 @@ func TestTunnelToAServiceOnThisMachine(t *testing.T) {
 func TestTunnelWithoutReadableRequests(t *testing.T) {
 	r, _ := testRecorder(time.Now())
 	k := key(protocolTCP, 40000, 443, "10.43.0.9")
-	if r.describe(k, flowValue{Flags: flagOpenedHere}, nil).Tunnel {
+	open := flowValue{Flags: flagOpenedHere, Sent: 500, Received: 5000}
+	if r.describe(k, open, nil).Tunnel {
 		t.Error("another program's connection is marked as a tunnel's")
 	}
 	r.tunnels = map[uint64]bool{7: true}
-	if got := r.describe(k, flowValue{Flags: flagOpenedHere}, nil); !got.Tunnel || got.Direction != "out" || got.RemoteIP != netip.MustParseAddr("10.43.0.9").String() {
+	if got := r.describe(k, open, nil); !got.Tunnel || got.Direction != "out" || got.RemoteIP != netip.MustParseAddr("10.43.0.9").String() {
 		t.Errorf("got %+v", got)
+	}
+}
+
+func TestTunnelConnectionThatWasRefused(t *testing.T) {
+	r, _ := testRecorder(time.Now())
+	r.tunnels = map[uint64]bool{7: true}
+	refused := flowValue{Flags: flagOpenedHere | flagClosed, Sent: 80, Received: 60}
+	if r.describe(key(protocolTCP, 40000, 8555, "::1"), refused, nil).Tunnel {
+		t.Error("it would be shown as a visitor")
 	}
 }
 

@@ -159,7 +159,7 @@ good to know:
 - visitors that come through a cloudflare tunnel show up with their own IP, the hostname they requested and the deployment or service that got the request.
 - if a tunnel's route uses https (or isn't for a website), requests can't be read. then the log shows the hostnames whose routes go there, from your cloudflare settings, without the visitor's IP. the machine has to be linked to its tunnel only if several machines have routes to the same local address.
 - if a route goes to an ingress controller like traefik, that is the deployment you see, not the one behind it.
-- traffic of VMs isn't in it, and neither are blocked connection attempts.
+- traffic of VMs isn't in it, and neither are attempts to connect to this machine that are blocked.
 
 ### k3s
 

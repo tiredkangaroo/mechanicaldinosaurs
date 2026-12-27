@@ -34,6 +34,8 @@ const (
 	// After that it is recorded as ongoing, once an hour.
 	openFor = time.Hour
 
+	refusalSize = 80 // bytes, at most, of the one packet that answers a refused connection
+
 	maxBuffered   = 50000 // records kept for the engine; the oldest go first
 	maxPerRequest = 5000
 	maxRequests   = 50000 // HTTP requests waiting for the next drain
@@ -315,7 +317,9 @@ func (r *Recorder) describe(key flowKey, value flowValue, own map[netip.Addr]boo
 	} else if record.RemoteHost = r.serverNames[key].name; record.RemoteHost == "" {
 		record.RemoteHost = r.names.lookup(key.Cgroup, remote)
 	}
-	record.Tunnel = r.tunnels[key.Cgroup] && record.Direction == server.NetworkOut && key.Protocol == protocolTCP
+	// a route to localhost is often tried over IPv6 first, and refused: nobody was served by that
+	record.Tunnel = r.tunnels[key.Cgroup] && record.Direction == server.NetworkOut &&
+		key.Protocol == protocolTCP && value.Received > refusalSize
 	return record
 }
 
