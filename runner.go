@@ -51,7 +51,6 @@ import (
 //                           set) migrations (default: "python3")
 //   CONSOLE_MIGRATE         if "true", run "manage.py migrate --noinput" before starting the server
 //                           (default: "false")
-//   CONSOLE_STATIC_DIR      directory where collected static files reside (default: "static")
 //
 //   AUTOMATION_ENGINE_BIN   path to the automation-engine binary, relative to MD_ROOT
 //                           (default: "./automation-engine")
@@ -172,11 +171,6 @@ func buildComponents(root string, env []string) ([]component, error) {
 		return nil, fmt.Errorf("console directory %s: %w", consoleDir, err)
 	}
 
-	consoleArgs, err := consoleCommand(env, consoleDir)
-	if err != nil {
-		return nil, err
-	}
-
 	automationBin := absPath(root, lookupEnvOr(env, "AUTOMATION_ENGINE_BIN", "./automation-engine"))
 	proxyBin := absPath(root, lookupEnvOr(env, "PROXY_BIN", "./proxy"))
 
@@ -187,69 +181,29 @@ func buildComponents(root string, env []string) ([]component, error) {
 	}
 
 	return []component{
-		{name: "console", dir: consoleDir, args: consoleArgs},
+		{name: "console", dir: consoleDir, args: consoleCommand(env)},
 		{name: "automation-engine", dir: root, args: []string{automationBin}},
 		{name: "proxy", dir: root, args: []string{proxyBin}},
 	}, nil
 }
 
-// consoleCommand builds the argv used to start the django console with WhiteNoise attached
-// to serve static assets at /static.
-func consoleCommand(env []string, consoleDir string) ([]string, error) {
+// consoleCommand builds the argv used to start the django console. static files need nothing here:
+// the console serves them itself (see WHITENOISE_USE_FINDERS in frontend/app/settings.py).
+func consoleCommand(env []string) []string {
 	if custom := lookupEnv(env, "CONSOLE_CMD"); custom != "" {
-		return []string{"sh", "-c", custom}, nil
+		return []string{"sh", "-c", custom}
 	}
 
-	bind := lookupEnvOr(env, "CONSOLE_BIND", "0.0.0.0:8000")
-	workers := lookupEnvOr(env, "CONSOLE_WORKERS", "3")
-	threads := lookupEnvOr(env, "CONSOLE_THREADS", "8")
-	server := strings.ToLower(lookupEnvOr(env, "CONSOLE_SERVER", "wsgi"))
-
-	staticDir := lookupEnvOr(env, "CONSOLE_STATIC_DIR", "static")
-	if !filepath.IsAbs(staticDir) {
-		staticDir = filepath.Join(consoleDir, staticDir)
+	args := []string{
+		lookupEnvOr(env, "CONSOLE_PYTHON", "python3"), "-m", "gunicorn",
+		"--preload", // load the app once and share its memory between the workers
+		"--bind", lookupEnvOr(env, "CONSOLE_BIND", "0.0.0.0:8000"),
+		"--workers", lookupEnvOr(env, "CONSOLE_WORKERS", "3"),
 	}
-
-	python := lookupEnvOr(env, "CONSOLE_PYTHON", "python3")
-
-	// We launch python directly to load WhiteNoise and wrap the application,
-	// then hand off control directly to Gunicorn via python code.
-	pyScript := fmt.Sprintf(`
-import sys
-from gunicorn.app.wsgiapp import WSGIApplication
-from whitenoise import WhiteNoise
-
-server = %q
-static_dir = %q
-
-if server == "asgi":
-    from app.asgi import application as base_app
-else:
-    from app.wsgi import application as base_app
-
-application = WhiteNoise(base_app, root=static_dir, prefix="/static/")
-
-class StandaloneApplication(WSGIApplication):
-    def load(self):
-        return application
-
-sys.argv = [
-    "gunicorn",
-    "--bind", %q,
-    "--workers", %q,
-]
-if server == "asgi":
-    sys.argv.extend(["-k", "uvicorn.workers.UvicornWorker"])
-else:
-    sys.argv.extend(["-k", "gthread", "--threads", %q])
-
-sys.argv.append("application")
-StandaloneApplication().run()
-`, server, staticDir, bind, workers, threads)
-
-	return []string{
-		python, "-c", pyScript,
-	}, nil
+	if strings.ToLower(lookupEnvOr(env, "CONSOLE_SERVER", "wsgi")) == "asgi" {
+		return append(args, "-k", "uvicorn.workers.UvicornWorker", "app.asgi:application")
+	}
+	return append(args, "-k", "gthread", "--threads", lookupEnvOr(env, "CONSOLE_THREADS", "8"), "app.wsgi:application")
 }
 
 // runAll starts every component, streams their output with a name prefix, and blocks until either
