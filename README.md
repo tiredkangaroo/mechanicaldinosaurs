@@ -91,8 +91,6 @@ standalone golang file that runs the console, automation engine, and vm proxy al
 
 - create a superuser using python manage.py createsuperuser
 
-- move static using python manage.py collectstatic
-
 - run the console using python manage.py startproject (when working directory is frontend/console)
 
 ## machine

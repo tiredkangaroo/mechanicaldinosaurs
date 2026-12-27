@@ -9,7 +9,7 @@ cryptography == 50.0.2
 requests == 2.34.2
 python-dateutil == 4.0.0
 
-# loaded by the Go runner (runner.go) to serve the console
+# serves the static files (see MIDDLEWARE in app/settings.py)
 whitenoise == 6.12.0
 # only needed when CONSOLE_SERVER=asgi
 uvicorn == 0.58.0

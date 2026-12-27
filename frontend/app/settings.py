@@ -86,6 +86,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -187,7 +188,11 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = '/static/'
-STATIC_ROOT = path.join(BASE_DIR, 'static')
+
+# Serve static files straight from console/static (and Django admin's own folder). They
+# are indexed when the console starts. There is deliberately no STATIC_ROOT: a collected
+# copy goes stale whenever a deploy forgets to run collectstatic.
+WHITENOISE_USE_FINDERS = True
 
 # logging
 
