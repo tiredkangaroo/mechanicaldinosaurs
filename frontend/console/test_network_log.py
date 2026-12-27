@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace as NS
@@ -20,6 +21,10 @@ def entry(at, **fields):
         "ongoing": False, "connections": 1, "bytes_sent": 10, "bytes_received": 20, "first_seen": at, "last_seen": at,
         **fields,
     })
+
+
+def where(*conditions, **params):
+    return {"filters": json.dumps([{"field": f, "op": op, "values": values} for f, op, *values in conditions]), **params}
 
 
 class NetworkLogTests(TestCase):
@@ -53,7 +58,22 @@ class NetworkLogTests(TestCase):
         entry(self.now, remote_host="new")
         entry(self.now - timedelta(minutes=1), remote_host="here", local=True)
         self.assertEqual(self.names(), ["new", "old"])
-        self.assertEqual(self.names(local="1"), ["new", "here", "old"])
+        self.assertEqual(self.names(internal="1"), ["new", "here", "old"])
+
+    def test_internal_addresses(self):
+        internal = (
+            "10.0.0.1", "172.16.0.1", "172.31.255.1", "192.168.86.26", "127.0.0.1", "169.254.1.1", "100.64.0.1", "100.127.9.9",
+            "224.0.0.251", "239.255.255.250", "255.255.255.255", "0.0.0.0", "::1", "::", "fe80::1", "fd12::1", "fc00::1", "ff02::fb",
+        )
+        public = (
+            "1.1.1.1", "11.0.0.1", "100.63.0.1", "100.128.0.1", "172.15.0.1", "172.32.0.1", "192.167.1.1", "192.169.1.1", "169.253.1.1",
+            "223.255.1.1", "101.10.1.1", "2600:4040::1", "2001:db8::1", "::2", "2606:fd00::1",
+        )
+        for ip in (*internal, *public):
+            entry(self.now, remote_host=ip, remote_ip=ip)
+        entry(self.now, remote_host="unknown visitor", remote_ip=None, incoming=True, tunnel=True)
+        self.assertEqual(set(self.names()), {*public, "unknown visitor"})
+        self.assertEqual(set(self.names(internal="1")), {*internal, *public, "unknown visitor"})
 
     def test_filters(self):
         entry(self.now, remote_host="a", machine="box2")
@@ -62,19 +82,36 @@ class NetworkLogTests(TestCase):
         entry(self.now - timedelta(seconds=3), remote_host="d", kind="", name="", detail="session-1.scope", protocol="udp")
         entry(self.now - timedelta(seconds=4), remote_host="e.example", incoming=True, port=8443, remote_ip="2001:db8::1")
         for query, expected in (
-            ({"machine": "box2"}, "a"),
-            ({"source": "deployment"}, "bc"),
-            ({"source": "deployment/prod/web"}, "b"),
-            ({"source": "service//app.service"}, "ae"),
-            ({"source": "none"}, "d"),
-            ({"direction": "in"}, "e"),
-            ({"protocol": "udp"}, "d"),
+            (where(("machine", "any", "box2")), "a"),
+            (where(("machine", "any", "box", "box2")), "abcde"),
+            (where(("machine", "none", "box2")), "bcde"),
+            (where(("source", "any", "deployment")), "bc"),
+            (where(("source", "any", "deployment/prod/web")), "b"),
+            (where(("source", "any", "deployment/prod/web", "service//app.service")), "abe"),
+            (where(("source", "none", "deployment/prod/web", "none")), "ace"),
+            (where(("direction", "any", "in")), "e"),
+            (where(("direction", "any", "in", "out")), "abcde"),
+            (where(("protocol", "any", "udp", "icmp")), "d"),
+            (where(("protocol", "none", "udp")), "abce"),
+            (where(("domain", "any", "A", "b")), "ab"),
+            (where(("domain", "contains", "EXAM", "c")), "ce"),
+            (where(("domain", "excludes", "exam", "c")), "abd"),
+            (where(("ip", "any", "2001:DB8:0::1")), "e"),
+            (where(("ip", "none", "198.51.100.1")), "e"),
+            (where(("ip", "contains", "198.51", "db8")), "abcde"),
+            (where(("ip", "excludes", "db8")), "abcd"),
+            (where(("port", "any", "8443", "22")), "e"),
+            (where(("port", "none", "8443")), "abcd"),
+            (where(("source", "any", "deployment"), ("source", "none", "deployment/prod/web")), "c"),
+            (where(("machine", "any", "box2"), ("protocol", "any", "udp"), match="any"), "ad"),
+            (where(("machine", "any", "box2"), ("protocol", "any", "udp")), ""),
+            (where(("machine", "any", "box2"), ("protocol", "any", "udp"), match="any") | {"q": "a"}, "a"),
             ({"q": "E.EXAMPLE"}, "e"),
             ({"q": "2001:db8"}, "e"),
             ({"q": "8443"}, "e"),
-            ({"q": ":443", "machine": "box2"}, "a"),
+            ({"q": ":443"} | where(("machine", "any", "box2")), "a"),
             ({"q": "99999999999999999999"}, ""),
-            ({"source": "deployment", "direction": "in"}, ""),
+            ({"q": "%"}, ""),
         ):
             with self.subTest(query):
                 self.assertEqual("".join(name[0] for name in self.names(**query)), expected)
@@ -83,12 +120,24 @@ class NetworkLogTests(TestCase):
         entry(self.now, remote_host="", remote_ip="198.51.100.9", incoming=True, tunnel=True, public_host="app.example.com")
         entry(self.now, remote_host="", remote_ip=None, incoming=True, tunnel=True, public_host="old.example.com")
         for search, ips in (("example.com", [None, "198.51.100.9"]), ("app.ex", ["198.51.100.9"]), ("198.51", ["198.51.100.9"])):
-            entries = self.get(q=search, direction="in").json()["entries"]
+            entries = self.get(q=search, **where(("direction", "any", "in"))).json()["entries"]
             self.assertEqual([e["ip"] for e in entries], ips, search)
             self.assertTrue(all(e["tunnel"] for e in entries))
+        # one without an IP isn't at that IP
+        entries = self.get(**where(("ip", "none", "198.51.100.9"))).json()["entries"]
+        self.assertEqual([e["public_host"] for e in entries], ["old.example.com"])
+        entries = self.get(**where(("domain", "any", "app.example.com"))).json()["entries"]
+        self.assertEqual([e["ip"] for e in entries], ["198.51.100.9"])
 
     def test_invalid_filters(self):
-        for query in ({"source": "x"}, {"direction": "up"}, {"before": "x"}, {"before": "2026-01-01T00:00:00,1"}):
+        for query in (
+            {"before": "x"}, {"before": "2026-01-01T00:00:00,1"}, {"match": "some"}, {"filters": "{"}, {"filters": "{}"},
+            {"filters": "[1]"}, {"filters": "[{}]"}, {"filters": "[" * 100000}, where(*[("port", "any", "1")] * 21),
+            where(("color", "any", "x")), where(("port", "like", "1")), where(("port", "contains", "4")), where(("port", "any")),
+            where(("source", "any", "x")), where(("direction", "any", "up")), where(("port", "any", "70000")), where(("port", "any", "x")),
+            where(("ip", "any", "10.0")), where(("machine", "any", 1)), where(("domain", "contains", "\0")),
+            {"filters": '[{"field": [], "op": "any", "values": ["x"]}]'}, {"filters": '[{"field": "port", "op": {}, "values": ["1"]}]'},
+        ):
             with self.subTest(query):
                 self.assertEqual(self.get(**query).status_code, 400)
 
@@ -108,8 +157,13 @@ class NetworkLogTests(TestCase):
         entry(self.now, machine="gone", kind="deployment", namespace="prod", name="web")
         Machine.objects.create(name="box", hostport="10.0.0.2:1", secret_key="s")
         page = self.client.get(reverse("network_log"))
-        for text in ('value="gone"', 'value="box"', 'value="deployment/prod/web"', "web (prod)"):
-            self.assertContains(page, text)
+        options = {field["name"]: [(o["value"], o["label"]) for o in field.get("options", [])] for field in page.context["fields"]}
+        self.assertEqual(options["machine"], [("box", "box"), ("gone", "gone")])
+        self.assertEqual(options["source"], [
+            ("deployment", "Any deployment"), ("deployment/prod/web", "web (prod)"), ("service", "Any service"),
+            ("pod", "Any other pod"), ("none", "No deployment or service"),
+        ])
+        self.assertContains(page, "deployment/prod/web")
 
     def test_refreshing_does_not_fill_the_audit_log(self):
         self.client.get(reverse("network_log"))

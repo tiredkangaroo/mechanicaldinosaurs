@@ -154,7 +154,8 @@ it needs linux 5.8 or newer with cgroup v2 (the default on current distros), and
 good to know:
 
 - equal connections opened in the same minute share a row. a connection that is open for over an hour gets another row for each hour after that, marked "ongoing".
-- traffic within a machine or the cluster is hidden unless you turn on "show local traffic".
+- traffic within a machine, the cluster or your local network (192.168.x.x, 10.x.x.x, and so on) is hidden unless you turn on "show internal traffic". a public IPv6 address of another device on your network counts as the internet.
+- "filter" takes any number of conditions, and each can have several values (3 deployments, 2 machines). they're in the page's address, so you can bookmark or share a filtered view.
 - some connections only have an IP, for example if the app uses encrypted DNS and encrypted server names, or no domain at all.
 - visitors that come through a cloudflare tunnel show up with their own IP, the hostname they requested and the deployment or service that got the request.
 - if a tunnel's route uses https (or isn't for a website), requests can't be read. then the log shows the hostnames whose routes go there, from your cloudflare settings, without the visitor's IP. the machine has to be linked to its tunnel only if several machines have routes to the same local address.
