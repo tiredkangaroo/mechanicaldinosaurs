@@ -14,29 +14,29 @@
 
   // --- filters, which are also in the page's address ---
 
+  const fields = JSON.parse(document.getElementById("netlog-fields").textContent);
+  const builder = createFilterBuilder(document.getElementById("netlog-builder"), fields, () => changed());
+
   function filters() {
     const params = new URLSearchParams();
-    for (const [name, value] of new FormData(form)) {
-      if (value.trim()) params.set(name, value.trim());
-    }
+    const search = form.elements.q.value.trim();
+    if (search) params.set("q", search);
+    const { conditions, match } = builder.value();
+    if (conditions.length) params.set("filters", JSON.stringify(conditions));
+    if (conditions.length > 1 && match === "any") params.set("match", match);
+    if (form.elements.internal.checked) params.set("internal", "1");
     return params;
   }
 
   function readAddress() {
     const params = new URLSearchParams(location.search);
-    for (const field of form.elements) {
-      if (!field.name) continue;
-      const value = params.get(field.name) || "";
-      if (field.type === "checkbox") {
-        field.checked = value === field.value;
-        continue;
-      }
-      // something that has no entries left can still be in a saved link
-      if (field.tagName === "SELECT" && value && ![...field.options].some((option) => option.value === value)) {
-        field.add(new Option(value.split("/").pop(), value));
-      }
-      field.value = value;
-    }
+    form.elements.q.value = params.get("q") || "";
+    form.elements.internal.checked = params.get("internal") === "1";
+    let conditions = [];
+    try {
+      conditions = JSON.parse(params.get("filters") || "[]");
+    } catch { /* a link that was cut off */ }
+    builder.set(conditions, params.get("match"));
   }
 
   // --- rows ---
@@ -135,7 +135,11 @@
     }));
     if (!sorted.length) {
       const row = document.createElement("tr");
-      const empty = cell("empty-row", filters().size ? "Nothing matches these filters." : "Nothing recorded yet.");
+      const params = filters();
+      const internal = params.has("internal");
+      params.delete("internal");
+      const empty = cell("empty-row", params.size ? "Nothing matches these filters."
+        : internal ? "Nothing recorded yet." : "No traffic with the internet recorded yet.");
       empty.colSpan = 6;
       row.append(empty);
       rows.append(row);
@@ -201,6 +205,7 @@
 
   let typing;
   form.addEventListener("input", (event) => {
+    if (!event.target.name) return; // in the filter panel, which says itself when a filter changed
     clearTimeout(typing);
     typing = setTimeout(changed, event.target.name === "q" ? 300 : 0);
   });
