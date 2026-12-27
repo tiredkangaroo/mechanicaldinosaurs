@@ -1,0 +1,47 @@
+<!doctype html>
+{% load static %}
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Services · {{ machine.name }}</title>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'services.css' %}?v=20261227-1" />
+    <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
+    <script src="{% static 'services-common.js' %}?v=20261227-1" defer></script>
+    <script src="{% static 'services.js' %}?v=20261227-1" defer></script>
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap" id="services" data-list-url="{% url 'services_data' machine.name %}" data-service-url="{% url 'service_detail' machine.name '__service__' %}" data-action-url="{% url 'service_action' machine.name '__service__' %}">
+      {% csrf_token %}
+      <a class="back-link" href="{% url 'machine_detail' machine.name %}">← {{ machine.name }}</a>
+      <header class="page-heading">
+        <div><h1>Services</h1><p>What systemd runs in the background on {{ machine.name }}.</p></div>
+        <a class="button button-primary" href="{% url 'create_service' machine.name %}">New service</a>
+      </header>
+
+      <form class="services-filters" id="services-filters" role="search">
+        <div class="env-mode-toggle" role="group" aria-label="Which services">
+          <button type="button" data-scope="own" aria-pressed="true">Added here <span data-count="own"></span></button>
+          <button type="button" data-scope="all" aria-pressed="false">All <span data-count="all"></span></button>
+        </div>
+        <input name="q" type="search" placeholder="Search by name or description" aria-label="Search" autocomplete="off" spellcheck="false" />
+        <select name="state" aria-label="State">
+          <option value="">Any state</option>
+          <option value="running">Running</option>
+          <option value="critical">Failed</option>
+          <option value="stopped">Stopped</option>
+        </select>
+      </form>
+
+      <div id="services-error" class="error-flash" role="alert" hidden></div>
+      <div class="service-list" id="service-list" aria-busy="true">
+        <div class="service-row"><span class="skeleton skeleton-pill"></span><span class="skeleton skeleton-lines"></span></div>
+        <div class="service-row"><span class="skeleton skeleton-pill"></span><span class="skeleton skeleton-lines"></span></div>
+        <div class="service-row"><span class="skeleton skeleton-pill"></span><span class="skeleton skeleton-lines"></span></div>
+      </div>
+    </main>
+    {% include "_console_footer.html" %}
+  </body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+{% load static %}
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{ service_name|default:"New service" }} · {{ machine.name }}</title>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'services.css' %}?v=20261227-2" />
+    <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
+    <script src="{% static 'services-common.js' %}?v=20261227-2" defer></script>
+    <script src="{% static 'unit-file.js' %}?v=20261227-2" defer></script>
+    <script src="{% static 'unit-editor.js' %}?v=20261227-2" defer></script>
+    <script src="{% static 'service-page.js' %}?v=20261227-2" defer></script>
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap" id="service" data-name="{{ service_name|default:'' }}" data-create-url="{% url 'services_data' machine.name %}" data-service-url="{% url 'service_detail' machine.name '__service__' %}" data-services-url="{% url 'services' machine.name %}" {% if service_name %}data-url="{{ data_url }}" data-action-url="{{ action_url }}" data-logs-url="{{ logs_url }}"{% endif %}>
+      {% csrf_token %}
+      <a class="back-link" href="{% url 'services' machine.name %}">← Services</a>
+
+      {% if service_name %}
+      <header class="detail-hero service-hero">
+        <div class="service-identity">
+          <div class="service-title"><h1>{{ service_name }}</h1><span id="service-state"><span class="skeleton skeleton-pill"></span></span></div>
+          <p id="service-summary">on {{ machine.name }}</p>
+        </div>
+        <div class="action-row" id="service-actions" hidden>
+          <button type="button" class="button-secondary" data-action="start">Start</button>
+          <button type="button" class="button-secondary" data-action="restart">Restart</button>
+          <button type="button" class="button-secondary" data-action="stop">Stop</button>
+          <button type="button" class="button-dangerous" id="service-delete">Delete</button>
+        </div>
+      </header>
+      {% else %}
+      <header class="page-heading"><div><h1>New service</h1><p>Something for {{ machine.name }} to keep running in the background.</p></div></header>
+      {% endif %}
+
+      <div id="service-error" class="error-flash service-message" role="alert" hidden></div>
+      <div id="service-notice" class="service-message service-note" role="status" hidden></div>
+
+      <section class="service-card" id="service-card" aria-label="Unit file" {% if service_name %}hidden{% endif %}>
+        {% if not service_name %}
+        <div class="service-new-name">
+          <label for="service-name">Name</label>
+          <div class="service-name-field"><input id="service-name" type="text" placeholder="my-app" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="240" /><span>.service</span></div>
+        </div>
+        {% endif %}
+        <div class="service-card-heading">
+          <code class="service-path" id="service-path"></code>
+          {% if service_name %}<button type="button" class="button-secondary" id="service-edit" hidden>Edit</button>{% endif %}
+        </div>
+
+        <div class="unit-layout" id="unit-layout">
+          <div class="unit-editor" id="unit-editor">
+            <div class="unit-gutter" aria-hidden="true"></div>
+            <div class="unit-code">
+              <pre class="unit-highlight" aria-hidden="true"></pre>
+              <textarea class="unit-text" aria-label="Unit file" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" wrap="off"></textarea>
+            </div>
+          </div>
+          {% if service_name %}
+          <aside class="unit-helper" id="unit-helper" aria-labelledby="helper-heading">
+            <h2 id="helper-heading">What's in this file</h2>
+            <div id="helper-settings"></div>
+          </aside>
+          {% endif %}
+        </div>
+        <p class="unit-hint" id="unit-hint"></p>
+
+        <div class="service-savebar" id="service-savebar">
+          {% if service_name %}
+          <span class="service-unsaved" id="service-unsaved" role="status"></span>
+          <button type="button" class="button-secondary" id="service-discard">Cancel</button>
+          <button type="button" class="button-secondary" id="service-save">Save</button>
+          <button type="button" class="button-primary" id="service-save-run">Save and restart</button>
+          {% else %}
+          <label class="checkbox-row"><input type="checkbox" id="new-start" checked /> Start it now</label>
+          <label class="checkbox-row"><input type="checkbox" id="new-boot" checked /> Start it at boot</label>
+          <button type="button" class="button-primary" id="service-create">Create service</button>
+          {% endif %}
+        </div>
+      </section>
+
+      {% if service_name %}
+      <section class="page-section service-logs" id="service-logs" aria-labelledby="logs-heading" hidden>
+        <div class="page-section-heading"><h2 id="logs-heading">Logs</h2><button type="button" class="button-secondary" id="logs-more" hidden>Show more</button></div>
+        <div class="log-output service-log" id="logs" tabindex="0" role="log" aria-live="off" aria-labelledby="logs-heading"></div>
+      </section>
+
+      <dialog class="vm-popover" id="delete-dialog" aria-labelledby="delete-heading">
+        <div class="popover-heading"><h2 id="delete-heading"></h2></div>
+        <p class="popover-note" id="delete-text"></p>
+        <form class="form-actions" method="dialog">
+          <button class="button-secondary" value="cancel" autofocus>Cancel</button>
+          <button class="button-dangerous" value="delete" id="delete-confirm"></button>
+        </form>
+      </dialog>
+      {% endif %}
+    </main>
+    {% include "_console_footer.html" %}
+  </body>
+</html>

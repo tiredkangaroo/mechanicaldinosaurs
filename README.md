@@ -26,6 +26,7 @@ this daemon is intended to run on linux machines. here's what it does:
 - provides info on a machine's ports and the services running on those ports
 - provides info on vms; allows creation, updating, deletion and state mgmt of vms. also proxies VM display output.
 - keeps the vms' shared folders and serves them to the vms
+- lists the machine's systemd services; allows creation, editing, deletion and starting/stopping of them, and shows their logs
 - provides info on what cloudflare tunnels are set up to run locally
 - records which hosts the machine's services and containers exchange traffic with, for the network log
 
@@ -39,6 +40,7 @@ the UI for the whole thing. you can manage multiple machines from the console. y
 - see how much CPU, memory and storage your machines and deployments used over the last hour, up to the last 30 days (needs the automation engine)
 - quick launch a vm with ubuntu, debian, fedora or windows already set up and your files in it
 - make & manage virtual machines, see and use their display in the browser, and share files with them
+- make, edit & manage a machine's [systemd services](#services)
 - make & manage kubernutes deployments
 - view a machine's ports, the services related to the ports (deployments, native processes, etc.) and the cloudflare tunnel ingress to these ports (if any)
 - see who your machines, services and deployments connect to and who connects to them, in the [network log](#network-log) (needs the automation engine)
@@ -158,6 +160,14 @@ good to know:
 - if a tunnel's route uses https (or isn't for a website), requests can't be read. then the log shows the hostnames whose routes go there, from your cloudflare settings, without the visitor's IP. the machine has to be linked to its tunnel only if several machines have routes to the same local address.
 - if a route goes to an ingress controller like traefik, that is the deployment you see, not the one behind it.
 - traffic of VMs isn't in it, and neither are attempts to connect to this machine that are blocked.
+
+### services
+
+a machine's page has a "manage services" button, only for superusers: whoever can write a service can run anything on the machine as root, and unit files often have secrets in them. the daemon has to run as root to change services.
+
+- files are only written to `/etc/systemd/system`. if you edit a service that came with a package, your version is saved there and used instead of the original. "undo all changes" goes back to the original.
+- if systemd can't use a file, nothing is saved.
+- the daemon's own service can be edited and restarted, but not stopped, disabled or deleted, because the console would lose the machine.
 
 ### k3s
 
