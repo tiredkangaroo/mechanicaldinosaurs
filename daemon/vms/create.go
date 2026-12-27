@@ -87,6 +87,7 @@ func createVM(config *server.VMConfig, isoPath, extraISOPath string, beforeStart
 		os.Remove(diskPath)
 		return 0, fmt.Errorf("define domain: %w", err)
 	}
+	defer domain.Free()
 
 	if err := domain.Create(); err != nil { // create and start the VM
 		if domain.UndefineFlags(libvirt.DOMAIN_UNDEFINE_NVRAM) != nil {
