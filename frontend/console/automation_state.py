@@ -12,7 +12,7 @@ from kubernetes import client
 
 from . import k3
 from .deployment_observability import aggregate_usage
-from .deployment_sync import check_http_health, deployment_status
+from .deployment_sync import check_http_health, deployment_for_service, deployment_status
 from .models import Deployment
 
 logger = logging.getLogger(__name__)
@@ -122,6 +122,49 @@ def deployment_snapshot(deployment, pods, metric_pods, health_check_healthy):
         "rollout": _rollout_state(deployment),
         "metrics": metrics,
         "usage": usage,
+    }
+
+
+def _host_ports(service):
+    """The ports where a Service is reachable on the machines' own addresses."""
+    ports = service.spec.ports or []
+    host_ports = {port.node_port for port in ports if port.node_port}
+    if service.spec.type == "LoadBalancer":  # k3s opens the Service's own ports on every machine
+        host_ports.update(port.port for port in ports)
+    return sorted(host_ports)
+
+
+def network_workloads():
+    """Whose pods and addresses are whose, for the engine to name them in the network log."""
+    k3.configure()
+    deployments = k3.kube_app_api.list_deployment_for_all_namespaces(_request_timeout=8).items
+    pods = k3.kube_core_api.list_pod_for_all_namespaces(_request_timeout=8).items
+    services = k3.kube_core_api.list_service_for_all_namespaces(_request_timeout=8).items
+
+    owners = []
+    for pod in pods:
+        namespace, name, kind = pod.metadata.namespace, pod.metadata.name, "pod"
+        for deployment in deployments:
+            if deployment.metadata.namespace == namespace and _labels_match(
+                deployment.spec.selector.match_labels, pod.metadata.labels
+            ):
+                name, kind = deployment.metadata.name, "deployment"
+                break
+        owners.append({
+            "uid": pod.metadata.uid, "kind": kind, "namespace": namespace, "name": name,
+            # a pod on the host's network has the machine's own address
+            "ip": "" if pod.spec.host_network else (pod.status.pod_ip or ""),
+        })
+    return {
+        "pods": owners,
+        "services": [
+            {
+                "ip": service.spec.cluster_ip, "namespace": service.metadata.namespace, "name": service.metadata.name,
+                "host_ports": _host_ports(service),
+                "deployment": deployment.metadata.name if (deployment := deployment_for_service(service, deployments)) else "",
+            }
+            for service in services if service.spec.cluster_ip not in (None, "", "None")
+        ],
     }
 
 

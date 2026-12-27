@@ -34,6 +34,7 @@ func main() {
 	defer cancel()
 	watch(ctx)
 	go usage.run(ctx)
+	go (&networkCollector{}).run(ctx)
 	serve(auth)
 }
 

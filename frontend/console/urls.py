@@ -16,6 +16,7 @@ from . import email_views
 from . import linked_apis_views
 from . import api_key_views
 from . import usage_history
+from . import network_log_views
 from .api.base import ui_endpoint
 from .mcp_server import views as mcp_views
 from . import oauth
@@ -125,7 +126,12 @@ urlpatterns = [
     path('automations/<str:automation_id>/clear-error-logs', automation_views.clear_automation_error_logs, name='clear_automation_error_logs'),
     path('hooks/automations/<str:token>/', automation_views.automation_webhook, name='automation_webhook'),
     path('internal/automations/state/', automation_views.engine_state, name='automation_engine_state'),
+    path('internal/network/workloads/', automation_views.engine_network_workloads, name='network_engine_workloads'),
+    path('internal/network/routes/', automation_views.engine_network_routes, name='network_engine_routes'),
     path('internal/automations/actions/', automation_views.engine_action, name='automation_engine_action'),
+
+    path('network-log/', network_log_views.network_log, name='network_log'),
+    path('network-log/data/', network_log_views.network_log_data, name='network_log_data'),
 
     path('tunnels/', tunnels_views.tunnels, name='tunnels'),
     path('tunnels/data/', tunnels_views.tunnels_data, name='tunnels_data'),

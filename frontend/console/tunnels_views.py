@@ -53,31 +53,8 @@ def tunnels_data(request):
     })
 
 
-def _network_data_context(request):
-    # this should connect the externally routed tunnel to the internal service (k3s deployment)
-
-    highlight = request.GET.get("highlight") if request is not None else None
-
-    try:
-        cloudflare = get_cloudflare_credentials()
-    except CredentialEncryptionError as error:
-        return {
-            "machine_exposed_port_services": {},
-            "machine_tunnels": {},
-            "errors": [str(error)],
-            "cloudflare_configured": False,
-        }
-
-    account_id = cloudflare.get("account_id")
-    api_token = cloudflare.get("api_token")
-    if not account_id or not api_token:
-        return {
-            "machine_exposed_port_services": {},
-            "machine_tunnels": {},
-            "errors": [],
-            "cloudflare_configured": False,
-        }
-
+def _fetch_tunnel_ingress_rules(account_id, api_token):
+    """The ingress rules of every tunnel in the account, by tunnel ID."""
     tunnel_ids = []
     try:
         resp = requests.get(f"https://api.cloudflare.com/client/v4/accounts/{account_id}/cfd_tunnel", headers={
@@ -120,6 +97,52 @@ def _network_data_context(request):
             for future in as_completed(futures):
                 tunnel_id, ingress = future.result()
                 tunnel_ingress[tunnel_id] = ingress
+    return tunnel_ingress
+
+
+def tunnel_routes():
+    """Where each public hostname's requests go, for the engine to name them in the network log."""
+    cloudflare = get_cloudflare_credentials()
+    account_id, api_token = cloudflare.get("account_id"), cloudflare.get("api_token")
+    if not account_id or not api_token:
+        return []
+    machines = {}  # tunnel id -> names of the machines that run it
+    for machine in Machine.objects.all():
+        for tunnel in machine.cf_tunnels or []:
+            machines.setdefault(tunnel.get("id"), []).append(machine.name)
+    return [
+        {"machines": machines.get(tunnel_id, []), "hostname": rule.get("hostname") or "", "service": rule.get("service") or ""}
+        for tunnel_id, rules in _fetch_tunnel_ingress_rules(account_id, api_token).items()
+        for rule in rules or []
+    ]
+
+
+def _network_data_context(request):
+    # this should connect the externally routed tunnel to the internal service (k3s deployment)
+
+    highlight = request.GET.get("highlight") if request is not None else None
+
+    try:
+        cloudflare = get_cloudflare_credentials()
+    except CredentialEncryptionError as error:
+        return {
+            "machine_exposed_port_services": {},
+            "machine_tunnels": {},
+            "errors": [str(error)],
+            "cloudflare_configured": False,
+        }
+
+    account_id = cloudflare.get("account_id")
+    api_token = cloudflare.get("api_token")
+    if not account_id or not api_token:
+        return {
+            "machine_exposed_port_services": {},
+            "machine_tunnels": {},
+            "errors": [],
+            "cloudflare_configured": False,
+        }
+
+    tunnel_ingress = _fetch_tunnel_ingress_rules(account_id, api_token)
 
     machines = list(Machine.objects.all())
     machine_tunnels = {} # machine name -> list of tunnel ids

@@ -428,3 +428,73 @@ var GetPortsServicesRequest = StaticRequestInfo[struct{}, map[uint32]string]{ //
 }
 
 var NoRequestData = struct{}{}
+
+// network log: who the machine's services and containers exchange traffic with. The
+// automation engine collects it, using Next as After the next time.
+
+type NetworkLogReq struct {
+	Boot  string `json:"boot"`  // from the last answer, as numbering starts over when the daemon restarts
+	After uint64 `json:"after"` // the daemon forgets everything up to here
+}
+
+type NetworkLog struct {
+	Problem string          `json:"problem,omitempty"` // why this machine can't record traffic
+	Boot    string          `json:"boot"`
+	Next    uint64          `json:"next"`
+	More    bool            `json:"more"`    // ask again right away
+	Dropped uint64          `json:"dropped"` // records lost since the daemon started, because nobody collected them
+	Records []NetworkRecord `json:"records"`
+}
+
+const (
+	WorkloadPod     = "pod"
+	WorkloadService = "service"
+
+	NetworkIn  = "in"
+	NetworkOut = "out"
+)
+
+// NetworkWorkload is what traffic belongs to. Kind is empty if it's neither.
+type NetworkWorkload struct {
+	Kind      string `json:"kind"`
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name"`              // the systemd unit or the pod
+	PodUID    string `json:"pod_uid,omitempty"` // for finding the deployment
+	Detail    string `json:"detail,omitempty"`  // what is known if it's neither, e.g. session-12.scope
+}
+
+// NetworkRecord adds up the traffic of equal connections: those opened in the minute from
+// Bucket, or if Ongoing, what connections opened over an hour ago did in the hour from
+// Bucket. Later records with the same values above the counts add to earlier ones.
+type NetworkRecord struct {
+	Bucket     int64           `json:"bucket"` // unix seconds
+	Ongoing    bool            `json:"ongoing"`
+	Workload   NetworkWorkload `json:"workload"`
+	Direction  string          `json:"direction"`
+	Protocol   string          `json:"protocol"`
+	RemoteHost string          `json:"remote_host"` // empty if unknown
+	RemoteIP   string          `json:"remote_ip"`
+	Port       uint16          `json:"port"`  // the server's: here for incoming connections, there for outgoing ones
+	Local      bool            `json:"local"` // stays on this machine
+
+	// Tunnel is for traffic that cloudflared passes on. Incoming, it's what one visitor
+	// (RemoteIP, empty if unknown) requested from PublicHost, counted by request instead of by
+	// connection. Workload is empty if only the address it was passed on to is known: Target,
+	// with Port. Outgoing, it's a connection of cloudflared itself that has no readable requests.
+	// Listener is what it connects to, if that's a service or other process on this machine.
+	Tunnel     bool            `json:"tunnel,omitempty"`
+	PublicHost string          `json:"public_host,omitempty"`
+	Target     string          `json:"target,omitempty"`
+	Listener   NetworkWorkload `json:"listener,omitzero"`
+
+	Connections uint64 `json:"connections"`
+	Sent        uint64 `json:"sent"` // bytes
+	Received    uint64 `json:"received"`
+	FirstSeen   int64  `json:"first_seen"` // unix milliseconds
+	LastSeen    int64  `json:"last_seen"`
+}
+
+var GetNetworkLogRequest = StaticRequestInfo[NetworkLogReq, NetworkLog]{
+	Method: "GET",
+	Path:   "/api/network-log",
+}

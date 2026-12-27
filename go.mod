@@ -3,6 +3,7 @@ module github.com/tiredkangaroo/mechanicaldinosaurs
 go 1.25.0
 
 require (
+	github.com/cilium/ebpf v0.22.0
 	github.com/creack/pty v1.1.24
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/gorilla/websocket v1.5.3
@@ -11,6 +12,7 @@ require (
 	github.com/resend/resend-go/v2 v2.28.0
 	github.com/shirou/gopsutil/v4 v4.26.2
 	golang.org/x/net v0.52.0
+	golang.org/x/sys v0.46.0
 	libvirt.org/go/libvirt v1.12002.0
 )
 
@@ -34,6 +36,5 @@ require (
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	golang.org/x/crypto v0.49.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect
-	golang.org/x/sys v0.46.0 // indirect
 	golang.org/x/text v0.35.0 // indirect
 )

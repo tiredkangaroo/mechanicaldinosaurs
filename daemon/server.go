@@ -16,6 +16,7 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/display"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/launch"
+	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/netlog"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/shares"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/vms"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/vms/vmspec"
@@ -80,6 +81,11 @@ func main() {
 			res[port] = cmdName
 		}
 		return &res, nil
+	})
+
+	network := netlog.Start()
+	server.Handle(api, server.GetNetworkLogRequest, func(c echo.Context, req server.NetworkLogReq) (*server.NetworkLog, error) {
+		return network.Read(req), nil
 	})
 
 	registerShellRoutes(api)

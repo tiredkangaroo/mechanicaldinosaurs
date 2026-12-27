@@ -26,7 +26,7 @@
       </a>
     </div>
     <div class="nav-group">
-      <a class="nav-link {% if route == 'tunnels' %}is-active{% endif %}" href="{% url 'tunnels' %}">
+      <a class="nav-link {% if route == 'tunnels' or route == 'network_log' %}is-active{% endif %}" href="{% url 'tunnels' %}">
         <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c5 5.5 5 12.5 0 18-5-5.5-5-12.5 0-18" /></svg>
         Network
       </a>

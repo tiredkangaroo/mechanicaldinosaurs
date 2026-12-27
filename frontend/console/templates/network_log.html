@@ -1,0 +1,86 @@
+<!doctype html>
+{% load static %}
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Network log</title>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'network-log.css' %}?v=20261227-1" />
+    <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
+    <script src="{% static 'network-log.js' %}?v=20261227-2" defer></script>
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap">
+      <a class="back-link" href="{% url 'tunnels' %}">← Network</a>
+      <header class="page-heading"><div><h1>Network log</h1><p>Who your machines, services and deployments connect to, and who connects to them. Kept for 7 days.</p></div></header>
+
+      <form class="netlog-filters" id="netlog-filters" role="search">
+        <div class="form-group netlog-search">
+          <label for="netlog-q">Search</label>
+          <input id="netlog-q" name="q" type="text" placeholder="Domain, IP or port" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="form-group">
+          <label for="netlog-machine">Machine</label>
+          <select id="netlog-machine" name="machine">
+            <option value="">All machines</option>
+            {% for machine in machines %}<option value="{{ machine }}">{{ machine }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="netlog-source">Source</label>
+          <select id="netlog-source" name="source">
+            <option value="">Everything</option>
+            <option value="none">No deployment or service</option>
+            {% for label, kind, any_label, names in sources %}
+            <optgroup label="{{ label }}">
+              <option value="{{ kind }}">{{ any_label }}</option>
+              {% for value, name in names %}<option value="{{ value }}">{{ name }}</option>{% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="netlog-direction">Direction</label>
+          <select id="netlog-direction" name="direction">
+            <option value="">In and out</option>
+            <option value="in">Incoming</option>
+            <option value="out">Outgoing</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="netlog-protocol">Protocol</label>
+          <select id="netlog-protocol" name="protocol">
+            <option value="">All</option>
+            {% for protocol in protocols %}<option value="{{ protocol }}">{{ protocol|upper }}</option>{% endfor %}
+          </select>
+        </div>
+        <label class="netlog-local"><input type="checkbox" name="local" value="1" /> Show local traffic</label>
+      </form>
+
+      <div id="netlog-notices" role="status"></div>
+      <div id="netlog-error" class="error-flash" role="alert" hidden></div>
+
+      <div class="netlog-table" id="netlog" data-endpoint="{% url 'network_log_data' %}" aria-busy="true">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col">Source</th>
+              <th scope="col">Direction</th>
+              <th scope="col">Remote</th>
+              <th scope="col">Protocol</th>
+              <th scope="col">Traffic</th>
+            </tr>
+          </thead>
+          <tbody id="netlog-rows">
+            <tr><td colspan="6" class="empty-row">Loading…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <button class="button-secondary netlog-more" id="netlog-more" type="button" hidden>Show older</button>
+    </main>
+    {% include "_console_footer.html" %}
+  </body>
+</html>

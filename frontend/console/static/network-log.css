@@ -1,0 +1,31 @@
+.netlog-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 18px; }
+.netlog-filters .form-group { flex: 0 1 auto; }
+.netlog-filters .netlog-search { flex: 1 1 200px; }
+.netlog-filters select { max-width: 230px; }
+.netlog-local { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; }
+#netlog-notices p { margin: 0 0 12px; border-radius: 8px; padding: 10px 14px; background: var(--app-highlight); font-size: 13px; overflow-wrap: anywhere; }
+#netlog-error { margin-bottom: 12px; }
+.netlog-table { overflow-x: auto; border-radius: 10px; padding: 4px 6px; background: var(--app-surface-soft); }
+.netlog-table tr:last-child td { border-bottom: 0; }
+.netlog-table td { overflow-wrap: anywhere; }
+.netlog-table .netlog-nowrap { white-space: nowrap; }
+.netlog-table .netlog-source { min-width: 135px; }
+.netlog-table .netlog-remote-cell { width: 40%; min-width: 175px; }
+.netlog-table small { display: block; margin-top: 2px; color: var(--app-muted); font-size: 12px; }
+.netlog-remote { font-family: var(--font-mono); font-size: 12.5px; }
+.netlog-table .empty-row { padding: 18px 12px; }
+.netlog-more { margin: 14px auto 0; }
+.netlog-more:not([hidden]) { display: block; }
+
+@media (max-width: 760px) {
+  .netlog-filters .form-group { flex: 1 1 calc(50% - 6px); }
+  .netlog-filters .netlog-search { flex-basis: 100%; }
+  .netlog-filters select { width: 100%; max-width: none; }
+  .netlog-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .netlog-table table, .netlog-table tbody { display: block; }
+  .netlog-table tr { display: flex; flex-wrap: wrap; gap: 3px 12px; border-bottom: 1px solid var(--app-line); padding: 11px 8px; }
+  .netlog-table tr:last-child { border-bottom: 0; }
+  .netlog-table td { border: 0; padding: 0; }
+  .netlog-table .netlog-source { min-width: 0; flex: 1; }
+  .netlog-table .netlog-remote-cell { width: auto; flex: 1 0 100%; }
+}
