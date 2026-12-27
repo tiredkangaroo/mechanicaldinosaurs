@@ -125,7 +125,7 @@ func (c *clusterNames) tunnelEntry(machine string, r server.NetworkRecord) (netw
 		if len(routes) == 0 {
 			return networkEntry{}, false
 		}
-		r.Workload = server.NetworkWorkload{} // so far, cloudflared itself
+		r.Workload = r.Listener // so far, cloudflared itself
 		r.Direction, r.RemoteHost, r.RemoteIP, r.Local = server.NetworkIn, "", "", false
 		r.Sent, r.Received = r.Received, r.Sent
 	}
@@ -140,7 +140,7 @@ func (c *clusterNames) tunnelEntry(machine string, r server.NetworkRecord) (netw
 	}
 	owner, ok := c.owners[ip]
 	if _, known := c.hosts[ip]; !ok && !known {
-		owner, ok = c.nodePorts[r.Port] // on the machine's own address
+		owner, ok = c.hostPorts[r.Port] // on the machine's own address
 	}
 	if ok {
 		e.kind, e.namespace, e.name, e.Workload.Detail = owner.Kind, owner.Namespace, owner.Name, ""

@@ -97,14 +97,20 @@ func (r *Recorder) describeRequest(key flowKey, req request, owners map[flowKey]
 	if req.visitor.IsValid() {
 		record.RemoteIP = req.visitor.String()
 	}
+	record.Workload = r.listener(key, owners)
+	return record
+}
+
+// listener returns what is at the other end of a connection, if that's on this machine.
+func (r *Recorder) listener(key flowKey, owners map[flowKey]uint64) server.NetworkWorkload {
 	other := key
 	other.Cgroup = 0
 	other.Local, other.Remote = key.Remote, key.Local
 	other.LocalPort, other.RemotePort = key.RemotePort, key.LocalPort
 	if cgroup, ok := owners[other]; ok {
-		record.Workload = r.workloads.lookup(cgroup)
+		return r.workloads.lookup(cgroup)
 	}
-	return record
+	return server.NetworkWorkload{}
 }
 
 // findTunnels tells the kernel which control groups have a cloudflared in them.

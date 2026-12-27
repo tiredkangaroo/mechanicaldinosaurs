@@ -41,7 +41,7 @@ type clusterService struct {
 	Namespace  string   `json:"namespace"`
 	Name       string   `json:"name"`
 	IP         string   `json:"ip"`
-	NodePorts  []uint16 `json:"node_ports"`
+	HostPorts  []uint16 `json:"host_ports"` // where it is reachable on the machines' own addresses
 	Deployment string   `json:"deployment"` // empty if it's for something else
 }
 
@@ -69,7 +69,7 @@ type clusterNames struct {
 	pods      map[string]podOwner // by UID; those that are gone stay for the records still to come
 	hosts     map[string]string   // names of the pods and services there are now, by address
 	owners    map[string]podOwner // what those belong to, by address
-	nodePorts map[uint16]podOwner
+	hostPorts map[uint16]podOwner
 
 	routesFetchedAt time.Time
 	routes          []tunnelRoute
@@ -99,7 +99,7 @@ func (c *clusterNames) refresh(now time.Time, records []server.NetworkRecord) {
 	if c.pods == nil || len(c.pods) > 10000 {
 		c.pods = map[string]podOwner{}
 	}
-	c.hosts, c.owners, c.nodePorts = map[string]string{}, map[string]podOwner{}, map[uint16]podOwner{}
+	c.hosts, c.owners, c.hostPorts = map[string]string{}, map[string]podOwner{}, map[uint16]podOwner{}
 	for _, pod := range current.Pods {
 		c.pods[pod.UID] = pod
 		if pod.IP != "" {
@@ -112,8 +112,8 @@ func (c *clusterNames) refresh(now time.Time, records []server.NetworkRecord) {
 		if service.Deployment != "" {
 			owner := podOwner{Kind: kindDeployment, Namespace: service.Namespace, Name: service.Deployment}
 			c.owners[service.IP] = owner
-			for _, port := range service.NodePorts {
-				c.nodePorts[port] = owner
+			for _, port := range service.HostPorts {
+				c.hostPorts[port] = owner
 			}
 		}
 	}

@@ -175,7 +175,7 @@ func (r *Recorder) drain(now time.Time) error {
 	r.namesMu.Lock()
 	defer r.namesMu.Unlock()
 	r.workloads.refresh(slices.Collect(maps.Keys(cgroups))...)
-	owners := connectionOwners(counted, len(r.requests) > 0)
+	owners := connectionOwners(counted, len(r.tunnels) > 0 || len(r.requests) > 0)
 	totals := map[server.NetworkRecord]*server.NetworkRecord{}
 	for key, value := range counted {
 		f := r.tracked[key]
@@ -215,6 +215,9 @@ func (r *Recorder) drain(now time.Time) error {
 		}
 		if !f.recorded {
 			f.record = r.describe(key, value, own)
+			if f.record.Tunnel {
+				f.record.Listener = r.listener(key, owners)
+			}
 		}
 		f.changedAt = now
 		// cloudflared uses a connection for one visitor after the other, so what was

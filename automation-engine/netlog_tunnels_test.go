@@ -14,7 +14,7 @@ func tunnelNames() *clusterNames {
 	return &clusterNames{
 		hosts:     map[string]string{"10.43.0.9": "web-svc.prod", "10.43.0.10": "db.prod"},
 		owners:    map[string]podOwner{"10.43.0.9": web},
-		nodePorts: map[uint16]podOwner{30080: web},
+		hostPorts: map[uint16]podOwner{30080: web, 3432: web},
 		routes: []tunnelRoute{
 			{Hostname: "a.example.com", Service: "http://10.43.0.9:80"},
 			{Hostname: "b.example.com", Service: "http://10.43.0.9"},
@@ -40,6 +40,7 @@ func TestTunnelRequests(t *testing.T) {
 	}{
 		"cluster address":      {"10.43.0.9", 80, "b.example.com", server.NetworkWorkload{}, "web", "b.example.com", ""},
 		"node port":            {"127.0.0.1", 30080, "x.wild.example.com", server.NetworkWorkload{}, "web", "x.wild.example.com", ""},
+		"load balancer":        {"127.0.0.1", 3432, "llms.example.com", server.NetworkWorkload{}, "web", "llms.example.com", ""},
 		"local service":        {"127.0.0.1", 8443, "secure.example.com", server.NetworkWorkload{Kind: "service", Name: "web.service"}, "web.service", "secure.example.com", ""},
 		"hostname was changed": {"127.0.0.1", 8443, "localhost", server.NetworkWorkload{}, "", "secure.example.com", "127.0.0.1:8443"},
 		"unknown hostname":     {"10.43.0.9", 80, "", server.NetworkWorkload{}, "web", "a.example.com, b.example.com", ""},
@@ -68,6 +69,11 @@ func TestTunnelConnections(t *testing.T) {
 	record.RemoteIP, record.RemoteHost, record.Port = "10.43.0.10", "db.prod.svc.cluster.local", 22
 	if e := c.entry("box", record); e.PublicHost != "ssh.example.com" || e.Workload.Detail != "db.prod" {
 		t.Errorf("by name: got %+v", e)
+	}
+	record.RemoteIP, record.RemoteHost, record.Port = "127.0.0.1", "", 8443
+	record.Listener = server.NetworkWorkload{Kind: "service", Name: "web.service"}
+	if e := c.entry("box", record); e.kind != "service" || e.name != "web.service" || !e.Tunnel {
+		t.Errorf("to a local service: got %+v", e)
 	}
 	// to Cloudflare itself
 	record.RemoteIP, record.RemoteHost, record.Port, record.Local = "198.51.100.7", "", 7844, false

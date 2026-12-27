@@ -147,9 +147,11 @@ class NetworkWorkloadsTests(TestCase):
         pods = [pod("web-1", {"app": "web"}, "u1"), pod("job-1", None, "u2"), pod("host-1", {}, "u3", "192.0.2.1", True)]
         services = [
             NS(metadata=NS(namespace="prod", name="web-svc"), spec=NS(
-                cluster_ip="10.43.0.1", selector={"app": "web"}, ports=[NS(node_port=30080), NS(node_port=None)],
+                cluster_ip="10.43.0.1", type="LoadBalancer", selector={"app": "web"}, ports=[NS(port=3432, node_port=30080)],
             )),
-            NS(metadata=NS(namespace="prod", name="external"), spec=NS(cluster_ip="10.43.0.2", selector=None, ports=None)),
+            NS(metadata=NS(namespace="prod", name="external"), spec=NS(
+                cluster_ip="10.43.0.2", type="ClusterIP", selector=None, ports=[NS(port=22, node_port=None)],
+            )),
             NS(metadata=NS(namespace="prod", name="headless"), spec=NS(cluster_ip="None")),
         ]
         with patch("console.automation_state.k3") as k3:
@@ -161,8 +163,8 @@ class NetworkWorkloadsTests(TestCase):
             ("u1", "deployment", "web", "10.42.0.5"), ("u2", "pod", "job-1", "10.42.0.5"), ("u3", "pod", "host-1", ""),
         ])
         self.assertEqual(data["services"], [
-            {"ip": "10.43.0.1", "namespace": "prod", "name": "web-svc", "node_ports": [30080], "deployment": "web"},
-            {"ip": "10.43.0.2", "namespace": "prod", "name": "external", "node_ports": [], "deployment": ""},
+            {"ip": "10.43.0.1", "namespace": "prod", "name": "web-svc", "host_ports": [3432, 30080], "deployment": "web"},
+            {"ip": "10.43.0.2", "namespace": "prod", "name": "external", "host_ports": [], "deployment": ""},
         ])
 
     def test_tunnel_routes(self):

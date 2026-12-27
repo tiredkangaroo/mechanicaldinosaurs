@@ -481,9 +481,11 @@ type NetworkRecord struct {
 	// (RemoteIP, empty if unknown) requested from PublicHost, counted by request instead of by
 	// connection. Workload is empty if only the address it was passed on to is known: Target,
 	// with Port. Outgoing, it's a connection of cloudflared itself that has no readable requests.
-	Tunnel     bool   `json:"tunnel,omitempty"`
-	PublicHost string `json:"public_host,omitempty"`
-	Target     string `json:"target,omitempty"`
+	// Listener is what it connects to, if that's a service or other process on this machine.
+	Tunnel     bool            `json:"tunnel,omitempty"`
+	PublicHost string          `json:"public_host,omitempty"`
+	Target     string          `json:"target,omitempty"`
+	Listener   NetworkWorkload `json:"listener,omitzero"`
 
 	Connections uint64 `json:"connections"`
 	Sent        uint64 `json:"sent"` // bytes

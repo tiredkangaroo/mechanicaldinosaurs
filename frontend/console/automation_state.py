@@ -125,6 +125,15 @@ def deployment_snapshot(deployment, pods, metric_pods, health_check_healthy):
     }
 
 
+def _host_ports(service):
+    """The ports where a Service is reachable on the machines' own addresses."""
+    ports = service.spec.ports or []
+    host_ports = {port.node_port for port in ports if port.node_port}
+    if service.spec.type == "LoadBalancer":  # k3s opens the Service's own ports on every machine
+        host_ports.update(port.port for port in ports)
+    return sorted(host_ports)
+
+
 def network_workloads():
     """Whose pods and addresses are whose, for the engine to name them in the network log."""
     k3.configure()
@@ -151,7 +160,7 @@ def network_workloads():
         "services": [
             {
                 "ip": service.spec.cluster_ip, "namespace": service.metadata.namespace, "name": service.metadata.name,
-                "node_ports": [port.node_port for port in service.spec.ports or [] if port.node_port],
+                "host_ports": _host_ports(service),
                 "deployment": deployment.metadata.name if (deployment := deployment_for_service(service, deployments)) else "",
             }
             for service in services if service.spec.cluster_ip not in (None, "", "None")

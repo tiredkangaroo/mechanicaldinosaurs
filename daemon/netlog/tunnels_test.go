@@ -104,6 +104,25 @@ func TestTunnelToAServiceOnThisMachine(t *testing.T) {
 	}
 }
 
+func TestTunnelToSSH(t *testing.T) {
+	now := time.Now()
+	r, c := testRecorder(now)
+	r.tunnels = map[uint64]bool{7: true}
+	r.workloads.known[8] = server.NetworkWorkload{Kind: "service", Name: "ssh.service"}
+	other := key(protocolTCP, 22, 40000, "192.0.2.10")
+	other.Cgroup = 8
+	c.table[key(protocolTCP, 40000, 22, "192.0.2.10")] = flowValue{Sent: 1000, Received: 5000, Flags: flagOpenedHere}
+	c.table[other] = flowValue{Sent: 5000, Received: 1000, Flags: flagOpenedThere}
+	drain(t, r, now)
+	found := false
+	for _, record := range drain(t, r, now) {
+		found = found || (record.Tunnel && record.Workload.Name == "app.service" && record.Listener.Name == "ssh.service")
+	}
+	if !found {
+		t.Error("what the tunnel connects to is unknown")
+	}
+}
+
 func TestTunnelWithoutReadableRequests(t *testing.T) {
 	r, _ := testRecorder(time.Now())
 	k := key(protocolTCP, 40000, 443, "10.43.0.9")
