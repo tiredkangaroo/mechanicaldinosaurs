@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from .automation_state import network_workloads
 from .models import AuditLog, Machine, NetworkLogCollector, NetworkLogEntry
+from .tunnels_views import tunnel_routes
 
 
 def entry(at, **fields):
@@ -78,6 +79,14 @@ class NetworkLogTests(TestCase):
             with self.subTest(query):
                 self.assertEqual("".join(name[0] for name in self.names(**query)), expected)
 
+    def test_visitors_through_a_tunnel(self):
+        entry(self.now, remote_host="", remote_ip="198.51.100.9", incoming=True, tunnel=True, public_host="app.example.com")
+        entry(self.now, remote_host="", remote_ip=None, incoming=True, tunnel=True, public_host="old.example.com")
+        for search, ips in (("example.com", [None, "198.51.100.9"]), ("app.ex", ["198.51.100.9"]), ("198.51", ["198.51.100.9"])):
+            entries = self.get(q=search, direction="in").json()["entries"]
+            self.assertEqual([e["ip"] for e in entries], ips, search)
+            self.assertTrue(all(e["tunnel"] for e in entries))
+
     def test_invalid_filters(self):
         for query in ({"source": "x"}, {"direction": "up"}, {"before": "x"}, {"before": "2026-01-01T00:00:00,1"}):
             with self.subTest(query):
@@ -132,10 +141,15 @@ def pod(name, labels, uid, ip="10.42.0.5", host_network=None):
 
 class NetworkWorkloadsTests(TestCase):
     def test_pods_belong_to_their_deployment(self):
-        deployment = NS(metadata=NS(namespace="prod", name="web"), spec=NS(selector=NS(match_labels={"app": "web"})))
+        deployment = NS(metadata=NS(namespace="prod", name="web"), spec=NS(
+            selector=NS(match_labels={"app": "web"}), template=NS(metadata=NS(labels={"app": "web"})),
+        ))
         pods = [pod("web-1", {"app": "web"}, "u1"), pod("job-1", None, "u2"), pod("host-1", {}, "u3", "192.0.2.1", True)]
         services = [
-            NS(metadata=NS(namespace="prod", name="web"), spec=NS(cluster_ip="10.43.0.1")),
+            NS(metadata=NS(namespace="prod", name="web-svc"), spec=NS(
+                cluster_ip="10.43.0.1", selector={"app": "web"}, ports=[NS(node_port=30080), NS(node_port=None)],
+            )),
+            NS(metadata=NS(namespace="prod", name="external"), spec=NS(cluster_ip="10.43.0.2", selector=None, ports=None)),
             NS(metadata=NS(namespace="prod", name="headless"), spec=NS(cluster_ip="None")),
         ]
         with patch("console.automation_state.k3") as k3:
@@ -146,7 +160,26 @@ class NetworkWorkloadsTests(TestCase):
         self.assertEqual([(p["uid"], p["kind"], p["name"], p["ip"]) for p in data["pods"]], [
             ("u1", "deployment", "web", "10.42.0.5"), ("u2", "pod", "job-1", "10.42.0.5"), ("u3", "pod", "host-1", ""),
         ])
-        self.assertEqual(data["services"], [{"ip": "10.43.0.1", "namespace": "prod", "name": "web"}])
+        self.assertEqual(data["services"], [
+            {"ip": "10.43.0.1", "namespace": "prod", "name": "web-svc", "node_ports": [30080], "deployment": "web"},
+            {"ip": "10.43.0.2", "namespace": "prod", "name": "external", "node_ports": [], "deployment": ""},
+        ])
+
+    def test_tunnel_routes(self):
+        Machine.objects.create(name="box", hostport="10.0.0.2:1", secret_key="s", cf_tunnels=[{"id": "t1", "name": "main"}])
+        rules = {
+            "t1": [{"hostname": "app.example.com", "service": "http://10.43.0.1:80", "path": "^/x"}, {"service": "http_status:404"}],
+            "t2": None,
+        }
+        with patch("console.tunnels_views.get_cloudflare_credentials", return_value={"account_id": "a", "api_token": "t"}), \
+                patch("console.tunnels_views._fetch_tunnel_ingress_rules", return_value=rules):
+            self.assertEqual(tunnel_routes(), [
+                {"machines": ["box"], "hostname": "app.example.com", "service": "http://10.43.0.1:80"},
+                {"machines": ["box"], "hostname": "", "service": "http_status:404"},
+            ])
+        with patch("console.tunnels_views.get_cloudflare_credentials", return_value={}):
+            self.assertEqual(tunnel_routes(), [])
 
     def test_only_the_engine_can_read_them(self):
-        self.assertEqual(self.client.get(reverse("network_engine_workloads")).status_code, 401)
+        for name in ("network_engine_workloads", "network_engine_routes"):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 401)

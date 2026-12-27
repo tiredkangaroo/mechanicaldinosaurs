@@ -17,6 +17,7 @@ import (
 
 // Loads the programs into the running kernel, so it needs root and the internet:
 // go test -c ./daemon/netlog && sudo NETLOG_KERNEL_TEST=1 ./netlog.test -test.run Kernel -test.v
+// It adds a firewall rule for an address that nobody has, and removes it again.
 func TestKernel(t *testing.T) {
 	if os.Getenv("NETLOG_KERNEL_TEST") == "" {
 		t.Skip("NETLOG_KERNEL_TEST is not set")
@@ -63,6 +64,8 @@ func TestKernel(t *testing.T) {
 	conn.(*net.TCPConn).CloseWrite()
 	io.Copy(io.Discard, conn)
 	conn.Close()
+
+	testTunnel(t, r)
 	time.Sleep(200 * time.Millisecond)
 
 	for range 2 {
@@ -93,6 +96,21 @@ func TestKernel(t *testing.T) {
 		return n.Port == port && n.Direction == "in" && n.Local && n.RemoteIP == "::1" && n.Sent > 5000 && n.Received > 5000
 	})
 	find("outgoing", func(n server.NetworkRecord) bool { return n.Port == port && n.Direction == "out" && n.Local })
+	for _, visitor := range []string{"198.51.100.21", "2001:db8::22"} {
+		find("visitor "+visitor, func(n server.NetworkRecord) bool {
+			return n.Tunnel && n.RemoteIP == visitor && n.PublicHost == "app.example.com" && n.Target == tunnelTarget && n.Port == 80 &&
+				n.Connections == 1 && n.Sent > 20000 && n.Sent < 30000 && n.Received > 100 && n.Received < 5000
+		})
+	}
+	for _, record := range records {
+		// the first, unwatched connection is one ordinary row with both directions
+		if (record.RemoteIP == tunnelTarget && (record.Sent == 0 || record.Received < 20000)) || (record.PublicHost != "" && record.RemoteIP == "198.51.100.23") {
+			t.Errorf("redirected connection in more than one row, or not from a tunnel: %+v", record)
+		}
+	}
+	find("redirected", func(n server.NetworkRecord) bool {
+		return n.RemoteIP == tunnelTarget && n.Port == 80 && n.Direction == "out" && n.Connections == 1 && n.Sent > 100 && n.Received > 20000
+	})
 	if t.Failed() {
 		for _, record := range records {
 			t.Logf("%+v", record)
@@ -103,4 +121,71 @@ func TestKernel(t *testing.T) {
 			t.Errorf("implausible: %+v", record)
 		}
 	}
+}
+
+const tunnelTarget = "198.51.100.80"
+
+// testTunnel requests something like cloudflared does: for one visitor after the other over
+// the same connection, to an address that is redirected like that of a Kubernetes service.
+func testTunnel(t *testing.T, r *Recorder) {
+	outside, err := net.Dial("udp", "192.0.2.1:9") // sends nothing
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := outside.LocalAddr().(*net.UDPAddr).IP.String()
+	outside.Close()
+	listener, err := net.Listen("tcp4", own+":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(make([]byte, 20000)) })}
+	go server.Serve(listener)
+	defer server.Close()
+
+	rule := []string{"OUTPUT", "-t", "nat", "-d", tunnelTarget, "-p", "tcp", "--dport", "80", "-j", "DNAT", "--to-destination", listener.Addr().String()}
+	if out, err := exec.Command("iptables", append([]string{"-I"}, rule...)...).CombinedOutput(); err != nil {
+		t.Fatalf("iptables: %v %s", err, out)
+	}
+	defer exec.Command("iptables", append([]string{"-D"}, rule...)...).Run()
+
+	client := &http.Client{Transport: &http.Transport{}, Timeout: 20 * time.Second}
+	get := func(visitor string) {
+		req, _ := http.NewRequest("GET", "http://"+tunnelTarget+"/path", nil)
+		req.Host = "app.example.com"
+		req.Header.Set("Cf-Connecting-Ip", visitor)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}
+	// this process isn't cloudflared, so nothing of a request is looked at until it's said to be one
+	id, ok := cgroupID(cgroupRoot + ownCgroup(t))
+	if !ok {
+		t.Fatal("no control group")
+	}
+	get("198.51.100.23")
+	client.CloseIdleConnections()
+	tunnels := map[uint64]bool{id: true}
+	if err := r.capture.watchTunnels(tunnels); err != nil {
+		t.Fatal(err)
+	}
+	get("198.51.100.21")
+	get("2001:db8::22")
+	client.CloseIdleConnections()
+}
+
+func ownCgroup(t *testing.T) string {
+	data, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(data)) {
+		if path, ok := strings.CutPrefix(strings.TrimSpace(line), "0::"); ok {
+			return path
+		}
+	}
+	t.Fatal("no cgroup v2")
+	return ""
 }

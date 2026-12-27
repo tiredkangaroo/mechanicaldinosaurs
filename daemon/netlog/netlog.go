@@ -22,7 +22,8 @@ const (
 	cgroupRoot     = "/sys/fs/cgroup"
 	kubeletPodLogs = "/var/log/pods"
 
-	drainEvery = 5 * time.Second
+	drainEvery       = 5 * time.Second
+	findTunnelsEvery = 30 * time.Second
 
 	// connections that did nothing for this long are no longer kept track of. TCP ones
 	// can be idle for long before they are closed; the others are never closed.
@@ -35,14 +36,17 @@ const (
 
 	maxBuffered   = 50000 // records kept for the engine; the oldest go first
 	maxPerRequest = 5000
+	maxRequests   = 50000 // HTTP requests waiting for the next drain
 )
 
 // capture is where the traffic comes from.
 type capture interface {
 	flows(yield func(flowKey, flowValue)) error
 	forget(flowKey)
-	// readPacket waits for the next DNS reply or TLS ClientHello
-	readPacket() (flowKey, []byte, error)
+	// readPacket waits for the next DNS reply, TLS ClientHello or HTTP request from a tunnel
+	readPacket() (packetEvent, []byte, error)
+	// watchTunnels says which control groups' HTTP requests are wanted
+	watchTunnels(cgroups map[uint64]bool) error
 	startedAt(flowValue) time.Time
 	Close() error
 }
@@ -79,6 +83,9 @@ type Recorder struct {
 	namesMu     sync.Mutex // also for workloads
 	names       nameCache
 	serverNames map[flowKey]knownName
+	requests    map[flowKey][]request // that the next drain has to record, oldest first
+	requestsLen int
+	tunnels     map[uint64]bool // control groups with a cloudflared
 	tracked     map[flowKey]*flow
 	drained     bool // whether there was a first drain
 }
@@ -86,7 +93,7 @@ type Recorder struct {
 func newRecorder(c capture, w *workloads, now time.Time) *Recorder {
 	return &Recorder{
 		boot: now.UTC().Format(time.RFC3339Nano), capture: c, workloads: w, ownIPs: interfaceIPs,
-		names: nameCache{}, serverNames: map[flowKey]knownName{}, tracked: map[flowKey]*flow{},
+		names: nameCache{}, serverNames: map[flowKey]knownName{}, requests: map[flowKey][]request{}, tracked: map[flowKey]*flow{},
 	}
 }
 
@@ -101,6 +108,12 @@ func Start() *Recorder {
 		return r
 	}
 	go r.readNames()
+	r.findTunnels()
+	go func() {
+		for range time.Tick(findTunnelsEvery) {
+			r.findTunnels()
+		}
+	}()
 	go func() {
 		for now := range time.Tick(drainEvery) {
 			if err := r.drain(now); err != nil {
@@ -113,7 +126,7 @@ func Start() *Recorder {
 
 func (r *Recorder) readNames() {
 	for {
-		key, packet, err := r.capture.readPacket()
+		event, packet, err := r.capture.readPacket()
 		if errors.Is(err, os.ErrClosed) {
 			return
 		}
@@ -122,11 +135,12 @@ func (r *Recorder) readNames() {
 			time.Sleep(time.Second)
 			continue
 		}
-		r.addPacket(key, packet, time.Now())
+		r.addPacket(event, packet, time.Now())
 	}
 }
 
-func (r *Recorder) addPacket(key flowKey, packet []byte, now time.Time) {
+func (r *Recorder) addPacket(event packetEvent, packet []byte, now time.Time) {
+	key := event.Key
 	payload := transportPayload(packet)
 	r.namesMu.Lock()
 	defer r.namesMu.Unlock()
@@ -137,6 +151,10 @@ func (r *Recorder) addPacket(key flowKey, packet []byte, now time.Time) {
 		}
 	} else if name := parseServerName(payload); name != "" {
 		r.serverNames[key] = knownName{name, now}
+	} else if req, ok := parseRequest(payload); ok && r.requestsLen < maxRequests {
+		req.at, req.before = now, event.Value
+		r.requests[key] = append(r.requests[key], req)
+		r.requestsLen++
 	}
 }
 
@@ -155,6 +173,7 @@ func (r *Recorder) drain(now time.Time) error {
 	r.namesMu.Lock()
 	defer r.namesMu.Unlock()
 	r.workloads.refresh(slices.Collect(maps.Keys(cgroups))...)
+	owners := connectionOwners(counted, len(r.requests) > 0)
 	totals := map[server.NetworkRecord]*server.NetworkRecord{}
 	for key, value := range counted {
 		f := r.tracked[key]
@@ -171,7 +190,8 @@ func (r *Recorder) drain(now time.Time) error {
 			f.last = flowValue{} // the kernel made room for others, then started counting it again
 		}
 		closed := value.Flags&flagClosed != 0
-		if value.Sent == f.last.Sent && value.Received == f.last.Received {
+		requests := r.requests[key]
+		if len(requests) == 0 && value.Sent == f.last.Sent && value.Received == f.last.Received {
 			idle := idleAfter
 			if key.Protocol == protocolTCP {
 				idle = idleAfterTCP
@@ -187,7 +207,7 @@ func (r *Recorder) drain(now time.Time) error {
 			continue
 		}
 		// the last packets of a connection that was already recorded and forgotten
-		if closed && !f.recorded && key.Protocol == protocolTCP && f.opened.IsZero() {
+		if closed && !f.recorded && len(requests) == 0 && key.Protocol == protocolTCP && f.opened.IsZero() {
 			f.last = value
 			continue
 		}
@@ -195,6 +215,19 @@ func (r *Recorder) drain(now time.Time) error {
 			f.record = r.describe(key, value, own)
 		}
 		f.changedAt = now
+		// cloudflared uses a connection for one visitor after the other, so what was
+		// transferred is divided up where requests start
+		for i, req := range requests {
+			before := value
+			before.Sent = min(max(req.before.Sent, f.last.Sent), value.Sent)
+			before.Received = min(max(req.before.Received, f.last.Received), value.Received)
+			if i > 0 || (f.recorded && before != f.last) {
+				addTo(totals, f, before, now)
+				f.last = before
+			}
+			f.record, f.opened, f.recorded = r.describeRequest(key, req, owners), req.at, false
+		}
+		r.dropRequests(key)
 		addTo(totals, f, value, now)
 		f.recorded, f.last = true, value
 	}
@@ -207,6 +240,11 @@ func (r *Recorder) drain(now time.Time) error {
 		// one that just came in can be for a connection that is too new to be in counted
 		if _, ok := counted[key]; !ok && now.Sub(known.seen) > time.Minute {
 			delete(r.serverNames, key)
+		}
+	}
+	for key, requests := range r.requests {
+		if _, ok := counted[key]; !ok && now.Sub(requests[len(requests)-1].at) > time.Minute {
+			r.dropRequests(key)
 		}
 	}
 	r.names.expire(now)
@@ -243,8 +281,12 @@ func addTo(totals map[server.NetworkRecord]*server.NetworkRecord, f *flow, value
 	if !f.recorded && !record.Ongoing {
 		total.Connections++
 	}
-	total.Sent += value.Sent - f.last.Sent
-	total.Received += value.Received - f.last.Received
+	sent, received := value.Sent-f.last.Sent, value.Received-f.last.Received
+	if record.Tunnel && record.Direction == server.NetworkIn {
+		sent, received = received, sent // seen from cloudflared, but recorded for what it connects to
+	}
+	total.Sent += sent
+	total.Received += received
 }
 
 var protocolNames = map[uint8]string{
@@ -273,6 +315,7 @@ func (r *Recorder) describe(key flowKey, value flowValue, own map[netip.Addr]boo
 	} else if record.RemoteHost = r.serverNames[key].name; record.RemoteHost == "" {
 		record.RemoteHost = r.names.lookup(key.Cgroup, remote)
 	}
+	record.Tunnel = r.tunnels[key.Cgroup] && record.Direction == server.NetworkOut && key.Protocol == protocolTCP
 	return record
 }
 

@@ -92,6 +92,12 @@
   }
 
   function remoteCell(entry) {
+    if (entry.tunnel) {
+      const visitor = document.createElement("span");
+      visitor.className = entry.ip ? "netlog-remote" : "list-row-meta";
+      visitor.textContent = entry.ip || "Unknown visitor";
+      return cell("netlog-remote-cell", visitor, `${entry.public_host ? `to ${entry.public_host} ` : ""}through Cloudflare`);
+    }
     const address = entry.ip.includes(":") ? `[${entry.ip}]` : entry.ip;
     const remote = entry.host || address;
     // the port belongs to the side that was connected to
@@ -108,6 +114,7 @@
   function trafficCell(entry) {
     const count = entry.ongoing ? "ongoing"
       : entry.protocol === "icmp" ? ""
+      : entry.tunnel && entry.ip ? `${entry.connections.toLocaleString()} request${entry.connections === 1 ? "" : "s"}`
       : `${entry.connections.toLocaleString()} connection${entry.connections === 1 ? "" : "s"}`;
     return cell("netlog-nowrap", `↑ ${bytes(entry.sent)}  ↓ ${bytes(entry.received)}`, count);
   }

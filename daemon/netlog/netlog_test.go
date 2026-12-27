@@ -27,7 +27,7 @@ func TestLayoutMatchesPrograms(t *testing.T) {
 
 func TestProgramsHaveValidInstructions(t *testing.T) {
 	for _, egress := range []bool{false, true} {
-		for i, instruction := range watchProgram(egress, 1, 2) {
+		for i, instruction := range watchProgram(egress, 1, 2, 3) {
 			if instruction.OpCode == asm.InvalidOpCode { // the assembler doesn't say so by itself
 				t.Errorf("egress %v: instruction %d does not exist", egress, i)
 			}
@@ -164,10 +164,13 @@ func (f *fakeCapture) flows(yield func(flowKey, flowValue)) error {
 	}
 	return nil
 }
-func (f *fakeCapture) forget(k flowKey)                     { delete(f.table, k) }
-func (f *fakeCapture) readPacket() (flowKey, []byte, error) { return flowKey{}, nil, os.ErrClosed }
-func (f *fakeCapture) startedAt(flowValue) time.Time        { return f.opened }
-func (f *fakeCapture) Close() error                         { return nil }
+func (f *fakeCapture) forget(k flowKey) { delete(f.table, k) }
+func (f *fakeCapture) readPacket() (packetEvent, []byte, error) {
+	return packetEvent{}, nil, os.ErrClosed
+}
+func (f *fakeCapture) watchTunnels(map[uint64]bool) error { return nil }
+func (f *fakeCapture) startedAt(flowValue) time.Time      { return f.opened }
+func (f *fakeCapture) Close() error                       { return nil }
 
 func key(protocol uint8, localPort, remotePort uint16, remote string) flowKey {
 	k := flowKey{Cgroup: 7, Protocol: protocol, Local: netip.MustParseAddr("192.0.2.10").As16(), Remote: netip.MustParseAddr(remote).As16()}
@@ -264,7 +267,7 @@ func TestServerNameComesFirst(t *testing.T) {
 	hello := clientHello(t, "api.example.com")
 	packet := make([]byte, 40)
 	packet[0], packet[9], packet[32] = 0x45, protocolTCP, 5<<4
-	r.addPacket(k, append(packet, hello...), now)
+	r.addPacket(packetEvent{Key: k}, append(packet, hello...), now)
 	c.table[k] = flowValue{Sent: 1, Flags: flagOpenedHere}
 	drain(t, r, now)
 	if got := drain(t, r, now); len(got) != 1 || got[0].RemoteHost != "api.example.com" {

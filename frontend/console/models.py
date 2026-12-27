@@ -304,9 +304,14 @@ class NetworkLogEntry(models.Model):
     incoming = models.BooleanField()  # whether the other side opened the connection
     protocol = models.CharField(max_length=8)
     remote_host = models.CharField(max_length=256, blank=True)
-    remote_ip = models.GenericIPAddressField()
+    remote_ip = models.GenericIPAddressField(null=True)  # only unknown for visitors through a tunnel
     port = models.PositiveIntegerField()  # the server's side of the connection
     local = models.BooleanField()  # stays on the machine or in the cluster
+
+    # Came in through a Cloudflare tunnel. The remote IP is then the visitor's, and
+    # connections counts requests; without one, connections of the tunnel itself.
+    tunnel = models.BooleanField(default=False)
+    public_host = models.CharField(max_length=256, blank=True)  # what was visited; can be several
 
     ongoing = models.BooleanField()
     connections = models.BigIntegerField()

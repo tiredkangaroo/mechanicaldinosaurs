@@ -147,7 +147,7 @@ if your vms use another network, set `SHARED_FOLDERS_HOST` to the machine's addr
 
 the network log (network → network log, only for superusers) shows which domains and IPs each machine exchanges traffic with: the time, port, protocol, direction, how much, and which deployment or systemd service it was. it's kept for 7 days.
 
-it's not a proxy: the daemon has the linux kernel count traffic (with eBPF), and traffic goes on as usual if the daemon stops. domains come from DNS replies and from the server name that TLS connections start with. nothing else from the traffic is kept.
+it's not a proxy: the daemon has the linux kernel count traffic (with eBPF), and traffic goes on as usual if the daemon stops. domains come from DNS replies and from the server name that TLS connections start with. for what comes in through a cloudflare tunnel, the daemon also reads which hostname was requested and the visitor's IP (the `Host` and `Cf-Connecting-Ip` headers) from the requests that `cloudflared` passes on. nothing else from the traffic is kept.
 
 it needs linux 5.8 or newer with cgroup v2 (the default on current distros), and the daemon has to run as root. otherwise the page says why there is nothing from that machine, and the rest of the daemon works as usual. to upgrade, run `python manage.py migrate` first, then restart the console and the engine, and then update the daemons.
 
@@ -156,7 +156,9 @@ good to know:
 - equal connections opened in the same minute share a row. a connection that is open for over an hour gets another row for each hour after that, marked "ongoing".
 - traffic within a machine or the cluster is hidden unless you turn on "show local traffic".
 - some connections only have an IP, for example if the app uses encrypted DNS and encrypted server names, or no domain at all.
-- visitors that come through a cloudflare tunnel show up as traffic of `cloudflared`, not with their own IP.
+- visitors that come through a cloudflare tunnel show up with their own IP, the hostname they requested and the deployment or service that got the request.
+- if a tunnel's route uses https (or isn't for a website), requests can't be read. then the log shows the hostnames whose routes go there, from your cloudflare settings, without the visitor's IP. the machine has to be linked to its tunnel only if several machines have routes to the same local address.
+- if a route goes to an ingress controller like traefik, that is the deployment you see, not the one behind it.
 - traffic of VMs isn't in it, and neither are blocked connection attempts.
 
 ### k3s

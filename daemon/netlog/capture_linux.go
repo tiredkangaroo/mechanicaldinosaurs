@@ -19,10 +19,11 @@ import (
 // kernelCapture is the programs in program.go, attached to the root control group so that
 // they see every socket. The kernel detaches them when the daemon exits, however it does.
 type kernelCapture struct {
-	flowMap, packetMap *ebpf.Map
-	programs           []*ebpf.Program
-	links              []link.Link
-	reader             *perf.Reader
+	flowMap, packetMap, tunnelMap *ebpf.Map
+	programs                      []*ebpf.Program
+	links                         []link.Link
+	reader                        *perf.Reader
+	tunnels                       map[uint64]bool // what is in tunnelMap
 }
 
 func openCapture() (_ capture, err error) {
@@ -53,6 +54,12 @@ func openCapture() (_ capture, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("create the packet buffer: %w", err)
 	}
+	c.tunnelMap, err = ebpf.NewMap(&ebpf.MapSpec{
+		Name: "md_tunnels", Type: ebpf.Hash, KeySize: 8, ValueSize: 1, MaxEntries: maxTunnels,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create the table of tunnels: %w", err)
+	}
 	c.reader, err = perf.NewReader(c.packetMap, 128<<10)
 	if err != nil {
 		return nil, fmt.Errorf("open the packet buffer: %w", err)
@@ -67,7 +74,7 @@ func openCapture() (_ capture, err error) {
 		egress := direction.attach == ebpf.AttachCGroupInetEgress
 		program, err := ebpf.NewProgram(&ebpf.ProgramSpec{
 			Name: direction.name, Type: ebpf.CGroupSKB, AttachType: direction.attach,
-			Instructions: watchProgram(egress, c.flowMap.FD(), c.packetMap.FD()),
+			Instructions: watchProgram(egress, c.flowMap.FD(), c.packetMap.FD(), c.tunnelMap.FD()),
 			License:      "GPL", // the kernel requires it for some of the functions used
 		})
 		if err != nil {
@@ -99,20 +106,36 @@ func (c *kernelCapture) flows(yield func(flowKey, flowValue)) error {
 
 func (c *kernelCapture) forget(key flowKey) { _ = c.flowMap.Delete(key) }
 
-func (c *kernelCapture) readPacket() (flowKey, []byte, error) {
+func (c *kernelCapture) watchTunnels(cgroups map[uint64]bool) error {
+	for id := range c.tunnels {
+		if !cgroups[id] {
+			_ = c.tunnelMap.Delete(id)
+		}
+	}
+	c.tunnels = map[uint64]bool{}
+	for id := range cgroups {
+		if err := c.tunnelMap.Put(id, uint8(1)); err != nil {
+			return err
+		}
+		c.tunnels[id] = true
+	}
+	return nil
+}
+
+func (c *kernelCapture) readPacket() (packetEvent, []byte, error) {
 	for {
 		record, err := c.reader.Read()
 		if err != nil {
-			return flowKey{}, nil, err
+			return packetEvent{}, nil, err
 		}
-		var key flowKey
-		if len(record.RawSample) < flowKeySize { // samples were lost: some names won't be known
+		var event packetEvent
+		if len(record.RawSample) < flowValueSize+flowKeySize { // samples were lost: some names won't be known
 			continue
 		}
-		if err := binary.Read(bytes.NewReader(record.RawSample), binary.NativeEndian, &key); err != nil {
-			return flowKey{}, nil, err
+		if err := binary.Read(bytes.NewReader(record.RawSample), binary.NativeEndian, &event); err != nil {
+			return packetEvent{}, nil, err
 		}
-		return key, record.RawSample[flowKeySize:], nil
+		return event, record.RawSample[flowValueSize+flowKeySize:], nil
 	}
 }
 
@@ -136,5 +159,6 @@ func (c *kernelCapture) Close() error {
 	}
 	c.flowMap.Close()
 	c.packetMap.Close()
+	c.tunnelMap.Close()
 	return nil
 }

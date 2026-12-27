@@ -40,15 +40,15 @@ func TestClusterNames(t *testing.T) {
 	var c clusterNames
 	now := time.Now()
 	c.refresh(now, []server.NetworkRecord{podRecord("u1")})
-	if e := c.entry(podRecord("u1")); e.kind != "deployment" || e.name != "web" || e.Local || e.RemoteHost != "example.com" {
+	if e := c.entry("box", podRecord("u1")); e.kind != "deployment" || e.name != "web" || e.Local || e.RemoteHost != "example.com" {
 		t.Errorf("got %+v", e)
 	}
 	for ip, name := range map[string]string{"10.42.0.5": "web.prod", "10.43.0.9": "redis.prod"} {
-		if e := c.entry(server.NetworkRecord{RemoteIP: ip}); e.RemoteHost != name || !e.Local {
+		if e := c.entry("box", server.NetworkRecord{RemoteIP: ip}); e.RemoteHost != name || !e.Local {
 			t.Errorf("%s: got %+v", ip, e)
 		}
 	}
-	if e := c.entry(server.NetworkRecord{RemoteIP: "10.43.0.77", RemoteHost: "x.prod.svc.cluster.local"}); !e.Local {
+	if e := c.entry("box", server.NetworkRecord{RemoteIP: "10.43.0.77", RemoteHost: "x.prod.svc.cluster.local"}); !e.Local {
 		t.Error("a cluster name is not local")
 	}
 
@@ -59,19 +59,19 @@ func TestClusterNames(t *testing.T) {
 	// a new pod is looked up at once, and one that is gone keeps its deployment
 	answer = &clusterWorkloads{Pods: []podOwner{{UID: "u2", Kind: "pod", Namespace: "prod", Name: "job-1"}}}
 	c.refresh(now.Add(networkPollInterval), []server.NetworkRecord{podRecord("u2")})
-	if e := c.entry(podRecord("u2")); calls != 2 || e.kind != "pod" || e.name != "job-1" {
+	if e := c.entry("box", podRecord("u2")); calls != 2 || e.kind != "pod" || e.name != "job-1" {
 		t.Errorf("after %d calls: got %+v", calls, e)
 	}
-	if e := c.entry(podRecord("u1")); e.name != "web" {
+	if e := c.entry("box", podRecord("u1")); e.name != "web" {
 		t.Errorf("forgot the deployment: %+v", e)
 	}
-	if e := c.entry(server.NetworkRecord{RemoteIP: "10.42.0.5"}); e.RemoteHost != "" {
+	if e := c.entry("box", server.NetworkRecord{RemoteIP: "10.42.0.5"}); e.RemoteHost != "" {
 		t.Errorf("an address that is no longer in use still has a name: %+v", e)
 	}
 	// without the console, what the daemon knows is used
 	answer = nil
 	c.refresh(now.Add(time.Hour), nil)
-	if e := c.entry(podRecord("u3")); e.kind != "pod" || e.name != "web-abc-x1" {
+	if e := c.entry("box", podRecord("u3")); e.kind != "pod" || e.name != "web-abc-x1" {
 		t.Errorf("got %+v", e)
 	}
 }
@@ -90,6 +90,7 @@ func TestNetworkEntryKey(t *testing.T) {
 		"direction": func(e *networkEntry) { e.Direction = "in" }, "ip": func(e *networkEntry) { e.RemoteIP = "198.51.100.2" },
 		"host": func(e *networkEntry) { e.RemoteHost = "" }, "ongoing": func(e *networkEntry) { e.Ongoing = true },
 		"name": func(e *networkEntry) { e.name = "web2" }, "detail": func(e *networkEntry) { e.Workload.Detail = "x" },
+		"public host": func(e *networkEntry) { e.PublicHost = "a.example.com" }, "tunnel": func(e *networkEntry) { e.Tunnel = true },
 	} {
 		e := base
 		change(&e)
@@ -131,12 +132,15 @@ func TestNetworkLogDatabase(t *testing.T) {
 	record := podRecord("u1")
 	record.Bucket, record.Connections, record.Sent, record.Received = 1798380300, 2, 100, 1<<40
 	record.FirstSeen, record.LastSeen = 1798380302000, 1798380310000
+	visitor := record // through a tunnel, from an unknown address
+	visitor.Tunnel, visitor.Direction, visitor.RemoteIP, visitor.RemoteHost = true, "in", "", ""
+	visitor.PublicHost, visitor.Target = "app.example.com", "10.43.0.9"
 	v6 := record
 	v6.RemoteIP, v6.Direction = "2001:db8::1", "in"
 	var asked []server.NetworkLogReq
 	answers := []func() (*server.NetworkLog, error){
 		func() (*server.NetworkLog, error) {
-			return &server.NetworkLog{Boot: "b1", Next: 3, More: true, Records: []server.NetworkRecord{record, v6}}, nil
+			return &server.NetworkLog{Boot: "b1", Next: 3, More: true, Records: []server.NetworkRecord{record, v6, visitor}}, nil
 		},
 		func() (*server.NetworkLog, error) {
 			later := record
@@ -176,7 +180,8 @@ func TestNetworkLogDatabase(t *testing.T) {
 	if len(asked) != 2 || asked[1] != (server.NetworkLogReq{Boot: "b1", After: 3}) {
 		t.Fatalf("asked %+v, want a second time because there was more", asked)
 	}
-	check("rows", "SELECT count(*) FROM console_networklogentry", "2")
+	check("rows", "SELECT count(*) FROM console_networklogentry", "3")
+	check("visitor", "SELECT public_host || ' ' || name FROM console_networklogentry WHERE tunnel AND remote_ip IS NULL", "app.example.com web")
 	check("added up", `SELECT connections || ' ' || bytes_sent || ' ' || bytes_received || ' ' || kind || ' ' || name || ' ' ||
 		extract(epoch FROM first_seen)::bigint || ' ' || extract(epoch FROM last_seen)::bigint
 		FROM console_networklogentry WHERE NOT incoming`, "2 111 1099511627777 deployment web 1798380302 1798380319")

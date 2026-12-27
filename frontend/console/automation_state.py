@@ -12,7 +12,7 @@ from kubernetes import client
 
 from . import k3
 from .deployment_observability import aggregate_usage
-from .deployment_sync import check_http_health, deployment_status
+from .deployment_sync import check_http_health, deployment_for_service, deployment_status
 from .models import Deployment
 
 logger = logging.getLogger(__name__)
@@ -149,7 +149,11 @@ def network_workloads():
     return {
         "pods": owners,
         "services": [
-            {"ip": service.spec.cluster_ip, "namespace": service.metadata.namespace, "name": service.metadata.name}
+            {
+                "ip": service.spec.cluster_ip, "namespace": service.metadata.namespace, "name": service.metadata.name,
+                "node_ports": [port.node_port for port in service.spec.ports or [] if port.node_port],
+                "deployment": deployment.metadata.name if (deployment := deployment_for_service(service, deployments)) else "",
+            }
             for service in services if service.spec.cluster_ip not in (None, "", "None")
         ],
     }

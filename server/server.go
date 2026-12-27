@@ -477,6 +477,14 @@ type NetworkRecord struct {
 	Port       uint16          `json:"port"`  // the server's: here for incoming connections, there for outgoing ones
 	Local      bool            `json:"local"` // stays on this machine
 
+	// Tunnel is for traffic that cloudflared passes on. Incoming, it's what one visitor
+	// (RemoteIP, empty if unknown) requested from PublicHost, counted by request instead of by
+	// connection. Workload is empty if only the address it was passed on to is known: Target,
+	// with Port. Outgoing, it's a connection of cloudflared itself that has no readable requests.
+	Tunnel     bool   `json:"tunnel,omitempty"`
+	PublicHost string `json:"public_host,omitempty"`
+	Target     string `json:"target,omitempty"`
+
 	Connections uint64 `json:"connections"`
 	Sent        uint64 `json:"sent"` // bytes
 	Received    uint64 `json:"received"`

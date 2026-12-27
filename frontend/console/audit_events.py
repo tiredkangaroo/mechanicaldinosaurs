@@ -220,6 +220,7 @@ EVENTS = {
     "dry_run_automation": Event("automation.dry_run", "Dry-ran automation {automation_id}", *AUTOMATION),
     "automation_webhook": Event("automation.webhook_called", "Called the webhook of automation {automation_id}", *AUTOMATION),
     "network_engine_workloads": Event("automation_engine.workloads_read", "The automation engine read pods and services"),
+    "network_engine_routes": Event("automation_engine.routes_read", "The automation engine read tunnel routes"),
     "automation_engine_state": Event("automation_engine.state_read", "The automation engine read deployment state"),
     "automation_engine_action": Event("automation_engine.action_run", "The automation engine ran an action"),
     "automation_detail": Event("automation.viewed", "Viewed automation {automation_id}", *AUTOMATION),

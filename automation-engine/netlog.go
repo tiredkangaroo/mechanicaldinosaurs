@@ -38,9 +38,11 @@ type podOwner struct {
 }
 
 type clusterService struct {
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	IP        string `json:"ip"`
+	Namespace  string   `json:"namespace"`
+	Name       string   `json:"name"`
+	IP         string   `json:"ip"`
+	NodePorts  []uint16 `json:"node_ports"`
+	Deployment string   `json:"deployment"` // empty if it's for something else
 }
 
 type clusterWorkloads struct {
@@ -66,6 +68,11 @@ type clusterNames struct {
 	fetchedAt time.Time
 	pods      map[string]podOwner // by UID; those that are gone stay for the records still to come
 	hosts     map[string]string   // names of the pods and services there are now, by address
+	owners    map[string]podOwner // what those belong to, by address
+	nodePorts map[uint16]podOwner
+
+	routesFetchedAt time.Time
+	routes          []tunnelRoute
 }
 
 // refresh asks the console again if the answer is old, or a record has a pod that isn't
@@ -92,15 +99,23 @@ func (c *clusterNames) refresh(now time.Time, records []server.NetworkRecord) {
 	if c.pods == nil || len(c.pods) > 10000 {
 		c.pods = map[string]podOwner{}
 	}
-	c.hosts = map[string]string{}
+	c.hosts, c.owners, c.nodePorts = map[string]string{}, map[string]podOwner{}, map[uint16]podOwner{}
 	for _, pod := range current.Pods {
 		c.pods[pod.UID] = pod
 		if pod.IP != "" {
 			c.hosts[pod.IP] = pod.Name + "." + pod.Namespace
+			c.owners[pod.IP] = pod
 		}
 	}
 	for _, service := range current.Services {
 		c.hosts[service.IP] = service.Name + "." + service.Namespace
+		if service.Deployment != "" {
+			owner := podOwner{Kind: kindDeployment, Namespace: service.Namespace, Name: service.Deployment}
+			c.owners[service.IP] = owner
+			for _, port := range service.NodePorts {
+				c.nodePorts[port] = owner
+			}
+		}
 	}
 }
 
@@ -110,9 +125,15 @@ type networkEntry struct {
 	kind, namespace, name string
 }
 
-func (c *clusterNames) entry(r server.NetworkRecord) networkEntry {
+func (c *clusterNames) entry(machine string, r server.NetworkRecord) networkEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if r.Tunnel {
+		if e, ok := c.tunnelEntry(machine, r); ok {
+			return e
+		}
+		r.Tunnel = false // e.g. cloudflared's connections to Cloudflare
+	}
 	e := networkEntry{NetworkRecord: r, kind: r.Workload.Kind, namespace: r.Workload.Namespace, name: r.Workload.Name}
 	if owner, ok := c.pods[r.Workload.PodUID]; ok && r.Workload.PodUID != "" {
 		e.kind, e.namespace, e.name = owner.Kind, owner.Namespace, owner.Name
@@ -129,7 +150,7 @@ func (c *clusterNames) entry(r server.NetworkRecord) networkEntry {
 func (e networkEntry) key(machine string) [16]byte {
 	data, _ := json.Marshal([]any{
 		machine, e.Bucket, e.Ongoing, e.kind, e.namespace, e.name, e.Workload.Detail,
-		e.Direction, e.Protocol, e.RemoteHost, e.RemoteIP, e.Port, e.Local,
+		e.Direction, e.Protocol, e.RemoteHost, e.RemoteIP, e.Port, e.Local, e.Tunnel, e.PublicHost,
 	})
 	return md5.Sum(data)
 }
@@ -137,8 +158,8 @@ func (e networkEntry) key(machine string) [16]byte {
 const insertNetworkEntry = `
 INSERT INTO console_networklogentry AS e (
 	key, machine, kind, namespace, name, detail, incoming, protocol, remote_host, remote_ip, port,
-	local, ongoing, connections, bytes_sent, bytes_received, first_seen, last_seen
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::inet, $11, $12, $13, $14, $15, $16, $17, $18)
+	local, ongoing, connections, bytes_sent, bytes_received, first_seen, last_seen, tunnel, public_host
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, nullif($10::text, '')::inet, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (key) DO UPDATE SET
 	connections = e.connections + excluded.connections,
 	bytes_sent = e.bytes_sent + excluded.bytes_sent,
@@ -221,14 +242,16 @@ func (n *networkCollector) collect(ctx context.Context, m Machine) error {
 		}
 		if len(log.Records) > 0 {
 			n.names.refresh(now, log.Records)
+			n.names.refreshRoutes(now, log.Records)
 		}
 		batch := &pgx.Batch{}
 		for _, r := range log.Records {
-			e := n.names.entry(r)
+			e := n.names.entry(m.Name, r)
 			batch.Queue(insertNetworkEntry,
 				e.key(m.Name), m.Name, e.kind, e.namespace, e.name, e.Workload.Detail, e.Direction == server.NetworkIn,
 				e.Protocol, e.RemoteHost, e.RemoteIP, int32(e.Port), e.Local, e.Ongoing,
-				int64(e.Connections), int64(e.Sent), int64(e.Received), time.UnixMilli(e.FirstSeen), time.UnixMilli(e.LastSeen))
+				int64(e.Connections), int64(e.Sent), int64(e.Received), time.UnixMilli(e.FirstSeen), time.UnixMilli(e.LastSeen),
+				e.Tunnel, e.PublicHost)
 		}
 		batch.Queue(saveNetworkPosition, m.Name, now, log.Boot, int64(log.Next), int64(log.Dropped))
 		if err := inUsageTx(ctx, func(ctx context.Context, tx pgx.Tx) error {

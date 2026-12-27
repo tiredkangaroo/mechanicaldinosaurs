@@ -90,7 +90,7 @@ def _filtered(params):
     if protocol := params.get("protocol"):
         entries = entries.filter(protocol=protocol)
     if search := params.get("q", "").strip():
-        match = Q(remote_host__icontains=search) | Q(remote_ip__icontains=search)
+        match = Q(remote_host__icontains=search) | Q(remote_ip__icontains=search) | Q(public_host__icontains=search)
         if search.lstrip(":").isascii() and search.lstrip(":").isdigit() and int(search.lstrip(":")) <= 65535:
             match |= Q(port=int(search.lstrip(":")))
         entries = entries.filter(match)
@@ -121,6 +121,8 @@ def _entry(entry):
         "host": entry.remote_host,
         "ip": entry.remote_ip,
         "port": entry.port,
+        "tunnel": entry.tunnel,
+        "public_host": entry.public_host,
         "ongoing": entry.ongoing,
         "connections": entry.connections,
         "sent": entry.bytes_sent,

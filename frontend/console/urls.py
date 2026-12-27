@@ -127,6 +127,7 @@ urlpatterns = [
     path('hooks/automations/<str:token>/', automation_views.automation_webhook, name='automation_webhook'),
     path('internal/automations/state/', automation_views.engine_state, name='automation_engine_state'),
     path('internal/network/workloads/', automation_views.engine_network_workloads, name='network_engine_workloads'),
+    path('internal/network/routes/', automation_views.engine_network_routes, name='network_engine_routes'),
     path('internal/automations/actions/', automation_views.engine_action, name='automation_engine_action'),
 
     path('network-log/', network_log_views.network_log, name='network_log'),
