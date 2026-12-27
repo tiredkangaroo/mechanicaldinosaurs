@@ -34,7 +34,7 @@ from .automation_schema import (
     upgrade_v1,
     webhook_token_hash,
 )
-from .automation_state import deployments_state
+from .automation_state import deployments_state, network_workloads
 from .automation_variables import variable_schema
 from .models import Automation, Deployment, Machine
 from .ops import NotFound, OperationError
@@ -547,6 +547,18 @@ def engine_state(request):
     except Exception as error:
         logger.warning("could not read deployments for the automation engine: %s", error)
         return JsonResponse({"error": f"could not read deployments: {error}"}, status=503)
+
+
+@_engine_only
+@require_GET
+def engine_network_workloads(request):
+    try:
+        return JsonResponse(network_workloads())
+    except OperationError:
+        raise
+    except Exception as error:
+        logger.warning("could not read pods for the network log: %s", error)
+        return JsonResponse({"error": f"could not read pods: {error}"}, status=503)
 
 
 def _refuse_engine_action(data):

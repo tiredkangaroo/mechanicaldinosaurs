@@ -1,0 +1,202 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/tiredkangaroo/mechanicaldinosaurs/server"
+)
+
+func stubWorkloads(t *testing.T, answer func() (*clusterWorkloads, error)) {
+	previous := fetchNetworkWorkloads
+	fetchNetworkWorkloads = answer
+	t.Cleanup(func() { fetchNetworkWorkloads = previous })
+}
+
+func podRecord(uid string) server.NetworkRecord {
+	return server.NetworkRecord{
+		Workload:  server.NetworkWorkload{Kind: "pod", Namespace: "prod", Name: "web-abc-x1", PodUID: uid},
+		Direction: "out", Protocol: "tcp", RemoteHost: "example.com", RemoteIP: "198.51.100.1", Port: 443,
+	}
+}
+
+func TestClusterNames(t *testing.T) {
+	calls := 0
+	answer := &clusterWorkloads{
+		Pods:     []podOwner{{UID: "u1", Kind: "deployment", Namespace: "prod", Name: "web", IP: "10.42.0.5"}},
+		Services: []clusterService{{Namespace: "prod", Name: "redis", IP: "10.43.0.9"}},
+	}
+	stubWorkloads(t, func() (*clusterWorkloads, error) {
+		calls++
+		if answer == nil {
+			return nil, errors.New("console is down")
+		}
+		return answer, nil
+	})
+	var c clusterNames
+	now := time.Now()
+	c.refresh(now, []server.NetworkRecord{podRecord("u1")})
+	if e := c.entry(podRecord("u1")); e.kind != "deployment" || e.name != "web" || e.Local || e.RemoteHost != "example.com" {
+		t.Errorf("got %+v", e)
+	}
+	for ip, name := range map[string]string{"10.42.0.5": "web.prod", "10.43.0.9": "redis.prod"} {
+		if e := c.entry(server.NetworkRecord{RemoteIP: ip}); e.RemoteHost != name || !e.Local {
+			t.Errorf("%s: got %+v", ip, e)
+		}
+	}
+	if e := c.entry(server.NetworkRecord{RemoteIP: "10.43.0.77", RemoteHost: "x.prod.svc.cluster.local"}); !e.Local {
+		t.Error("a cluster name is not local")
+	}
+
+	c.refresh(now.Add(time.Second), []server.NetworkRecord{podRecord("u2")})
+	if calls != 1 {
+		t.Errorf("asked %d times within a poll", calls)
+	}
+	// a new pod is looked up at once, and one that is gone keeps its deployment
+	answer = &clusterWorkloads{Pods: []podOwner{{UID: "u2", Kind: "pod", Namespace: "prod", Name: "job-1"}}}
+	c.refresh(now.Add(networkPollInterval), []server.NetworkRecord{podRecord("u2")})
+	if e := c.entry(podRecord("u2")); calls != 2 || e.kind != "pod" || e.name != "job-1" {
+		t.Errorf("after %d calls: got %+v", calls, e)
+	}
+	if e := c.entry(podRecord("u1")); e.name != "web" {
+		t.Errorf("forgot the deployment: %+v", e)
+	}
+	if e := c.entry(server.NetworkRecord{RemoteIP: "10.42.0.5"}); e.RemoteHost != "" {
+		t.Errorf("an address that is no longer in use still has a name: %+v", e)
+	}
+	// without the console, what the daemon knows is used
+	answer = nil
+	c.refresh(now.Add(time.Hour), nil)
+	if e := c.entry(podRecord("u3")); e.kind != "pod" || e.name != "web-abc-x1" {
+		t.Errorf("got %+v", e)
+	}
+}
+
+func TestNetworkEntryKey(t *testing.T) {
+	base := networkEntry{NetworkRecord: podRecord("u1"), kind: "deployment", name: "web"}
+	base.Bucket = 1798380300
+	more := base
+	more.Sent, more.Connections, more.LastSeen = 10, 5, 99
+	if base.key("box") != more.key("box") {
+		t.Error("counts change the key")
+	}
+	seen := map[[16]byte]string{base.key("box"): "base", base.key("other"): "machine"}
+	for name, change := range map[string]func(*networkEntry){
+		"bucket": func(e *networkEntry) { e.Bucket += 60 }, "port": func(e *networkEntry) { e.Port++ },
+		"direction": func(e *networkEntry) { e.Direction = "in" }, "ip": func(e *networkEntry) { e.RemoteIP = "198.51.100.2" },
+		"host": func(e *networkEntry) { e.RemoteHost = "" }, "ongoing": func(e *networkEntry) { e.Ongoing = true },
+		"name": func(e *networkEntry) { e.name = "web2" }, "detail": func(e *networkEntry) { e.Workload.Detail = "x" },
+	} {
+		e := base
+		change(&e)
+		if other, ok := seen[e.key("box")]; ok {
+			t.Errorf("%s has the same key as %s", name, other)
+		}
+		seen[e.key("box")] = name
+	}
+}
+
+// Needs a database like TestUsageDatabase does.
+func TestNetworkLogDatabase(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	testPool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousPool, previousCall := pool, callNetworkLog
+	pool = testPool
+	t.Cleanup(func() { pool, callNetworkLog = previousPool, previousCall; testPool.Close() })
+	stubWorkloads(t, func() (*clusterWorkloads, error) {
+		return &clusterWorkloads{Pods: []podOwner{{UID: "u1", Kind: "deployment", Namespace: "prod", Name: "web"}}}, nil
+	})
+	if _, err := testPool.Exec(ctx, "TRUNCATE console_networklogentry, console_networklogcollector"); err != nil {
+		t.Fatal(err)
+	}
+	check := func(what, sql, want string) {
+		t.Helper()
+		var got string
+		if err := testPool.QueryRow(ctx, "SELECT ("+sql+")::text").Scan(&got); err != nil || got != want {
+			t.Errorf("%s = %q, want %q (%v)", what, got, want, err)
+		}
+	}
+
+	record := podRecord("u1")
+	record.Bucket, record.Connections, record.Sent, record.Received = 1798380300, 2, 100, 1<<40
+	record.FirstSeen, record.LastSeen = 1798380302000, 1798380310000
+	v6 := record
+	v6.RemoteIP, v6.Direction = "2001:db8::1", "in"
+	var asked []server.NetworkLogReq
+	answers := []func() (*server.NetworkLog, error){
+		func() (*server.NetworkLog, error) {
+			return &server.NetworkLog{Boot: "b1", Next: 3, More: true, Records: []server.NetworkRecord{record, v6}}, nil
+		},
+		func() (*server.NetworkLog, error) {
+			later := record
+			later.Connections, later.Sent, later.Received = 0, 11, 1
+			later.FirstSeen, later.LastSeen = later.FirstSeen+500, later.LastSeen+9000
+			return &server.NetworkLog{Boot: "b1", Next: 4, Dropped: 7, Records: []server.NetworkRecord{later}}, nil
+		},
+		func() (*server.NetworkLog, error) { return nil, errors.New("connection refused") },
+		func() (*server.NetworkLog, error) {
+			return nil, errors.New("request failed with status 404 and no error message")
+		},
+		func() (*server.NetworkLog, error) { return &server.NetworkLog{Problem: "no cgroup v2"}, nil },
+		func() (*server.NetworkLog, error) {
+			bad := record
+			bad.RemoteIP = "not an address"
+			return &server.NetworkLog{Boot: "b2", Next: 9, Records: []server.NetworkRecord{record, bad}}, nil
+		},
+		func() (*server.NetworkLog, error) { return &server.NetworkLog{Boot: "b2", Next: 9, Dropped: 7}, nil },
+	}
+	callNetworkLog = func(_ Machine, req server.NetworkLogReq) (*server.NetworkLog, error) {
+		asked = append(asked, req)
+		answer := answers[0]
+		answers = answers[1:]
+		return answer()
+	}
+	var n networkCollector
+	box := Machine{Name: "box"}
+	collect := func(wantError bool) {
+		t.Helper()
+		if err := n.collect(ctx, box); (err != nil) != wantError {
+			t.Fatalf("got error %v", err)
+		}
+	}
+	const status = "SELECT status || ' ' || boot || ' ' || position || ' ' || dropped FROM console_networklogcollector"
+
+	collect(false)
+	if len(asked) != 2 || asked[1] != (server.NetworkLogReq{Boot: "b1", After: 3}) {
+		t.Fatalf("asked %+v, want a second time because there was more", asked)
+	}
+	check("rows", "SELECT count(*) FROM console_networklogentry", "2")
+	check("added up", `SELECT connections || ' ' || bytes_sent || ' ' || bytes_received || ' ' || kind || ' ' || name || ' ' ||
+		extract(epoch FROM first_seen)::bigint || ' ' || extract(epoch FROM last_seen)::bigint
+		FROM console_networklogentry WHERE NOT incoming`, "2 111 1099511627777 deployment web 1798380302 1798380319")
+	check("position", status, "recording b1 4 7")
+	check("dropped at", "SELECT dropped_at IS NOT NULL FROM console_networklogcollector", "true")
+
+	collect(false)
+	check("offline keeps the position", status, "offline b1 4 7")
+	collect(false)
+	check("outdated", status, "outdated b1 4 7")
+	collect(false)
+	check("unsupported", status, "unsupported b1 4 7")
+
+	collect(true) // nothing of a failed answer may stay, or it would be counted twice
+	check("still added up once", "SELECT connections FROM console_networklogentry WHERE NOT incoming", "2")
+	check("position after a failure", status, "unsupported b1 4 7")
+	collect(false)
+	if last := asked[len(asked)-1]; last != (server.NetworkLogReq{Boot: "b1", After: 4}) {
+		t.Errorf("asked %+v", last)
+	}
+	check("after a restart", status, "recording b2 9 7")
+	check("dropped again", "SELECT dropped_at > now() - interval '1 minute' FROM console_networklogcollector", "true")
+}

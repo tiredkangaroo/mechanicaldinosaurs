@@ -125,6 +125,36 @@ def deployment_snapshot(deployment, pods, metric_pods, health_check_healthy):
     }
 
 
+def network_workloads():
+    """Whose pods and addresses are whose, for the engine to name them in the network log."""
+    k3.configure()
+    deployments = k3.kube_app_api.list_deployment_for_all_namespaces(_request_timeout=8).items
+    pods = k3.kube_core_api.list_pod_for_all_namespaces(_request_timeout=8).items
+    services = k3.kube_core_api.list_service_for_all_namespaces(_request_timeout=8).items
+
+    owners = []
+    for pod in pods:
+        namespace, name, kind = pod.metadata.namespace, pod.metadata.name, "pod"
+        for deployment in deployments:
+            if deployment.metadata.namespace == namespace and _labels_match(
+                deployment.spec.selector.match_labels, pod.metadata.labels
+            ):
+                name, kind = deployment.metadata.name, "deployment"
+                break
+        owners.append({
+            "uid": pod.metadata.uid, "kind": kind, "namespace": namespace, "name": name,
+            # a pod on the host's network has the machine's own address
+            "ip": "" if pod.spec.host_network else (pod.status.pod_ip or ""),
+        })
+    return {
+        "pods": owners,
+        "services": [
+            {"ip": service.spec.cluster_ip, "namespace": service.metadata.namespace, "name": service.metadata.name}
+            for service in services if service.spec.cluster_ip not in (None, "", "None")
+        ],
+    }
+
+
 def deployments_state():
     """Every deployment in the cluster, as the engine expects it."""
     k3.configure()

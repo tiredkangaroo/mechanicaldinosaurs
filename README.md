@@ -27,8 +27,9 @@ this daemon is intended to run on linux machines. here's what it does:
 - provides info on vms; allows creation, updating, deletion and state mgmt of vms. also proxies VM display output.
 - keeps the vms' shared folders and serves them to the vms
 - provides info on what cloudflare tunnels are set up to run locally
+- records which hosts the machine's services and containers exchange traffic with, for the network log
 
-it provides this info by running a server in the background and collecting this information on demand.
+it provides this info by running a server in the background and collecting this information on demand (except for cpu usage and network traffic, which it watches all the time).
 
 ## console
 
@@ -40,6 +41,7 @@ the UI for the whole thing. you can manage multiple machines from the console. y
 - make & manage virtual machines, see and use their display in the browser, and share files with them
 - make & manage kubernutes deployments
 - view a machine's ports, the services related to the ports (deployments, native processes, etc.) and the cloudflare tunnel ingress to these ports (if any)
+- see who your machines, services and deployments connect to and who connects to them, in the [network log](#network-log) (needs the automation engine)
 - set up and manage automations from the automation engine
 
 ## automation-engine
@@ -55,6 +57,8 @@ an automation is: **when** (a trigger) → **only if** (conditions, optional) �
 the engine polls the console for deployment state every 20 seconds and the daemons every 30 seconds, and turns changes into events. deployment and VM actions are carried out by the console, so they're in the audit log. every automation keeps its last 50 runs, and you can run it by hand or do a dry run from its page. see `frontend/API.md` for the full format.
 
 the engine also records resource usage in the background, from the same polls: CPU and memory of every deployment, and CPU, temperature, memory and storage of every machine. it's saved to the database once a minute. the averages per minute are kept for a week, and averages and peaks per hour for 30 days. the charts on the deployment and machine pages show it. nothing is recorded while the engine isn't running, and a machine that's offline (or a cluster without metrics-server) shows up as a gap. when you upgrade to a version with this, run `python manage.py migrate` first, then restart the console and then the engine.
+
+it also collects the [network log](#network-log) from the daemons.
 
 after upgrading from the old automation format, run `python manage.py migrate` (it converts existing automations) and then restart the automation engine.
 
@@ -138,6 +142,22 @@ sudo ufw allow in on virbr0 to any port 6338 proto tcp
 ```
 
 if your vms use another network, set `SHARED_FOLDERS_HOST` to the machine's address on it. the traffic isn't encrypted, so keep it on a network that only your vms are on.
+
+### network log
+
+the network log (network → network log, only for superusers) shows which domains and IPs each machine exchanges traffic with: the time, port, protocol, direction, how much, and which deployment or systemd service it was. it's kept for 7 days.
+
+it's not a proxy: the daemon has the linux kernel count traffic (with eBPF), and traffic goes on as usual if the daemon stops. domains come from DNS replies and from the server name that TLS connections start with. nothing else from the traffic is kept.
+
+it needs linux 5.8 or newer with cgroup v2 (the default on current distros), and the daemon has to run as root. otherwise the page says why there is nothing from that machine, and the rest of the daemon works as usual. to upgrade, run `python manage.py migrate` first, then restart the console and the engine, and then update the daemons.
+
+good to know:
+
+- equal connections opened in the same minute share a row. a connection that is open for over an hour gets another row for each hour after that, marked "ongoing".
+- traffic within a machine or the cluster is hidden unless you turn on "show local traffic".
+- some connections only have an IP, for example if the app uses encrypted DNS and encrypted server names, or no domain at all.
+- visitors that come through a cloudflare tunnel show up as traffic of `cloudflared`, not with their own IP.
+- traffic of VMs isn't in it, and neither are blocked connection attempts.
 
 ### k3s
 

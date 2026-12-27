@@ -279,6 +279,68 @@ class MachineUsage(ResourceUsage):
         indexes = [models.Index(fields=["resolution", "sampled_at"], name="machine_usage_time")]
 
 
+class NetworkLogEntry(models.Model):
+    """Traffic of a machine's service, deployment or other process with one other host.
+
+    Written by the automation engine (automation-engine/netlog.go) from what the daemons
+    see, and kept for a week. Equal connections opened in the same minute share a row.
+    What a connection does after its first hour is in ``ongoing`` rows, one per hour.
+    """
+
+    # Made by the engine from everything that has to be equal, so later traffic of the
+    # same connections adds to the row.
+    key = models.UUIDField(unique=True, editable=False)
+    # A name rather than a foreign key: the log survives removing the machine.
+    machine = models.CharField(max_length=256)
+
+    DEPLOYMENT = "deployment"
+    SERVICE = "service"
+    POD = "pod"  # one that doesn't belong to a deployment
+    kind = models.CharField(max_length=16, blank=True)  # empty if it's none of these
+    namespace = models.CharField(max_length=256, blank=True)
+    name = models.CharField(max_length=256, blank=True)
+    detail = models.CharField(max_length=256, blank=True)  # what is known without a kind
+
+    incoming = models.BooleanField()  # whether the other side opened the connection
+    protocol = models.CharField(max_length=8)
+    remote_host = models.CharField(max_length=256, blank=True)
+    remote_ip = models.GenericIPAddressField()
+    port = models.PositiveIntegerField()  # the server's side of the connection
+    local = models.BooleanField()  # stays on the machine or in the cluster
+
+    ongoing = models.BooleanField()
+    connections = models.BigIntegerField()
+    bytes_sent = models.BigIntegerField()
+    bytes_received = models.BigIntegerField()
+    first_seen = models.DateTimeField()
+    last_seen = models.DateTimeField()
+
+    class Meta:
+        ordering = ["-first_seen", "-id"]
+        indexes = [
+            models.Index(fields=["first_seen", "id"], name="network_log_time"),
+            models.Index(fields=["kind", "namespace", "name", "first_seen"], name="network_log_workload"),
+        ]
+
+
+class NetworkLogCollector(models.Model):
+    """How far the automation engine is with collecting a machine's network log."""
+
+    RECORDING = "recording"
+    OFFLINE = "offline"
+    OUTDATED = "outdated"  # the daemon is from before the network log
+    UNSUPPORTED = "unsupported"
+
+    machine = models.CharField(max_length=256, primary_key=True)
+    status = models.CharField(max_length=16)
+    error = models.TextField(blank=True)
+    checked_at = models.DateTimeField()
+    boot = models.CharField(max_length=64, blank=True)  # changes when the daemon restarts
+    position = models.BigIntegerField(default=0)  # in what the daemon recorded since then
+    dropped = models.BigIntegerField(default=0)  # records the daemon had to drop since then
+    dropped_at = models.DateTimeField(null=True)
+
+
 class AuditLog(models.Model):
     """An append-only record of something a person (or API key) did.
 

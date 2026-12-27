@@ -219,6 +219,7 @@ EVENTS = {
     "run_automation": Event("automation.run", "Ran automation {automation_id} by hand", *AUTOMATION),
     "dry_run_automation": Event("automation.dry_run", "Dry-ran automation {automation_id}", *AUTOMATION),
     "automation_webhook": Event("automation.webhook_called", "Called the webhook of automation {automation_id}", *AUTOMATION),
+    "network_engine_workloads": Event("automation_engine.workloads_read", "The automation engine read pods and services"),
     "automation_engine_state": Event("automation_engine.state_read", "The automation engine read deployment state"),
     "automation_engine_action": Event("automation_engine.action_run", "The automation engine ran an action"),
     "automation_detail": Event("automation.viewed", "Viewed automation {automation_id}", *AUTOMATION),
@@ -229,6 +230,8 @@ EVENTS = {
     "clear_automation_error_logs": Event("automation.history_cleared", "Cleared the run history of automation {automation_id}", *AUTOMATION),
 
     # --- Network -----------------------------------------------------------
+    "network_log": Event("network.log_viewed", "Viewed the network log"),
+    "network_log_data": Event("network.log_loaded", "Loaded network log entries"),
     "tunnels": Event("network.viewed", "Viewed the network page"),
     "tunnels_data": Event("network.data_loaded", "Loaded network routes"),
     "tunnels_public_route_options": Event(
