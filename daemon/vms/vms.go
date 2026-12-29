@@ -90,6 +90,11 @@ func ListVMs() ([]server.VM, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list domains: %w", err)
 	}
+	defer func() { // before the connection closes, which would otherwise stay open
+		for i := range domains {
+			domains[i].Free()
+		}
+	}()
 	for _, domain := range domains {
 		name, err := domain.GetName()
 		if err != nil {
@@ -133,6 +138,7 @@ func GetVM(name string) (server.VM, error) {
 	if err != nil {
 		return server.VM{}, fmt.Errorf("lookup domain: %w", err)
 	}
+	defer domain.Free()
 
 	status, err := GetVMStatus(name)
 	if err != nil {
@@ -289,6 +295,7 @@ func DialBrowserDisplay(name string) (net.Conn, error) {
 		return nil, err
 	}
 	defer conn.Close()
+	defer domain.Free()
 	xmlDesc, err := domain.GetXMLDesc(0)
 	if err != nil {
 		return nil, fmt.Errorf("get domain XML description: %w", err)
@@ -332,6 +339,7 @@ func ProxyVM(name string, conn io.ReadWriteCloser) error {
 	if err != nil {
 		return fmt.Errorf("lookup domain: %w", err)
 	}
+	defer domain.Free()
 
 	xmlDesc, err := domain.GetXMLDesc(0)
 	if err != nil {

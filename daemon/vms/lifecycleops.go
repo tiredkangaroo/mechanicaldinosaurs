@@ -17,6 +17,7 @@ func StartVM(name string) error {
 		return err
 	}
 	defer conn.Close()
+	defer domain.Free()
 
 	ensureBrowserDisplay(conn, domain, name)
 	return domain.Create() // this should work i think
@@ -40,10 +41,12 @@ func ensureBrowserDisplay(conn *libvirt.Connect, domain *libvirt.Domain, name st
 	if !changed {
 		return
 	}
-	if _, err := conn.DomainDefineXML(updated); err != nil {
+	defined, err := conn.DomainDefineXML(updated)
+	if err != nil {
 		slog.Error("add browser display: define domain", "name", name, "error", err)
 		return
 	}
+	defined.Free()
 	slog.Info("added a browser display to vm", "name", name)
 }
 
@@ -53,6 +56,7 @@ func StopVM(name string, graceful bool) error {
 		return err
 	}
 	defer conn.Close()
+	defer domain.Free()
 
 	if graceful {
 		slog.Info("shutting down vm gracefully", "name", name)
@@ -68,6 +72,7 @@ func RestartVM(name string, graceful bool) error {
 		return err
 	}
 	defer conn.Close()
+	defer domain.Free()
 
 	if graceful {
 		slog.Info("rebooting vm gracefully", "name", name)
@@ -87,6 +92,7 @@ func UpdateVM(name string, vcpus uint, memoryMiB uint, storage uint64) error {
 		return err
 	}
 	defer conn.Close()
+	defer domain.Free()
 
 	if memoryMiB > 0 {
 		// memory can be changed live but vCPUs usually require a reboot unless the guest supports hotplug
@@ -111,6 +117,7 @@ func DeleteVM(name string) error {
 		return err
 	}
 	defer conn.Close()
+	defer domain.Free()
 
 	slog.Info("deleting vm", "name", name)
 	_ = domain.Destroy() // best-effort stop; ignore error if already off
@@ -127,6 +134,7 @@ func GetVMStatus(name string) (string, error) {
 		return "", err
 	}
 	defer conn.Close()
+	defer domain.Free()
 
 	state, _, err := domain.GetState()
 	if err != nil {
@@ -145,6 +153,9 @@ func GetVMStatus(name string) (string, error) {
 }
 
 // we could probably just have a global libvert conn or a struct that holds it
+//
+// The caller has to free the domain as well as close the connection: libvirt keeps a
+// connection open for as long as a domain from it isn't freed.
 func getDomain(name string) (*libvirt.Domain, *libvirt.Connect, error) {
 	conn, err := libvirt.NewConnect("qemu:///system")
 	if err != nil {

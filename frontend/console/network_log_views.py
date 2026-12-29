@@ -5,8 +5,11 @@ The automation engine writes the entries (automation-engine/netlog.go); see
 the addresses of people who connect and every host that the machines look up.
 """
 
+import json
 from datetime import datetime, timedelta
-from functools import wraps
+from functools import reduce, wraps
+from ipaddress import ip_address
+from operator import and_, or_
 
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
@@ -33,6 +36,16 @@ KINDS = (
     (NetworkLogEntry.POD, "Other pods", "Any other pod"),
 )
 PROTOCOLS = ("tcp", "udp", "icmp")
+MAX_CONDITIONS = 20
+MAX_VALUES = 100
+
+# Addresses that aren't on the internet: private, shared (such as Tailscale's), loopback,
+# link-local, multicast and reserved ones. A pattern, as SQLite has no type for addresses.
+INTERNAL_IP = (
+    r"^((0|10|127|22[4-9]|2[345][0-9])[.]|192[.]168[.]|172[.](1[6-9]|2[0-9]|3[01])[.]|169[.]254[.]"
+    r"|100[.](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])[.]"
+    r"|::1?$|f[cd][0-9a-f][0-9a-f]:|fe[89ab][0-9a-f]:|ff[0-9a-f][0-9a-f]:)"
+)
 
 
 def superuser_page(view):
@@ -45,53 +58,120 @@ def superuser_page(view):
     return wrapped
 
 
-def _source_value(kind, namespace="", name=""):
-    return "/".join((kind, namespace, name)) if name else kind
+def _option(value, label, group=""):
+    return {"value": value, "label": label, "group": group}
 
 
 @superuser_page
 @require_GET
 def network_log(request):
-    names = {}
-    sources = NetworkLogEntry.objects.exclude(kind="").order_by("namespace", "name")
+    names = {kind: [_option(kind, any_label, label)] for kind, label, any_label in KINDS}
+    sources = NetworkLogEntry.objects.filter(kind__in=names).exclude(name="").order_by("namespace", "name")
     for kind, namespace, name in sources.values_list("kind", "namespace", "name").distinct():
-        if name:
-            label = f"{name} ({namespace})" if namespace not in ("", "default") else name
-            names.setdefault(kind, []).append((_source_value(kind, namespace, name), label))
+        label = f"{name} ({namespace})" if namespace not in ("", "default") else name
+        names[kind].append(_option(f"{kind}/{namespace}/{name}", label, names[kind][0]["group"]))
     # machines that were removed keep their entries
     machines = set(Machine.objects.values_list("name", flat=True))
     machines.update(NetworkLogEntry.objects.order_by().values_list("machine", flat=True).distinct())
-    return render(request, "network_log.html", {
-        "machines": sorted(machines),
-        "sources": [(label, kind, any_label, names.get(kind, [])) for kind, label, any_label in KINDS],
-        "protocols": PROTOCOLS,
-    })
+    return render(request, "network_log.html", {"fields": [
+        {"name": "source", "label": "Source", "options": [
+            *(option for options in names.values() for option in options),
+            _option("none", "No deployment or service", "Other"),
+        ]},
+        {"name": "machine", "label": "Machine", "options": [_option(name, name) for name in sorted(machines)]},
+        {"name": "protocol", "label": "Protocol", "options": [_option(name, name.upper()) for name in PROTOCOLS]},
+        {"name": "direction", "label": "Direction", "options": [_option("in", "Incoming"), _option("out", "Outgoing")]},
+        {"name": "domain", "label": "Domain", "partial": True, "placeholder": "example.com"},
+        {"name": "ip", "label": "IP address", "partial": True, "placeholder": "203.0.113.7"},
+        {"name": "port", "label": "Port", "placeholder": "443"},
+    ]})
+
+
+def _source(value):
+    kind, _, rest = value.partition("/")
+    if value == "none":
+        return Q(kind="")
+    if kind not in {kind for kind, _, _ in KINDS}:
+        raise OperationError("Unknown source.")
+    if not rest:
+        return Q(kind=kind)
+    namespace, _, name = rest.partition("/")
+    return Q(kind=kind, namespace=namespace, name=name)
+
+
+def _direction(value):
+    if value not in ("in", "out"):
+        raise OperationError("A direction must be in or out.")
+    return Q(incoming=value == "in")
+
+
+def _port(value):
+    if not (value.isascii() and value.isdigit() and int(value) <= 65535):
+        raise OperationError(f"{value} is not a port.")
+    return Q(port=int(value))
+
+
+def _ip(value):
+    try:
+        return Q(remote_ip=str(ip_address(value)))
+    except ValueError:
+        raise OperationError(f"{value} is not an IP address. To match a part of one, use \u201ccontains\u201d.") from None
+
+
+# What a filter's value matches, by field: exactly, and as a part of the text.
+FIELDS = {
+    "machine": (lambda value: Q(machine=value), None),
+    "source": (_source, None),
+    "direction": (_direction, None),
+    "protocol": (lambda value: Q(protocol=value), None),
+    "domain": (
+        lambda value: Q(remote_host__iexact=value) | Q(public_host__iexact=value),
+        lambda value: Q(remote_host__icontains=value) | Q(public_host__icontains=value),
+    ),
+    "ip": (_ip, lambda value: Q(remote_ip__icontains=value)),
+    "port": (_port, None),
+}
+# whether it matches a part of the text, and whether it leaves out what matches
+OPERATORS = {"any": (False, False), "none": (False, True), "contains": (True, False), "excludes": (True, True)}
+
+
+def _condition(condition):
+    if not isinstance(condition, dict):
+        raise OperationError("A filter must be an object.")
+    field, operator, values = condition.get("field"), condition.get("op"), condition.get("values")
+    if not isinstance(field, str) or field not in FIELDS:
+        raise OperationError("Unknown field in a filter.")
+    if not isinstance(operator, str) or operator not in OPERATORS:
+        raise OperationError("Unknown operator in a filter.")
+    part, negated = OPERATORS[operator]
+    match = FIELDS[field][part]
+    if match is None:
+        raise OperationError(f"{field} can't be filtered that way.")
+    if not isinstance(values, list) or not 0 < len(values) <= MAX_VALUES \
+            or not all(isinstance(value, str) and value and "\0" not in value for value in values):
+        raise OperationError(f"A filter needs 1 to {MAX_VALUES} values.")
+    matches = reduce(or_, map(match, values))
+    return ~matches if negated else matches
+
+
+def _conditions(params):
+    try:
+        conditions = json.loads(params.get("filters") or "[]")
+    except (ValueError, RecursionError):
+        raise OperationError("filters is not valid JSON.") from None
+    if not isinstance(conditions, list) or len(conditions) > MAX_CONDITIONS:
+        raise OperationError(f"filters must be a list of up to {MAX_CONDITIONS}.")
+    if params.get("match", "all") not in ("all", "any"):
+        raise OperationError("match must be all or any.")
+    combine = or_ if params.get("match") == "any" else and_
+    return reduce(combine, map(_condition, conditions), Q())
 
 
 def _filtered(params):
-    entries = NetworkLogEntry.objects.all()
-    if params.get("local") != "1":
-        entries = entries.filter(local=False)
-    if machine := params.get("machine"):
-        entries = entries.filter(machine=machine)
-    if source := params.get("source"):
-        kind, _, rest = source.partition("/")
-        if source == "none":
-            entries = entries.filter(kind="")
-        elif kind not in {kind for kind, _, _ in KINDS}:
-            raise OperationError("Unknown source.")
-        else:
-            entries = entries.filter(kind=kind)
-            if rest:
-                namespace, _, name = rest.partition("/")
-                entries = entries.filter(namespace=namespace, name=name)
-    if direction := params.get("direction"):
-        if direction not in ("in", "out"):
-            raise OperationError("direction must be in or out.")
-        entries = entries.filter(incoming=direction == "in")
-    if protocol := params.get("protocol"):
-        entries = entries.filter(protocol=protocol)
-    if search := params.get("q", "").strip():
+    entries = NetworkLogEntry.objects.filter(_conditions(params))
+    if params.get("internal") != "1":
+        entries = entries.filter(local=False).exclude(remote_ip__regex=INTERNAL_IP)
+    if search := params.get("q", "").strip().replace("\0", ""):
         match = Q(remote_host__icontains=search) | Q(remote_ip__icontains=search) | Q(public_host__icontains=search)
         if search.lstrip(":").isascii() and search.lstrip(":").isdigit() and int(search.lstrip(":")) <= 65535:
             match |= Q(port=int(search.lstrip(":")))
