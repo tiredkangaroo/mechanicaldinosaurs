@@ -27,7 +27,6 @@ PUBLIC_ROUTE_PROTOCOLS = {"http", "https", "tcp", "ssh", "rdp", "smb"}
 def tunnels(request):
     return render(request, "tunnels.html", {
         "data_url": reverse("tunnels_data"),
-        "highlight": request.GET.get("highlight", ""),
         "public_route_options_url": reverse("tunnels_public_route_options"),
         "public_route_create_url": reverse("create_machine_public_route"),
         "public_route_delete_url": reverse("delete_machine_public_route"),
@@ -39,6 +38,7 @@ def tunnels(request):
 def tunnels_data(request):
     try:
         context = _network_data_context(request)
+        context["not_found"] = _highlight_not_found(request.GET, context)
     except Exception as error:
         context = {
             "machine_exposed_port_services": {},
@@ -51,6 +51,34 @@ def tunnels_data(request):
             "partials/network_content.html", context, request=request
         )
     })
+
+
+def _is_highlighted(params, machine_name, port, details):
+    """Whether a link to the page was for this port.
+
+    Links have either ``machine`` and ``port``, or the name of a deployment or process in
+    ``highlight``, with the deployment's ``namespace`` if it's known.
+    """
+    if params.get("port"):
+        return machine_name == params.get("machine") and str(port) == params["port"]
+    if not params.get("highlight"):
+        return False
+    if params.get("namespace") and params["namespace"] != details["k3_namespace"]:
+        return False
+    name = details["k3_deployment_name"] if details["k3_service_name"] else details["name"]
+    return name == params["highlight"]
+
+
+def _highlight_not_found(params, context):
+    """What to say if a link to the page was for something that isn't on it."""
+    machines = context["machine_exposed_port_services"]
+    if not machines or any(d["highlight"] for ports in machines.values() for d in ports.values()):
+        return ""
+    if params.get("port"):
+        return f"Port {params['port']} on {params.get('machine')} isn't listed right now."
+    if params.get("highlight"):
+        return f"{params['highlight']} isn't exposed on any port right now."
+    return ""
 
 
 def _fetch_tunnel_ingress_rules(account_id, api_token):
@@ -120,7 +148,7 @@ def tunnel_routes():
 def _network_data_context(request):
     # this should connect the externally routed tunnel to the internal service (k3s deployment)
 
-    highlight = request.GET.get("highlight") if request is not None else None
+    params = request.GET if request is not None else {}
 
     try:
         cloudflare = get_cloudflare_credentials()
@@ -198,7 +226,6 @@ def _network_data_context(request):
                 "k3_service_name": None,
                 "ingress_rule": None,
                 "ingress_rules": [],
-                "highlight": service == highlight and highlight is not None,
             }
             for port, service in resp.json().items()
         }
@@ -236,7 +263,6 @@ def _network_data_context(request):
                         "ingress_rule": None, # filled in later
                         "ingress_rules": [],
                         "ingress_type": None, # also filled in later
-                        "highlight": k3_deployment_name == highlight and highlight is not None, # highlight if this is the deployment we're looking for
                     }
                     # there's a node port and the port from service spec which are different but both are valid ways to access the service
                     # note: research why that is later and what the difference is
@@ -280,7 +306,6 @@ def _network_data_context(request):
                         "tunnel_id": tunnel_route["tunnel_id"],
                     }],
                     "ingress_type": service_parse.scheme,
-                    "highlight": False,
                 }
         
         machine_exposed_port_services[machine.name] = port_service_map
@@ -290,6 +315,8 @@ def _network_data_context(request):
 
     # sort each machine's port_service_map by port number
     for machine_name, port_service_map in machine_exposed_port_services.items():
+        for port, details in port_service_map.items():
+            details["highlight"] = _is_highlighted(params, machine_name, port, details)
         machine_exposed_port_services[machine_name] = dict(sorted(port_service_map.items(), key=lambda item: item[0]))
 
     return {

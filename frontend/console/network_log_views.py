@@ -12,7 +12,9 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import Q
 from django.http import JsonResponse
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import urlencode
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
@@ -106,8 +108,26 @@ def _filtered(params):
     return entries.order_by("-first_seen", "-id")
 
 
-def _entry(entry):
+def _links(entry, machines):
+    """Where an entry's machine, source and direction lead. machines are those that still exist."""
+    machine = source = ingress = ""
+    if entry.machine in machines:
+        machine = reverse("machine_detail", args=[entry.machine])
+        if entry.kind == NetworkLogEntry.SERVICE:
+            source = reverse("service_detail", args=[entry.machine, entry.name])
+        # a pod's port is its own, not one of the machine's
+        if entry.incoming and entry.port and entry.kind != NetworkLogEntry.POD:
+            ingress = f"{reverse('tunnels')}?{urlencode({'machine': entry.machine, 'port': entry.port})}"
+    if entry.kind == NetworkLogEntry.DEPLOYMENT:
+        source = reverse("deployment_detail", args=[entry.namespace, entry.name])
+        if entry.incoming:
+            ingress = f"{reverse('tunnels')}?{urlencode({'highlight': entry.name, 'namespace': entry.namespace})}"
+    return {"machine_url": machine, "source_url": source, "ingress_url": ingress}
+
+
+def _entry(entry, machines):
     return {
+        **_links(entry, machines),
         "id": entry.id,
         "time": entry.first_seen.isoformat(),
         "last_seen": entry.last_seen.isoformat(),
@@ -165,8 +185,9 @@ def network_log_data(request):
         return JsonResponse({"error": error.message}, status=400)
     more = len(entries) > PAGE_SIZE
     entries = entries[:PAGE_SIZE]
+    machines = set(Machine.objects.values_list("name", flat=True))
     return JsonResponse({
-        "entries": [_entry(entry) for entry in entries],
+        "entries": [_entry(entry, machines) for entry in entries],
         "next": f"{entries[-1].first_seen.isoformat()},{entries[-1].id}" if more else None,
         "notices": _notices(timezone.now()),
     })

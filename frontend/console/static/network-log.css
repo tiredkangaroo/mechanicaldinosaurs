@@ -12,6 +12,7 @@
 .netlog-table .netlog-source { min-width: 135px; }
 .netlog-table .netlog-remote-cell { width: 40%; min-width: 175px; }
 .netlog-table small { display: block; margin-top: 2px; color: var(--app-muted); font-size: 12px; }
+.netlog-table small a { color: inherit; }
 .netlog-remote { font-family: var(--font-mono); font-size: 12.5px; }
 .netlog-table .empty-row { padding: 18px 12px; }
 .netlog-more { margin: 14px auto 0; }

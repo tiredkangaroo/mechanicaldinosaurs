@@ -56,13 +56,23 @@
   }
 
   // Names in the log come from the network, so they are only ever added as text.
+  function link(text, url, title) {
+    if (!url) return text;
+    const a = document.createElement("a");
+    a.href = url;
+    a.textContent = text;
+    if (title) a.title = title;
+    return a;
+  }
+
+  // detail is text, or a list of text and elements
   function cell(className, text, detail) {
     const td = document.createElement("td");
     td.className = className;
     td.append(text);
-    if (detail) {
+    if (detail?.length) {
       const small = document.createElement("small");
-      small.textContent = detail;
+      small.append(...[detail].flat());
       td.append(small);
     }
     return td;
@@ -79,16 +89,17 @@
   }
 
   function sourceCell(entry) {
-    const details = [entry.machine];
+    const machine = link(entry.machine, entry.machine_url);
+    const details = [""]; // after the machine
     if (entry.kind === "pod") details.push("pod");
     if (entry.namespace && entry.namespace !== "default") details.push(entry.namespace);
-    if (entry.kind) return cell("netlog-source", entry.name || "Unknown pod", details.join(" · "));
+    if (entry.kind) return cell("netlog-source", link(entry.name || "Unknown pod", entry.source_url), [machine, details.join(" · ")]);
     if (entry.detail) details.push(entry.detail);
     const none = document.createElement("span");
     none.className = "list-row-meta";
     none.textContent = "Unattributed";
     none.title = "Not from a deployment or service";
-    return cell("netlog-source", none, details.join(" · "));
+    return cell("netlog-source", none, [machine, details.join(" · ")]);
   }
 
   function remoteCell(entry) {
@@ -119,20 +130,33 @@
     return cell("netlog-nowrap", `↑ ${bytes(entry.sent)}  ↓ ${bytes(entry.received)}`, count);
   }
 
+  function directionCell(entry) {
+    if (entry.direction === "out") return cell("netlog-nowrap", "→ Out");
+    return cell("netlog-nowrap", link("← In", entry.ingress_url, "Show in ingress settings"));
+  }
+
   function render() {
+    // the rows are replaced every few seconds, which would lose the keyboard's place
+    const focusedRow = rows.contains(document.activeElement) && document.activeElement.closest("tr");
+    const focusedLink = focusedRow && [...focusedRow.querySelectorAll("a")].indexOf(document.activeElement);
+
     const sorted = [...entries.values()].sort((a, b) => Date.parse(b.time) - Date.parse(a.time) || b.id - a.id);
     rows.replaceChildren(...sorted.map((entry) => {
       const row = document.createElement("tr");
+      row.dataset.id = entry.id;
       row.append(
         timeCell(entry),
         sourceCell(entry),
-        cell("netlog-nowrap", entry.direction === "in" ? "← In" : "→ Out"),
+        directionCell(entry),
         remoteCell(entry),
         cell("netlog-nowrap", entry.protocol.toUpperCase()),
         trafficCell(entry),
       );
       return row;
     }));
+    if (focusedRow) {
+      rows.querySelector(`tr[data-id="${focusedRow.dataset.id}"]`)?.querySelectorAll("a")[focusedLink]?.focus({ preventScroll: true });
+    }
     if (!sorted.length) {
       const row = document.createElement("tr");
       const empty = cell("empty-row", filters().size ? "Nothing matches these filters." : "Nothing recorded yet.");

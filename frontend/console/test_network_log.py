@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from .automation_state import network_workloads
 from .models import AuditLog, Machine, NetworkLogCollector, NetworkLogEntry
-from .tunnels_views import tunnel_routes
+from .tunnels_views import _highlight_not_found, _is_highlighted, tunnel_routes
 
 
 def entry(at, **fields):
@@ -111,6 +111,35 @@ class NetworkLogTests(TestCase):
         for text in ('value="gone"', 'value="box"', 'value="deployment/prod/web"', "web (prod)"):
             self.assertContains(page, text)
 
+    def test_links(self):
+        Machine.objects.create(name="box", hostport="10.0.0.2:1", secret_key="s")
+        web = {"kind": "deployment", "namespace": "prod", "name": "web"}
+        for fields, expected in (
+            ({}, ("/machine/box/", "/machine/box/services/app.service/", "")),
+            ({"incoming": True}, ("/machine/box/", "/machine/box/services/app.service/", "/tunnels/?machine=box&port=443")),
+            ({"incoming": True, "machine": "gone"}, ("", "", "")),
+            (web, ("/machine/box/", "/k3/deployments/prod/web/", "")),
+            ({**web, "incoming": True}, ("/machine/box/", "/k3/deployments/prod/web/", "/tunnels/?highlight=web&namespace=prod")),
+            ({"kind": "pod", "name": "job-1", "incoming": True}, ("/machine/box/", "", "")),
+            ({"kind": "", "name": "", "incoming": True}, ("/machine/box/", "", "/tunnels/?machine=box&port=443")),
+            ({"protocol": "icmp", "port": 0, "incoming": True}, ("/machine/box/", "/machine/box/services/app.service/", "")),
+        ):
+            with self.subTest(fields):
+                NetworkLogEntry.objects.all().delete()
+                entry(self.now, **fields)
+                [e] = self.get().json()["entries"]
+                self.assertEqual((e["machine_url"], e["source_url"], e["ingress_url"]), expected)
+
+    def test_tabs(self):
+        for name in ("tunnels", "network_log"):
+            page = self.client.get(reverse(name))
+            self.assertContains(page, "Network sections")
+            self.assertContains(page, f'href="{reverse(name)}" aria-current="page"')
+
+    def test_ingress_page_passes_on_what_to_highlight(self):
+        page = self.client.get(reverse("tunnels"), {"machine": "box", "port": "443"})
+        self.assertContains(page, "/tunnels/data/?machine=box&amp;port=443")
+
     def test_refreshing_does_not_fill_the_audit_log(self):
         self.client.get(reverse("network_log"))
         self.get()
@@ -132,6 +161,35 @@ class NetworkLogTests(TestCase):
         collector.checked_at = self.now - timedelta(minutes=5)
         collector.save()
         self.assertIn("automation engine", notices()[0])
+
+
+class HighlightTests(TestCase):
+    def test_what_links_highlight(self):
+        nginx = {"name": "nginx", "k3_deployment_name": None, "k3_namespace": None, "k3_service_name": None}
+        web = {"name": "web-svc", "k3_deployment_name": "web", "k3_namespace": "prod", "k3_service_name": "web-svc"}
+        other = {**web, "k3_deployment_name": None}
+        for params, details, expected in (
+            ({}, nginx, False),
+            ({"highlight": ""}, other, False),
+            ({"highlight": "nginx"}, nginx, True),
+            ({"highlight": "web"}, web, True),
+            ({"highlight": "web-svc"}, web, False),
+            ({"highlight": "web", "namespace": "prod"}, web, True),
+            ({"highlight": "web", "namespace": "stage"}, web, False),
+            ({"machine": "box", "port": "80"}, nginx, True),
+            ({"machine": "box", "port": "81"}, nginx, False),
+            ({"machine": "box2", "port": "80"}, nginx, False),
+        ):
+            with self.subTest(params=params, name=details["name"]):
+                self.assertEqual(_is_highlighted(params, "box", 80, details), expected)
+
+    def test_says_if_it_is_not_there(self):
+        context = {"machine_exposed_port_services": {"box": {80: {"highlight": False}}}}
+        self.assertEqual(_highlight_not_found({}, context), "")
+        self.assertIn("web", _highlight_not_found({"highlight": "web"}, context))
+        self.assertIn("81", _highlight_not_found({"machine": "box", "port": "81"}, context))
+        context["machine_exposed_port_services"]["box"][80]["highlight"] = True
+        self.assertEqual(_highlight_not_found({"highlight": "web"}, context), "")
 
 
 def pod(name, labels, uid, ip="10.42.0.5", host_network=None):

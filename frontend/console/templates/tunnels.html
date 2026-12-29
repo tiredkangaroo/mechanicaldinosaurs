@@ -5,13 +5,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Machine Exposed Ports & Tunnels</title>
+    <title>Ingress settings</title>
     {% load static %}
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-2" defer></script>
     <style>
       .network-page-message { margin: 0 0 18px; }
+      .network-not-found { margin: 0 0 18px; border-radius: 8px; padding: 10px 14px; background: var(--app-highlight); font-size: 13px; overflow-wrap: anywhere; }
       .network-route-form { display: grid; gap: 16px; margin-top: 18px; }
       .network-hostname-row {
         display: grid;
@@ -29,8 +30,9 @@
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
-    <main class="page-wrap" data-async-page data-cache="off" data-endpoint="{{ data_url }}?highlight={{ highlight|urlencode }}">
-      <header class="page-heading"><div><h1>Network exposure</h1><p>Ports, services, and public routes.</p></div>{% if request.user.is_superuser %}<a class="button button-secondary" href="{% url 'network_log' %}">Network log</a>{% endif %}</header>
+    <main class="page-wrap" data-async-page data-cache="off" data-endpoint="{{ data_url }}?{{ request.GET.urlencode }}">
+      <header class="page-heading"><div><h1>Ingress settings</h1><p>Ports, services, and public routes.</p></div></header>
+      {% include "_network_tabs.html" %}
       {% for message in messages %}
       <div class="network-page-message {% if message.tags == 'error' %}error-flash{% else %}notice-success{% endif %}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">{{ message }}</div>
       {% endfor %}
@@ -111,6 +113,10 @@
       </form>
     </dialog>
     <script>
+      document.querySelector("[data-async-page]").addEventListener("async-page:loaded", () => {
+        document.querySelector(".route-row.is-highlighted")?.scrollIntoView({ block: "center" });
+      });
+
       document.addEventListener("click", (event) => {
         const button = event.target.closest("[data-add-public-route]");
         if (button) openNetworkPublicRouteDialog(button);
