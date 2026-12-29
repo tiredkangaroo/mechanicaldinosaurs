@@ -1,5 +1,6 @@
 {% load dict_filters %}
 {% for error in errors %}<div class="error-flash" role="alert">{{ error }}</div>{% endfor %}
+{% if not_found %}<p class="network-not-found" role="status">{{ not_found }}</p>{% endif %}
 {% if not cloudflare_configured %}
 <section class="panel">
   <h2>Connect Cloudflare</h2>

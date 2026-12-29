@@ -1,0 +1,11 @@
+{# The network log is only for superusers; without it there is nothing to switch between. #}
+{% if request.user.is_superuser %}
+{% with route=request.resolver_match.url_name %}
+<div class="settings-sidebar">
+  <nav aria-label="Network sections">
+    <a class="settings-sidebar-tab" href="{% url 'tunnels' %}" {% if route == 'tunnels' %}aria-current="page"{% endif %}>Ingress settings</a>
+    <a class="settings-sidebar-tab" href="{% url 'network_log' %}" {% if route == 'network_log' %}aria-current="page"{% endif %}>Network log</a>
+  </nav>
+</div>
+{% endwith %}
+{% endif %}

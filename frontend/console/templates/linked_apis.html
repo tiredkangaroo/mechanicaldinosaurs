@@ -88,7 +88,7 @@
         {% if cf_success_message %}<div class="notice-success" role="status">{{ cf_success_message }}</div>{% endif %}
         {% if cf_encryption_error %}<div class="error-flash" role="alert">{{ cf_encryption_error }}</div>{% endif %}
         <div class="settings-panel-heading">
-          <div><h2>Cloudflare</h2><p>Manage tunnel lookups and network exposure.</p></div>
+          <div><h2>Cloudflare</h2><p>Manage tunnel lookups and ingress settings.</p></div>
           {% if cf_credentials_configured %}<span class="status-pill status-running"><i></i>Credentials saved</span>
           {% else %}<span class="status-pill status-stopped"><i></i>Not connected</span>{% endif %}
         </div>

@@ -58,7 +58,7 @@
   {% if service_ports or containers %}
   <div class="panel">
     <div class="page-section-heading">
-      <h2>Exposed ports</h2><a href="{% url 'tunnels' %}?highlight={{ deployment.name }}">Network view</a>
+      <h2>Exposed ports</h2><a href="{% url 'tunnels' %}?highlight={{ deployment.name|urlencode }}&amp;namespace={{ deployment.namespace|urlencode }}">Network view</a>
     </div>
     <div class="deployment-readonly">
       <table>
