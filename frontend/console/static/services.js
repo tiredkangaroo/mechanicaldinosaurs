@@ -1,6 +1,6 @@
 // The services of a machine.
 (() => {
-  const { element, request, state, isUp, canStart, atBoot, pill } = Services;
+  const { element, request, state, isOwn, isUp, canStart, atBoot, pill, byState } = Services;
   const page = document.getElementById("services");
   const list = document.getElementById("service-list");
   const filters = document.getElementById("services-filters");
@@ -12,7 +12,6 @@
   let loading = false;
   const busy = new Set(); // names of services that are being started or stopped
 
-  const isOwn = (service) => service.origin === "custom" || service.origin === "modified";
   const urlFor = (template, name) => template.replace("__service__", () => encodeURIComponent(name));
 
   function showError(message) {
@@ -22,15 +21,13 @@
 
   // --- rows ---
 
-  const RANK = { critical: 0, changing: 1, running: 2, stopped: 3 };
-
   function shown() {
     const words = filters.q.value.toLowerCase().split(/\s+/).filter(Boolean);
     return services
       .filter((service) => scope === "all" || isOwn(service))
       .filter((service) => !filters.state.value || state(service).kind === filters.state.value)
       .filter((service) => words.every((word) => `${service.name} ${service.description}`.toLowerCase().includes(word)))
-      .sort((a, b) => RANK[state(a).kind] - RANK[state(b).kind] || a.name.localeCompare(b.name));
+      .sort(byState);
   }
 
   function actionButton(service, action, label) {
