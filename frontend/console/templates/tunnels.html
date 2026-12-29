@@ -31,8 +31,8 @@
   <body class="app-page">
     {% include "_console_topbar.html" %}
     <main class="page-wrap" data-async-page data-cache="off" data-endpoint="{{ data_url }}?{{ request.GET.urlencode }}">
-      <header class="page-heading"><div><h1>Ingress settings</h1><p>Ports, services, and public routes.</p></div></header>
       {% include "_network_tabs.html" %}
+      <header class="page-heading"><div><h1>Ingress settings</h1><p>Ports, services, and public routes.</p></div></header>
       {% for message in messages %}
       <div class="network-page-message {% if message.tags == 'error' %}error-flash{% else %}notice-success{% endif %}" role="{% if message.tags == 'error' %}alert{% else %}status{% endif %}">{{ message }}</div>
       {% endfor %}
