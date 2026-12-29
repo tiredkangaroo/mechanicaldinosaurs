@@ -41,6 +41,11 @@ const Services = (() => {
     }
   }
 
+  // Those that need attention come first.
+  const RANK = { critical: 0, changing: 1, running: 2, stopped: 3 };
+  const byState = (a, b) => RANK[state(a).kind] - RANK[state(b).kind] || a.name.localeCompare(b.name);
+
+  const isOwn = (service) => service.origin === "custom" || service.origin === "modified";
   const isUp = (service) => ["active", "reloading", "activating"].includes(service.active);
   const canStart = (service) => service.load === "loaded";
 
@@ -55,5 +60,5 @@ const Services = (() => {
     return element("span", { className: `status-pill status-${kind}`, textContent: label });
   }
 
-  return { element, request, state, isUp, canStart, atBoot, pill };
+  return { element, request, state, isOwn, isUp, canStart, atBoot, pill, byState };
 })();

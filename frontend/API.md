@@ -912,7 +912,7 @@ Event names are `<area>.<what happened>`. Common ones:
 | --- | --- |
 | `auth` | `login`, `login_failed`, `logout`, `login_page_viewed` |
 | `dashboard` | `viewed`, `data_loaded` |
-| `machine` | `list_viewed`, `viewed`, `data_loaded`, `metrics_history_viewed`, `created`, `deleted`, `tunnel_linked`, `tunnel_unlinked`, `iso_downloaded`, `shell_opened`, `shell_closed`, `shell_sessions_viewed` |
+| `machine` | `list_viewed`, `viewed`, `data_loaded`, `metrics_history_viewed`, `processes_viewed`, `created`, `deleted`, `tunnel_linked`, `tunnel_unlinked`, `iso_downloaded`, `shell_opened`, `shell_closed`, `shell_sessions_viewed` |
 | `vm` | `list_viewed`, `viewed`, `created`, `started`, `stopped`, `restarted`, `deleted`, `session_created`, `session_closed`, `sessions_viewed`, `create_options_viewed`, `launch_form_viewed`, `launch_file_uploaded`, `launch_options_viewed`, `launched`, `launch_viewed`, `launch_cancelled`, `display_opened`, `shared_folder_viewed`, `shared_folder_set`, `shared_folder_deleted`, `shared_files_listed`, `shared_file_created`, `shared_file_uploaded`, `shared_file_downloaded`, `shared_file_moved`, `shared_file_deleted` |
 | `service` | `list_viewed`, `list_loaded`, `viewed`, `data_loaded`, `logs_viewed`, `create_form_viewed`, `created`, `updated`, `deleted`, `started`, `stopped`, `restarted`, `enabled`, `disabled` (systemd services; only in the console) |
 | `deployment` | `list_viewed`, `viewed`, `created`, `updated`, `health_check_updated`, `started`, `stopped`, `restarted`, `deleted`, `data_loaded`, `metrics_viewed`, `metrics_history_viewed`, `public_route_created`, `public_route_deleted`, `public_routes_viewed` |

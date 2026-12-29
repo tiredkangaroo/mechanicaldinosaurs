@@ -1,0 +1,39 @@
+/* The cards for processes and services on a machine's page. */
+#processes [hidden], #services-preview [hidden] { display: none !important; }
+
+.processes-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.processes-toolbar input[type="search"] { flex: 1 1 220px; }
+.processes-table { overflow-x: auto; }
+.processes-table table { table-layout: fixed; }
+.processes-table th, .processes-table td { padding: 9px 10px; }
+.processes-table th:first-child, .processes-table td:first-child { padding-left: 0; }
+.processes-table th:last-child, .processes-table td:last-child { padding-right: 0; }
+.processes-table th:nth-child(2) { width: 120px; }
+.processes-table th[data-column] { width: 90px; text-align: right; }
+.processes-table th[data-column="disk"] { width: 190px; }
+.processes-table th[aria-sort] { color: var(--app-ink); font-weight: 500; }
+.processes-table small { display: block; overflow: hidden; color: var(--app-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.process-name span { display: block; overflow: hidden; color: var(--app-muted); text-overflow: ellipsis; white-space: nowrap; }
+.process-name strong { color: var(--app-ink); font-weight: 500; }
+.process-user { overflow: hidden; color: var(--app-muted); text-overflow: ellipsis; white-space: nowrap; }
+.processes-table .process-number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.processes-pages { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 12px; }
+
+.services-summary { margin: 2px 0 0; color: var(--app-muted); font-size: 12px; }
+#services-rows .service-row { grid-template-columns: 96px minmax(0, 1fr) auto; margin: 0 -22px; padding-inline: 22px; }
+
+@media (max-width: 760px) {
+    .processes-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .processes-table table, .processes-table tbody { display: block; }
+    .processes-table tr { display: flex; flex-wrap: wrap; gap: 3px 14px; border-bottom: 1px solid var(--app-line); padding: 11px 0; }
+    .processes-table tr:last-child { border-bottom: 0; }
+    .processes-table td { border: 0; padding: 0; }
+    .processes-table .process-name { min-width: 0; flex: 0 0 100%; }
+    .processes-table .process-user, .processes-table .process-number small { display: none; }
+    .processes-table .process-number::before { margin-right: 5px; color: var(--app-muted); }
+    .process-number[data-column="cpu"]::before { content: "CPU"; }
+    .process-number[data-column="memory"]::before { content: "Memory"; }
+    .process-number[data-column="disk"]::before { content: "Disk"; }
+    #services-rows .service-row { grid-template-columns: minmax(0, 1fr) auto; margin: 0 -16px; padding-inline: 16px; }
+    #services-rows .service-row-boot { display: none; }
+}

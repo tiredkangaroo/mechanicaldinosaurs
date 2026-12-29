@@ -17,6 +17,7 @@ import (
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/display"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/launch"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/netlog"
+	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/processes"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/services"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/shares"
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/vms"
@@ -93,6 +94,7 @@ func main() {
 	registerVMRoutes(api)
 	registerTunnelRoutes(api)
 	services.RegisterRoutes(api, services.New())
+	processes.RegisterRoutes(api, processes.New())
 
 	slog.Info("starting server", "port", PORT, "version", version)
 	if err := e.Start(":" + PORT); err != nil {

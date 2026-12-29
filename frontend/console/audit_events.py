@@ -134,6 +134,7 @@ EVENTS = {
     ),
 
     # --- Services ----------------------------------------------------------
+    "processes_data": Event("machine.processes_viewed", "Viewed the processes of machine {machine_name}", *MACHINE),
     "services": Event("service.list_viewed", "Viewed the services of machine {machine_name}", *MACHINE),
     "services_data": {
         "GET": Event("service.list_loaded", "Loaded the services of machine {machine_name}", *MACHINE),

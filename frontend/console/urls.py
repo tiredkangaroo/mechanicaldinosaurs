@@ -17,6 +17,7 @@ from . import linked_apis_views
 from . import api_key_views
 from . import usage_history
 from . import network_log_views
+from . import process_views
 from . import services_views
 from .api.base import ui_endpoint
 from .mcp_server import views as mcp_views
@@ -88,6 +89,7 @@ urlpatterns = [
 
     path("machine/<str:machine_name>/metrics/history/", machine_metrics_history, name="machine_metrics_history"),
 
+    path("machine/<str:machine_name>/processes/data/", process_views.processes_data, name="processes_data"),
     path("machine/<str:machine_name>/services/", services_views.services, name="services"),
     # names of services end in .service, so these can't be one
     path("machine/<str:machine_name>/services/data/", services_views.services_data, name="services_data"),

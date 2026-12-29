@@ -10,6 +10,13 @@
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'usage-charts.js' %}?v=20261224-2"></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
+    {% if user.is_superuser %}
+    <link rel="stylesheet" href="{% static 'services.css' %}?v=20261227-2" />
+    <link rel="stylesheet" href="{% static 'machine-detail.css' %}?v=20261229-1" />
+    <script src="{% static 'services-common.js' %}?v=20261229-1" defer></script>
+    <script src="{% static 'services-preview.js' %}?v=20261229-1" defer></script>
+    <script src="{% static 'processes.js' %}?v=20261229-1" defer></script>
+    {% endif %}
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -77,6 +84,42 @@
         </div>
       </section>
 
+      {% if user.is_superuser %}
+      <section class="panel page-section" id="processes" data-url="{% url 'processes_data' machine_name=machine.name %}" aria-labelledby="processes-heading">
+        <div class="page-section-heading">
+          <h2 id="processes-heading">Processes</h2>
+          <span class="list-row-meta" id="processes-count"></span>
+        </div>
+        <form class="processes-toolbar" id="processes-filters" role="search">
+          <input name="q" type="search" placeholder="Search by name, command, user or PID" aria-label="Search processes" autocomplete="off" spellcheck="false" />
+          <div class="env-mode-toggle" role="group" aria-label="Rank by">
+            <button type="button" data-sort="cpu" aria-pressed="true">CPU</button>
+            <button type="button" data-sort="memory" aria-pressed="false">Memory</button>
+            <button type="button" data-sort="disk" aria-pressed="false">Disk</button>
+          </div>
+        </form>
+        <div id="processes-error" class="error-flash" role="alert" hidden></div>
+        <div class="processes-table" id="processes-table">
+          <table>
+            <thead><tr>
+              <th scope="col">Process</th><th scope="col">User</th>
+              <th scope="col" data-column="cpu" title="Share of all the machine's cores together">CPU</th>
+              <th scope="col" data-column="memory">Memory</th>
+              <th scope="col" data-column="disk" title="Read from and written to storage per second">Disk</th>
+            </tr></thead>
+            <tbody id="processes-rows" aria-busy="true">
+              <tr><td colspan="5"><div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <nav class="processes-pages" id="processes-pages" aria-label="Pages of processes" hidden>
+          <button type="button" class="button-secondary" data-step="-1">Previous</button>
+          <span class="list-row-meta" id="processes-page" aria-live="polite"></span>
+          <button type="button" class="button-secondary" data-step="1">Next</button>
+        </nav>
+      </section>
+      {% endif %}
+
       <section class="panel page-section">
         <div class="page-section-heading">
           <h2>Virtual machines</h2>
@@ -88,12 +131,15 @@
       </section>
 
       {% if user.is_superuser %}
-      <section class="panel page-section">
+      <section class="panel page-section" id="services-preview" data-url="{% url 'services_data' machine_name=machine.name %}" data-service-url="{% url 'service_detail' machine.name '__service__' %}" aria-labelledby="services-heading">
         <div class="page-section-heading">
-          <h2>Services</h2>
+          <div><h2 id="services-heading">Services</h2><p class="services-summary" id="services-summary"></p></div>
           <a class="button button-secondary" href="{% url 'services' machine_name=machine.name %}">Manage services</a>
         </div>
-        <p class="list-row-meta">Start, stop, edit and add the systemd services of this machine.</p>
+        <div id="services-error" class="error-flash" role="alert" hidden></div>
+        <div id="services-rows" aria-busy="true">
+          <div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
+        </div>
       </section>
       {% endif %}
 
