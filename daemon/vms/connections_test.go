@@ -110,9 +110,19 @@ func TestConnectionsClose(t *testing.T) {
 		}},
 		{"start", func() error { return StartVM(name) }},
 		{"delete", func() error {
+			// a VM that lost its disk can be deleted like any other
+			if err := os.Remove(filepath.Join(dir, "disks", name+".qcow2")); err != nil {
+				return err
+			}
 			err := DeleteVM(name)
 			created = err != nil
-			return err
+			if err != nil {
+				return err
+			}
+			if _, err := os.Stat(filepath.Join(dir, name+".xml")); !os.IsNotExist(err) {
+				return fmt.Errorf("the xml was left behind (stat: %v)", err)
+			}
+			return nil
 		}},
 	}
 	for _, step := range steps {
