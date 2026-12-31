@@ -70,6 +70,7 @@ AUTOMATION_FIELDS = (
     "name", "trigger", "condition", "conditions", "cooldown_seconds",
 )
 VM_CREATE_FIELDS = ("vm_name", "name", "vcpus", "memory_mb", "boot_file", "disk_gb", "graphics_type")
+VM_UPDATE_FIELDS = ("vcpus", "memory_mib", "disk_gib", "boot_file", "graphics_type")
 
 EVENTS = {
     # --- Sign-in -----------------------------------------------------------
@@ -156,6 +157,10 @@ EVENTS = {
         "POST": Event("vm.created", "Created VM {vm_name} on machine {machine_name}", "vm", "{machine_name}/{vm_name}", fields=VM_CREATE_FIELDS),
     },
     "vm_detail": Event("vm.viewed", "Viewed VM {vm_name} on machine {machine_name}", *VM),
+    "vm_edit": {
+        "GET": Event("vm.edit_form_viewed", "Opened the configuration form of VM {vm_name} on machine {machine_name}", *VM),
+        "POST": Event("vm.updated", "Changed the configuration of VM {vm_name} on machine {machine_name}", *VM, fields=VM_UPDATE_FIELDS),
+    },
     "vm_start": Event("vm.started", "Started VM {vm_name} on machine {machine_name}", *VM),
     "vm_stop": Event("vm.stopped", "Stopped VM {vm_name} on machine {machine_name}", *VM, fields=("force",)),
     "vm_restart": Event("vm.restarted", "Restarted VM {vm_name} on machine {machine_name}", *VM, fields=("force",)),
@@ -304,6 +309,7 @@ API_EVENTS = {
     },
     "api_vm": {
         "GET": EVENTS["vm_detail"],
+        "PATCH": EVENTS["vm_edit"]["POST"],
         "DELETE": EVENTS["vm_delete"],
     },
     "api_vm_start": EVENTS["vm_start"],

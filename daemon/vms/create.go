@@ -28,12 +28,9 @@ func CreateVM(config *server.VMConfig) (int, error) {
 	}
 
 	// validate that the ISO exists before doing any other work
-	isoPath, err := vmspec.ResolveInDir(filepath.Join(dataDir, "boot_files"), config.BootFile)
+	isoPath, err := bootFilePath(config.BootFile)
 	if err != nil {
 		return 0, fmt.Errorf("invalid VM config: %w", err)
-	}
-	if _, err := os.Stat(isoPath); err != nil {
-		return 0, fmt.Errorf("iso not found at %s", isoPath)
 	}
 
 	return createVM(config, isoPath, "", nil, func(diskPath string) error {
@@ -162,6 +159,18 @@ func createDisk(path string, sizeGiB uint) error {
 	return nil
 }
 
+// bootFilePath is where the boot file with this name is, if there is one.
+func bootFilePath(name string) (string, error) {
+	path, err := vmspec.ResolveInDir(filepath.Join(dataDir, "boot_files"), name)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("iso not found at %s", path)
+	}
+	return path, nil
+}
+
 func validateConfig(config *server.VMConfig) error {
 	if err := vmspec.ValidateFileName(config.BootFile); err != nil {
 		return fmt.Errorf("invalid VM boot file: %w", err)
@@ -173,16 +182,34 @@ func validateSize(config *server.VMConfig) error {
 	if err := vmspec.ValidateVMName(config.Name); err != nil {
 		return err
 	}
-	if config.VCPUs < 1 || config.VCPUs > MAX_VCPU {
-		return fmt.Errorf("invalid VM vcpus (should be between 1 and %d, inclusive)", MAX_VCPU)
+	if err := validateVCPUs(config.VCPUs); err != nil {
+		return err
 	}
-	if config.MemoryMiB < 128 || config.MemoryMiB > MAX_MEMORY_MiB {
-		return fmt.Errorf("invalid VM memory (should be between 128 MiB and %d MiB)", MAX_MEMORY_MiB)
+	if err := validateMemory(config.MemoryMiB); err != nil {
+		return err
 	}
 	if _, err := vmspec.ValidateGraphicsType(config.GraphicsType); err != nil {
 		return err
 	}
-	if config.DiskGiB < 1 || config.DiskGiB > MAX_DISK_GiB {
+	return validateDisk(config.DiskGiB)
+}
+
+func validateVCPUs(vcpus uint) error {
+	if vcpus < 1 || vcpus > MAX_VCPU {
+		return fmt.Errorf("invalid VM vcpus (should be between 1 and %d, inclusive)", MAX_VCPU)
+	}
+	return nil
+}
+
+func validateMemory(memoryMiB uint) error {
+	if memoryMiB < 128 || memoryMiB > MAX_MEMORY_MiB {
+		return fmt.Errorf("invalid VM memory (should be between 128 MiB and %d MiB)", MAX_MEMORY_MiB)
+	}
+	return nil
+}
+
+func validateDisk(diskGiB uint) error {
+	if diskGiB < 1 || diskGiB > MAX_DISK_GiB {
 		return fmt.Errorf("invalid VM disk size (should be between 1 GiB and %d GiB)", MAX_DISK_GiB)
 	}
 	return nil

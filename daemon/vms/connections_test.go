@@ -1,6 +1,7 @@
 package vms
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -46,7 +47,7 @@ func TestConnectionsClose(t *testing.T) {
 	previous := dataDir
 	dataDir = dir
 	t.Cleanup(func() { dataDir = previous })
-	for _, path := range []string{"boot_files/empty.iso", "drivers/virtio-win.iso"} {
+	for _, path := range []string{"boot_files/empty.iso", "boot_files/other.iso", "drivers/virtio-win.iso"} {
 		path = filepath.Join(dir, path)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
@@ -77,7 +78,6 @@ func TestConnectionsClose(t *testing.T) {
 		{"list", func() error { _, err := ListVMs(); return err }},
 		{"get", func() error { _, err := GetVM(name); return err }},
 		{"status", func() error { _, err := GetVMStatus(name); return err }},
-		{"update", func() error { return UpdateVM(name, 0, config.MemoryMiB, 0) }},
 		{"browser display", func() error {
 			conn, err := DialBrowserDisplay(name)
 			if err == nil {
@@ -93,6 +93,21 @@ func TestConnectionsClose(t *testing.T) {
 		{"network address", func() error { _, err := DefaultNetworkAddress(); return err }},
 		{"restart", func() error { return RestartVM(name, false) }},
 		{"stop", func() error { return StopVM(name, false) }},
+		{"update", func() error {
+			change := server.UpdateVMReq{Name: name, MemoryMiB: 300, DiskGiB: 2, BootFile: "other.iso", GraphicsType: "spice"}
+			if err := UpdateVM(change); err != nil {
+				return err
+			}
+			vm, err := GetVM(name)
+			if err != nil {
+				return err
+			}
+			want := server.VMConfig{Name: name, VCPUs: 1, MemoryMiB: 300, DiskGiB: 2, BootFile: "other.iso", GraphicsType: "spice"}
+			if vm.Config != want {
+				return fmt.Errorf("config = %+v, want %+v", vm.Config, want)
+			}
+			return nil
+		}},
 		{"start", func() error { return StartVM(name) }},
 		{"delete", func() error {
 			err := DeleteVM(name)

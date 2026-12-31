@@ -40,13 +40,21 @@ def proxy_websocket_url(session):
     return f"{base}/?token={session.claim_token}"
 
 
+def _daemon_error(response):
+    """The daemon's own words for what went wrong."""
+    try:
+        return response.json()["error"]
+    except (ValueError, KeyError, TypeError):
+        return response.text
+
+
 def _daemon_json(machine, method, path, *, error_prefix, timeout=settings.DEFAULT_TIMEOUT, **kwargs):
     try:
         response = daemon_request(machine, method, path, timeout=timeout, **kwargs)
     except Exception as error:
         raise OperationError(f"{error_prefix}: {error}", status=503)
     if response.status_code != 200:
-        raise OperationError(f"{error_prefix}: {response.text}", status=response.status_code if response.status_code >= 400 else 502)
+        raise OperationError(f"{error_prefix}: {_daemon_error(response)}", status=response.status_code if response.status_code >= 400 else 502)
     try:
         return response.json()
     except ValueError:
@@ -117,6 +125,47 @@ def create_vm_on_machine(machine, *, name, vcpus, memory_mb, boot_file, disk_gb,
         },
     )
     return name
+
+
+def _whole_number(value, field):
+    try:
+        number = int(value)
+        if number != float(value) or number < 1:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise OperationError(f"{field} must be a whole number of at least 1.")
+    return number
+
+
+def update_vm(machine, vm_name, *, vcpus=None, memory_mib=None, disk_gib=None, boot_file=None, graphics_type=None):
+    """Change a stopped VM's configuration. What is None stays as it is."""
+    changes = {
+        field: _whole_number(value, field)
+        for field, value in (("vcpus", vcpus), ("memory_mib", memory_mib), ("disk_gib", disk_gib))
+        if value is not None
+    }
+    if graphics_type:
+        if graphics_type not in {"vnc", "spice"}:
+            raise OperationError("graphics_type must be vnc or spice.")
+        changes["graphics_type"] = graphics_type
+    if boot_file:
+        changes["boot_file"] = boot_file
+    if not changes:
+        raise OperationError("Nothing to change.")
+
+    vm = get_vm(machine, vm_name)
+    if vm.get("status") != "stopped":
+        raise OperationError("Stop the VM to change its configuration.", status=409)
+    current = vm["config"]
+    if changes.get("disk_gib", current["disk_gib"]) < current["disk_gib"]:
+        raise OperationError(f"The disk can't be made smaller than it is ({current['disk_gib']} GiB).")
+    # Daemons from before VMs could be edited ignore fields they don't know, but fail
+    # when they get a CPU count for a stopped VM. So send everything, not only what changes.
+    config = {field: current[field] for field in ("vcpus", "memory_mib", "disk_gib", "boot_file", "graphics_type")}
+    _daemon_json(
+        machine, "PATCH", "/api/vms/update", timeout=None, error_prefix="Failed to update VM",
+        json={"name": vm_name, **config, **changes},
+    )
 
 
 def vm_power_action(machine, vm_name, action, force=False):
@@ -273,6 +322,47 @@ def vm_detail(request, machine_name, vm_name):
         'error': request.GET.get('error', ''),
         'proxy_enabled': proxy_enabled,
     })
+
+
+@login_required
+def vm_edit(request, machine_name, vm_name):
+    error = None
+    try:
+        machine = get_machine(machine_name)
+        if request.method == 'POST':
+            values = {
+                field: request.POST.get(field, '')
+                for field in ('vcpus', 'memory_mib', 'disk_gib', 'boot_file', 'graphics_type')
+            }
+            try:
+                update_vm(machine, vm_name, **values)
+                return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
+            except OperationError as failure:
+                error = failure
+                audit.annotate(request, error=error.message)
+        vm = get_vm(machine, vm_name)
+        if vm.get('status') != 'stopped' and error is None:
+            return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
+        options = vm_create_options(machine)
+    except OperationError as failure:
+        return _error_response(request, failure)
+
+    config = vm['config']
+    # What the VM has now can always be kept, such as a launched VM's own boot image.
+    boot_files = options['boot_files']
+    if config['boot_file'] not in boot_files:
+        boot_files = [config['boot_file'], *boot_files]
+    return render(request, 'edit_vm.html', {
+        'machine': machine,
+        'vm': vm,
+        'vm_name': vm_name,
+        'values': values if error else config,
+        'error': error.message if error else '',
+        'boot_files': boot_files,
+        'max_cpus': max(options['max_cpus'], config['vcpus']),
+        'max_memory_mib': max(options['max_memory_mb'], config['memory_mib']),
+        'max_disk_gib': max(options['max_disk_gb'], config['disk_gib']),
+    }, status=error.status if error else 200)
 
 
 def _power_view(action):

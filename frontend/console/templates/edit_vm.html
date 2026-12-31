@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Edit {{ vm_name }} · {{ machine.name }}</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap page-wrap-narrow">
+      <a class="back-link" href="{% url 'vm_detail' machine.name vm_name %}">← {{ vm_name }}</a>
+      <header class="page-heading"><div><h1>Edit configuration</h1><p>{{ vm_name }} on {{ machine.name }}</p></div></header>
+      {% if error %}<div class="error-flash" role="alert">{{ error }}</div>{% endif %}
+      <form class="form-card" method="POST" action="{% url 'vm_edit' machine.name vm_name %}">
+        {% csrf_token %}
+        <label class="form-group" for="vm_cpus">vCPUs
+          <input type="number" id="vm_cpus" name="vcpus" min="1" max="{{ max_cpus }}" step="1" value="{{ values.vcpus }}" required />
+          <small>Up to {{ max_cpus }}</small>
+        </label>
+        <label class="form-group" for="vm_memory">Memory (MiB)
+          <input type="number" id="vm_memory" name="memory_mib" min="128" max="{{ max_memory_mib }}" step="1" value="{{ values.memory_mib }}" required />
+          <small>Up to {{ max_memory_mib }} MiB</small>
+        </label>
+        <label class="form-group" for="vm_disk">Disk (GiB)
+          <input type="number" id="vm_disk" name="disk_gib" min="{{ vm.config.disk_gib }}" max="{{ max_disk_gib }}" step="1" value="{{ values.disk_gib }}" required />
+          <small>Disks can only grow, and this can't be undone. You may have to extend the partition inside the VM to use the new space.</small>
+        </label>
+        <label class="form-group" for="vm_graphics">Graphics
+          <select id="vm_graphics" name="graphics_type">
+            {% if not vm.config.graphics_type %}<option value="">None</option>{% endif %}
+            <option value="vnc"{% if values.graphics_type == 'vnc' %} selected{% endif %}>VNC</option>
+            <option value="spice"{% if values.graphics_type == 'spice' %} selected{% endif %}>SPICE</option>
+          </select>
+        </label>
+        <label class="form-group" for="vm_image">Boot image
+          <select id="vm_image" name="boot_file" required>
+            {% for image in boot_files %}<option value="{{ image }}"{% if image == values.boot_file %} selected{% endif %}>{{ image }}</option>{% endfor %}
+          </select>
+          {% if vm.launched %}<small>This VM was quick launched. If you change its boot image, you can't choose the original one again.</small>{% endif %}
+        </label>
+        <div class="form-actions">
+          <button type="submit">Save changes</button>
+          <a class="button button-secondary" href="{% url 'vm_detail' machine.name vm_name %}">Cancel</a>
+        </div>
+      </form>
+    </main>
+    {% include "_console_footer.html" %}
+  </body>
+</html>

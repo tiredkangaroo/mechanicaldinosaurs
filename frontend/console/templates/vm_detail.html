@@ -149,7 +149,10 @@
 
       <div class="page-grid">
         <section class="panel">
-          <h2>{% if vm.status == 'running' %}Usage{% else %}Configuration{% endif %}</h2>
+          <div class="page-section-heading">
+            <h2>{% if vm.status == 'running' %}Usage{% else %}Configuration{% endif %}</h2>
+            {% if vm.status == 'stopped' %}<a class="button button-secondary" href="{% url 'vm_edit' machine.name vm.config.name %}">Edit</a>{% endif %}
+          </div>
           <dl class="detail-list">
             <dt>vCPUs</dt><dd>{{ vm.config.vcpus }}</dd>
             {% if vm.status == 'running' %}
