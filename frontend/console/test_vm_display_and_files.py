@@ -116,6 +116,83 @@ class VMDisplayTests(APITestCase):
             self.assertEqual(self.call("DELETE", closing, key).status_code, 204)
 
 
+class VMEditTests(APITestCase):
+    def setUp(self):
+        super().setUp()
+        Machine.objects.create(name="box", hostport="10.0.0.2:6337", secret_key="daemon-secret")
+        self.url = reverse("vm_edit", kwargs=VM)
+        self.config = {
+            "name": "vm1", "vcpus": 2, "memory_mib": 977, "disk_gib": 9, "boot_file": "seed.iso", "graphics_type": "vnc",
+        }
+        self.vm = {"config": self.config, "status": "stopped"}
+        self.update_response = FakeResponse(data=None)
+        self.sent = []
+        patcher = patch("console.vm_views.daemon_request", side_effect=self.daemon)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def daemon(self, machine, method, path, **kwargs):
+        if path == "/api/vms/update":
+            self.sent.append((method, kwargs["json"]))
+            return self.update_response
+        return FakeResponse(data={
+            "/api/vms/get": self.vm,
+            "/api/vms/boot-files": ["debian.iso"],
+            "/api/info": {"memory": 8 << 30, "cpu_num": 4, "storage_capacity": 100 << 30},
+        }[path])
+
+    def form(self, **changes):
+        return {**{k: v for k, v in self.config.items() if k != "name"}, **changes}
+
+    def test_only_a_stopped_vm_has_an_edit_button_and_form(self):
+        self.client.force_login(self.user)
+        page = reverse("vm_detail", kwargs=VM)
+        self.assertContains(self.client.get(page), self.url)
+        form = self.client.get(self.url)
+        self.assertContains(form, 'value="977"')
+        self.assertContains(form, '<option value="seed.iso" selected>')
+        self.assertContains(form, '<option value="debian.iso">')
+        for status in ("running", "paused"):
+            self.vm["status"] = status
+            self.assertNotContains(self.client.get(page), self.url)
+            self.assertRedirects(self.client.get(self.url), page)
+            self.assertEqual(self.client.post(self.url, self.form(vcpus=3)).status_code, 409)
+        self.assertEqual(self.sent, [])
+
+    def test_saves_the_form(self):
+        self.assertEqual(self.client.post(self.url, self.form()).status_code, 302)
+        self.assertEqual(self.sent, [])  # not signed in
+        self.client.force_login(self.user)
+        response = self.client.post(self.url, self.form(vcpus=3, disk_gib=20, boot_file="debian.iso"))
+        self.assertRedirects(response, reverse("vm_detail", kwargs=VM))
+        self.assertEqual(self.sent, [("PATCH", {**self.config, "vcpus": 3, "disk_gib": 20, "boot_file": "debian.iso"})])
+        self.assertTrue(AuditLog.objects.filter(action="vm.updated").exists())
+
+    def test_shows_what_is_wrong_and_keeps_what_was_entered(self):
+        self.client.force_login(self.user)
+        for changes, words in (
+            ({"disk_gib": 8}, "smaller"), ({"vcpus": "1.5"}, "whole number"), ({"memory_mib": ""}, "whole number"),
+            ({"graphics_type": "x"}, "vnc or spice"),
+        ):
+            response = self.client.post(self.url, self.form(**changes))
+            self.assertContains(response, words, status_code=400)
+        self.assertEqual(self.sent, [])
+        self.update_response = FakeResponse(400, {"error": "too many vcpus"})
+        response = self.client.post(self.url, self.form(vcpus=64))
+        self.assertContains(response, "Failed to update VM: too many vcpus", status_code=400)
+        self.assertContains(response, 'value="64"', status_code=400)
+
+    def test_api_changes_only_what_it_is_given(self):
+        url = reverse("api_vm", kwargs=VM)
+        self.assertEqual(self.call("PATCH", url, _make_key(self.user, ["vms:read"]), {"vcpus": 3}).status_code, 403)
+        key = _make_key(self.user, ["vms:write"])
+        self.assertEqual(self.call("PATCH", url, key, {}).status_code, 400)
+        self.assertEqual(self.call("PATCH", url, key, {"name": "other"}).status_code, 400)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.call("PATCH", url, key, {"memory_mib": 2048}).json()["vm"], self.vm)
+        self.assertEqual(self.sent, [("PATCH", {**self.config, "memory_mib": 2048})])
+
+
 @patch("console.shared_folder_views.daemon_request")
 class SharedFolderTests(APITestCase):
     def setUp(self):

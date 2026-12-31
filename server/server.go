@@ -393,11 +393,14 @@ var CancelVMLaunchRequest = StaticRequestInfo[VMTargetReq, struct{}]{
 
 const SharedFolderContentPath = "/api/vms/shared-folder/content"
 
+// UpdateVMReq changes the configuration of a stopped VM. Fields that are left out stay as they are.
 type UpdateVMReq struct {
-	Name       string `json:"name"`
-	VCPUs      uint   `json:"vcpus,omitempty"`
-	MemoryMiB  uint   `json:"memoryMiB,omitempty"`
-	StorageGiB uint64 `json:"storageGiB,omitempty"`
+	Name         string `json:"name"`
+	VCPUs        uint   `json:"vcpus,omitempty"`
+	MemoryMiB    uint   `json:"memory_mib,omitempty"`
+	DiskGiB      uint   `json:"disk_gib,omitempty"` // disks can only grow
+	BootFile     string `json:"boot_file,omitempty"`
+	GraphicsType string `json:"graphics_type,omitempty"`
 }
 
 var UpdateVMRequest = StaticRequestInfo[UpdateVMReq, struct{}]{

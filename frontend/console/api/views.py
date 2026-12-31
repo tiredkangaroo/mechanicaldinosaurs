@@ -72,6 +72,7 @@ from ..vm_views import (
     proxy_websocket_url,
     start_iso_download,
     vm_create_options,
+    update_vm,
     vm_power_action,
     vm_session_urls,
     vm_sessions,
@@ -246,6 +247,14 @@ def vm_get(request, machine_name, vm_name):
         "vm": get_vm(machine, vm_name),
         "sessions": _vm_sessions(machine, vm_name),
     })
+
+
+def vm_update(request, machine_name, vm_name):
+    fields = ("vcpus", "memory_mib", "disk_gib", "boot_file", "graphics_type")
+    data = body_fields(request.api_data, fields)
+    machine = get_machine(machine_name)
+    update_vm(machine, vm_name, **data)
+    return respond({"vm": get_vm(machine, vm_name)})
 
 
 def vm_delete(request, machine_name, vm_name):
@@ -707,7 +716,7 @@ api_machine_shell_sessions = endpoint(GET=("shell", shell_sessions_list), POST=(
 api_machine_shell_session = endpoint(DELETE=("shell", shell_session_close))
 api_vm_options = endpoint(GET=(V_R, vm_options))
 api_vms = endpoint(GET=(V_R, vms_list), POST=(V_W, vms_create))
-api_vm = endpoint(GET=(V_R, vm_get), DELETE=(V_W, vm_delete))
+api_vm = endpoint(GET=(V_R, vm_get), PATCH=(V_W, vm_update), DELETE=(V_W, vm_delete))
 api_vm_start = endpoint(POST=(V_W, _vm_power("start")))
 api_vm_stop = endpoint(POST=(V_W, _vm_power("stop")))
 api_vm_restart = endpoint(POST=(V_W, _vm_power("restart")))

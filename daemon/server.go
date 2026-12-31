@@ -196,7 +196,7 @@ func registerVMRoutes(api *echo.Group) {
 	})
 
 	server.Handle(vmRouter, server.UpdateVMRequest, func(c echo.Context, req server.UpdateVMReq) (*struct{}, error) {
-		if err := vms.UpdateVM(req.Name, req.VCPUs, req.MemoryMiB, req.StorageGiB); err != nil {
+		if err := vms.UpdateVM(req); err != nil {
 			return nil, err
 		}
 		return nil, nil

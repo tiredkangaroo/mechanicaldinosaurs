@@ -75,6 +75,7 @@ urlpatterns = [
 
     path("machine/<str:machine_name>/vms/create", vm_views.create_vm, name="create_vm"),
     path("machine/<str:machine_name>/vms/<str:vm_name>", vm_views.vm_detail, name="vm_detail"),
+    path("machine/<str:machine_name>/vms/<str:vm_name>/edit", vm_views.vm_edit, name="vm_edit"),
     path("machine/<str:machine_name>/vms/<str:vm_name>/start", vm_views.vm_start, name="vm_start"),
     path("machine/<str:machine_name>/vms/<str:vm_name>/stop", vm_views.vm_stop, name="vm_stop"),
     path("machine/<str:machine_name>/vms/<str:vm_name>/restart", vm_views.vm_restart, name="vm_restart"),

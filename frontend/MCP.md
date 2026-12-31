@@ -87,6 +87,7 @@ call fails, the result has `isError: true` and the text says why, for example
 | `list_vms` | GET `/machines/{machine}/vms/` | `vms:read` |
 | `get_vm` | GET `/machines/{machine}/vms/{vm}/` | `vms:read` |
 | `create_vm` | POST `/machines/{machine}/vms/` | `vms:write` |
+| `update_vm` | PATCH `/machines/{machine}/vms/{vm}/` | `vms:write` |
 | `delete_vm` | DELETE `/machines/{machine}/vms/{vm}/` | `vms:write` |
 | `start_vm` | POST `/machines/{machine}/vms/{vm}/start/` | `vms:write` |
 | `stop_vm` | POST `/machines/{machine}/vms/{vm}/stop/` | `vms:write` |

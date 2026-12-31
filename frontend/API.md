@@ -48,7 +48,7 @@ needs; when two are listed, either is enough.
 | `machines:read` | List and view machines |
 | `machines:write` | Add and delete machines, link and unlink Cloudflare tunnels |
 | `vms:read` | List and view VMs, VM sessions and VM creation options; list and download shared files |
-| `vms:write` | Create, launch, start, stop, restart and delete VMs; open and close VM sessions; set up shared folders and change their files; download ISOs |
+| `vms:write` | Create, launch, edit, start, stop, restart and delete VMs; open and close VM sessions; set up shared folders and change their files; download ISOs |
 | `shell` | Open, list and close machine shell sessions |
 | `deployments:read` | List and view deployments, resource metrics and pod logs |
 | `deployments:write` | Create, update, start, stop, restart and delete deployments |
@@ -309,6 +309,22 @@ Waits for the daemon to create the VM, then returns `201 {"machine": "…", "nam
 ### `GET /machines/{machine}/vms/{vm}/` — `vms:read`
 
 `{"vm": {…daemon VM details…}, "sessions": [ {…session…} ]}`
+
+### `PATCH /machines/{machine}/vms/{vm}/` — `vms:write`
+
+Changes the configuration of a stopped VM (`409` if it isn't stopped). Fields that
+are left out stay as they are.
+
+| Field | Type | |
+| --- | --- | --- |
+| `vcpus` | integer | ≥ 1 |
+| `memory_mib` | integer | ≥ 128 (MiB, as in the VM's `config`) |
+| `disk_gib` | integer | GiB. Disks can only grow, and the VM may have to extend its partition |
+| `boot_file` | string | One of `vm-options.boot_files` |
+| `graphics_type` | string | `vnc` or `spice` |
+
+Returns `{"vm": {…daemon VM details…}}`. The machine's daemon has to support it too;
+older ones answer with an error.
 
 ### `DELETE /machines/{machine}/vms/{vm}/` — `vms:write`
 
@@ -947,7 +963,7 @@ The full list is in `console/audit_events.py`.
 | PUT | `/machines/{m}/vms/{vm}/launch/content/` | `vms:write` |
 | GET | `/machines/{m}/vm-options/` | `vms:read` |
 | GET, POST | `/machines/{m}/vms/` | `vms:read`, `vms:write` |
-| GET, DELETE | `/machines/{m}/vms/{vm}/` | `vms:read`, `vms:write` |
+| GET, PATCH, DELETE | `/machines/{m}/vms/{vm}/` | `vms:read`, `vms:write` |
 | POST | `/machines/{m}/vms/{vm}/start/`, `stop/`, `restart/` | `vms:write` |
 | GET, POST | `/machines/{m}/vms/{vm}/sessions/` | `vms:read`, `vms:write` |
 | DELETE | `/machines/{m}/vms/{vm}/sessions/{session_id}/` | `vms:write` |
