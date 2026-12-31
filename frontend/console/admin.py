@@ -16,9 +16,9 @@ admin.site.register(Deployment)
 class AuditLogAdmin(admin.ModelAdmin):
     """The audit log is append-only: nobody can add, edit or delete entries."""
 
-    list_display = ("timestamp", "actor", "source", "description", "outcome", "ipaddr")
+    list_display = ("timestamp", "actor", "api_key_name", "source", "description", "outcome", "ipaddr")
     list_filter = ("source", "outcome", "target_type")
-    search_fields = ("action", "description", "actor", "target_id")
+    search_fields = ("action", "description", "actor", "api_key_name", "target_id")
     readonly_fields = ("timestamp",)
 
     def has_add_permission(self, request):
@@ -93,8 +93,8 @@ class OAuthClientAdmin(_ReadOnlyDeletableAdmin):
 @admin.register(OAuthConnection)
 class OAuthConnectionAdmin(_ReadOnlyDeletableAdmin):
     """People's OAuth connections to apps. Deleting one disconnects it and
-    removes its tokens; audit entries it made keep their user but lose the
-    link to the connection. "Disconnect" keeps the record instead."""
+    removes its tokens and the API keys it created; audit entries it made keep
+    their user and its name. "Disconnect" keeps the record instead."""
 
     list_display = ("name", "user", "permission_list", "created_at", "last_used_at", "revoked_at")
     list_filter = (("revoked_at", admin.EmptyFieldListFilter),)

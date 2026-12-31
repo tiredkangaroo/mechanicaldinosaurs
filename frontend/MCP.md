@@ -54,20 +54,19 @@ Give the key only the permissions the assistant should have: a read-only key
 ## Tools
 
 `tools/list` only shows the tools the key's (or connection's) permissions allow, so a read-only
-key sees no tools that change anything. The audit log tools are listed only
-for a superuser's key with `audit_log:read`. Tools carry the standard
+key sees no tools that change anything. Tools carry the standard
 `readOnlyHint` / `destructiveHint` annotations, so clients can ask before
 running ones that delete or stop things.
 
 Arguments are the endpoint's path parameters (`machine`, `vm`, `namespace`,
 `deployment`, `pod`, `automation_id`, `session_id`, `tunnel_id`, `key_id`,
-`entry_id`) plus its query parameters (GET) or JSON body fields (everything
+`entry_id`, `user_id`) plus its query parameters (GET) or JSON body fields (everything
 else), described in [API.md](API.md). Each tool's input schema lists them.
 
 A tool returns the endpoint's JSON as text and as `structuredContent` (pod logs
 come back as plain text, and an empty `204` as `{"ok": true}`). If the API
 call fails, the result has `isError: true` and the text says why, for example
-`Error (403): This API key lacks the required permission: deployments:write.`
+`Error (403): This API key lacks the required permission: deployments:update.`
 
 | Tool | API endpoint | Permission |
 | --- | --- | --- |
@@ -75,80 +74,93 @@ call fails, the result has `isError: true` and the text says why, for example
 | `list_machines` | GET `/machines/` | `machines:read` |
 | `get_machine` | GET `/machines/{machine}/` | `machines:read` |
 | `get_machine_metrics_history` | GET `/machines/{machine}/metrics/history/` | `machines:read` |
-| `add_machine` | POST `/machines/` | `machines:write` |
-| `remove_machine` | DELETE `/machines/{machine}/` | `machines:write` |
-| `link_machine_tunnel` | POST `/machines/{machine}/tunnels/` | `machines:write` |
-| `unlink_machine_tunnel` | DELETE `/machines/{machine}/tunnels/{tunnel_id}/` | `machines:write` |
-| `download_iso` | POST `/machines/{machine}/isos/` | `vms:write` |
-| `list_shell_sessions` | GET `/machines/{machine}/shell-sessions/` | `shell` |
-| `create_shell_session` | POST `/machines/{machine}/shell-sessions/` | `shell` |
-| `close_shell_session` | DELETE `/machines/{machine}/shell-sessions/{session_id}/` | `shell` |
-| `get_vm_options` | GET `/machines/{machine}/vm-options/` | `vms:read` |
+| `add_machine` | POST `/machines/` | `machines:create` |
+| `remove_machine` | DELETE `/machines/{machine}/` | `machines:delete` |
+| `link_machine_tunnel` | POST `/machines/{machine}/tunnels/` | `networks:update` |
+| `unlink_machine_tunnel` | DELETE `/machines/{machine}/tunnels/{tunnel_id}/` | `networks:update` |
+| `download_iso` | POST `/machines/{machine}/isos/` | `vms:create` |
+| `list_shell_sessions` | GET `/machines/{machine}/shell-sessions/` | `machines:update` |
+| `create_shell_session` | POST `/machines/{machine}/shell-sessions/` | `machines:update` |
+| `close_shell_session` | DELETE `/machines/{machine}/shell-sessions/{session_id}/` | `machines:update` |
+| `get_vm_options` | GET `/machines/{machine}/vm-options/` | `vms:read` or `vms:create` |
 | `list_vms` | GET `/machines/{machine}/vms/` | `vms:read` |
 | `get_vm` | GET `/machines/{machine}/vms/{vm}/` | `vms:read` |
-| `create_vm` | POST `/machines/{machine}/vms/` | `vms:write` |
-| `update_vm` | PATCH `/machines/{machine}/vms/{vm}/` | `vms:write` |
-| `delete_vm` | DELETE `/machines/{machine}/vms/{vm}/` | `vms:write` |
-| `start_vm` | POST `/machines/{machine}/vms/{vm}/start/` | `vms:write` |
-| `stop_vm` | POST `/machines/{machine}/vms/{vm}/stop/` | `vms:write` |
-| `restart_vm` | POST `/machines/{machine}/vms/{vm}/restart/` | `vms:write` |
+| `create_vm` | POST `/machines/{machine}/vms/` | `vms:create` |
+| `update_vm` | PATCH `/machines/{machine}/vms/{vm}/` | `vms:update` |
+| `delete_vm` | DELETE `/machines/{machine}/vms/{vm}/` | `vms:delete` |
+| `start_vm` | POST `/machines/{machine}/vms/{vm}/start/` | `vms:update` |
+| `stop_vm` | POST `/machines/{machine}/vms/{vm}/stop/` | `vms:update` |
+| `restart_vm` | POST `/machines/{machine}/vms/{vm}/restart/` | `vms:update` |
 | `list_vm_sessions` | GET `/machines/{machine}/vms/{vm}/sessions/` | `vms:read` |
-| `create_vm_session` | POST `/machines/{machine}/vms/{vm}/sessions/` | `vms:write` |
-| `close_vm_session` | DELETE `/machines/{machine}/vms/{vm}/sessions/{session_id}/` | `vms:write` |
-| `get_launch_options` | GET `/launch-options/` | `vms:read` |
-| `launch_vm` | POST `/launches/` | `vms:write` |
-| `get_vm_launch` | GET `/machines/{machine}/vms/{vm}/launch/` | `vms:read` |
-| `cancel_vm_launch` | DELETE `/machines/{machine}/vms/{vm}/launch/` | `vms:write` |
+| `create_vm_session` | POST `/machines/{machine}/vms/{vm}/sessions/` | `vms:update` |
+| `close_vm_session` | DELETE `/machines/{machine}/vms/{vm}/sessions/{session_id}/` | `vms:update` |
+| `get_launch_options` | GET `/launch-options/` | `vms:read` or `vms:create` |
+| `launch_vm` | POST `/launches/` | `vms:create` |
+| `get_vm_launch` | GET `/machines/{machine}/vms/{vm}/launch/` | `vms:read` or `vms:create` |
+| `cancel_vm_launch` | DELETE `/machines/{machine}/vms/{vm}/launch/` | `vms:create` |
 | `get_vm_shared_folder` | GET `/machines/{machine}/vms/{vm}/shared-folder/` | `vms:read` |
-| `set_vm_shared_folder` | PUT `/machines/{machine}/vms/{vm}/shared-folder/` | `vms:write` |
-| `delete_vm_shared_folder` | DELETE `/machines/{machine}/vms/{vm}/shared-folder/` | `vms:write` |
+| `set_vm_shared_folder` | PUT `/machines/{machine}/vms/{vm}/shared-folder/` | `vms:update` |
+| `delete_vm_shared_folder` | DELETE `/machines/{machine}/vms/{vm}/shared-folder/` | `vms:update` |
 | `list_vm_shared_files` | GET `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:read` |
 | `read_vm_shared_file` | GET `/machines/{machine}/vms/{vm}/shared-folder/content/` | `vms:read` |
-| `create_vm_shared_file` | POST `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:write` |
-| `move_vm_shared_file` | PATCH `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:write` |
-| `delete_vm_shared_file` | DELETE `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:write` |
+| `create_vm_shared_file` | POST `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:update` |
+| `move_vm_shared_file` | PATCH `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:update` |
+| `delete_vm_shared_file` | DELETE `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:update` |
 | `list_deployments` | GET `/deployments/` | `deployments:read` |
 | `get_deployment` | GET `/deployments/{namespace}/{deployment}/` | `deployments:read` |
-| `inspect_image` | GET `/images/inspect/` | `deployments:read` |
-| `create_deployment` | POST `/deployments/` | `deployments:write` |
-| `update_deployment` | PATCH `/deployments/{namespace}/{deployment}/` | `deployments:write` |
-| `delete_deployment` | DELETE `/deployments/{namespace}/{deployment}/` | `deployments:write` |
-| `start_deployment` | POST `/deployments/{namespace}/{deployment}/start/` | `deployments:write` |
-| `stop_deployment` | POST `/deployments/{namespace}/{deployment}/stop/` | `deployments:write` |
-| `restart_deployment` | POST `/deployments/{namespace}/{deployment}/restart/` | `deployments:write` or `restart_deployment` |
+| `inspect_image` | GET `/images/inspect/` | `deployments:read` or `deployments:create` |
+| `create_deployment` | POST `/deployments/` | `deployments:create` |
+| `update_deployment` | PATCH `/deployments/{namespace}/{deployment}/` | `deployments:update` |
+| `delete_deployment` | DELETE `/deployments/{namespace}/{deployment}/` | `deployments:delete` |
+| `start_deployment` | POST `/deployments/{namespace}/{deployment}/start/` | `deployments:update` |
+| `stop_deployment` | POST `/deployments/{namespace}/{deployment}/stop/` | `deployments:update` |
+| `restart_deployment` | POST `/deployments/{namespace}/{deployment}/restart/` | `deployments:update` |
 | `get_deployment_metrics` | GET `/deployments/{namespace}/{deployment}/metrics/` | `deployments:read` |
 | `get_deployment_metrics_history` | GET `/deployments/{namespace}/{deployment}/metrics/history/` | `deployments:read` |
 | `get_pod_logs` | GET `/pods/{namespace}/{pod}/logs/` | `deployments:read` |
-| `list_deployment_public_routes` | GET `/deployments/{namespace}/{deployment}/public-routes/` | `deployments:read` or `network:read` |
-| `get_deployment_public_route_options` | GET `/deployments/{namespace}/{deployment}/public-route-options/` | `deployments:read` or `network:read` |
-| `add_deployment_public_route` | POST `/deployments/{namespace}/{deployment}/public-routes/` | `network:write` |
-| `remove_deployment_public_route` | DELETE `/deployments/{namespace}/{deployment}/public-routes/` | `network:write` |
-| `get_network` | GET `/network/` | `network:read` |
-| `get_network_public_route_options` | GET `/network/public-route-options/` | `network:read` |
-| `add_network_public_route` | POST `/network/public-routes/` | `network:write` |
-| `remove_network_public_route` | DELETE `/network/public-routes/` | `network:write` |
+| `list_deployment_public_routes` | GET `/deployments/{namespace}/{deployment}/public-routes/` | `deployments:read` or `networks:read` |
+| `get_deployment_public_route_options` | GET `/deployments/{namespace}/{deployment}/public-route-options/` | `networks:read` or `networks:create` |
+| `add_deployment_public_route` | POST `/deployments/{namespace}/{deployment}/public-routes/` | `networks:create` |
+| `remove_deployment_public_route` | DELETE `/deployments/{namespace}/{deployment}/public-routes/` | `networks:delete` |
+| `get_network` | GET `/network/` | `networks:read` |
+| `get_network_public_route_options` | GET `/network/public-route-options/` | `networks:read` or `networks:create` |
+| `add_network_public_route` | POST `/network/public-routes/` | `networks:create` |
+| `remove_network_public_route` | DELETE `/network/public-routes/` | `networks:delete` |
 | `list_automations` | GET `/automations/` | `automations:read` |
 | `get_automation` | GET `/automations/{automation_id}/` | `automations:read` |
-| `create_automation` | POST `/automations/` | `automations:write` |
-| `update_automation` | PUT `/automations/{automation_id}/` | `automations:write` |
-| `run_automation` | POST `/automations/{automation_id}/run/` | `automations:write` |
-| `enable_automation` | POST `/automations/{automation_id}/enable/` | `automations:write` |
-| `disable_automation` | POST `/automations/{automation_id}/disable/` | `automations:write` |
-| `clear_automation_error_logs` (clears the run history) | POST `/automations/{automation_id}/clear-error-logs/` | `automations:write` |
-| `delete_automation` | DELETE `/automations/{automation_id}/` | `automations:write` |
-| `get_settings` | GET `/settings/` | `settings:read` |
-| `update_kubernetes_settings` | PUT `/settings/kubernetes/` | `settings:write` |
-| `test_kubernetes_settings` | POST `/settings/kubernetes/test/` | `settings:write` |
-| `update_cloudflare_settings` | PUT `/settings/cloudflare/` | `settings:write` |
-| `test_cloudflare_settings` | POST `/settings/cloudflare/test/` | `settings:write` |
-| `update_email_settings` | PUT `/settings/email/` | `settings:write` |
-| `test_email_settings` | POST `/settings/email/test/` | `settings:write` |
+| `create_automation` | POST `/automations/` | `automations:create` |
+| `update_automation` | PUT `/automations/{automation_id}/` | `automations:update` |
+| `run_automation` | POST `/automations/{automation_id}/run/` | `automations:update` |
+| `enable_automation` | POST `/automations/{automation_id}/enable/` | `automations:update` |
+| `disable_automation` | POST `/automations/{automation_id}/disable/` | `automations:update` |
+| `clear_automation_error_logs` (clears the run history) | POST `/automations/{automation_id}/clear-error-logs/` | `automations:update` |
+| `delete_automation` | DELETE `/automations/{automation_id}/` | `automations:delete` |
+| `list_network_log` | GET `/network-log/` | `network_logs:read` |
+| `get_settings` | GET `/settings/` | `credentials:write` |
+| `update_kubernetes_settings` | PUT `/settings/kubernetes/` | `credentials:write` |
+| `test_kubernetes_settings` | POST `/settings/kubernetes/test/` | `credentials:write` |
+| `update_cloudflare_settings` | PUT `/settings/cloudflare/` | `credentials:write` |
+| `test_cloudflare_settings` | POST `/settings/cloudflare/test/` | `credentials:write` |
+| `update_email_settings` | PUT `/settings/email/` | `credentials:write` |
+| `test_email_settings` | POST `/settings/email/test/` | `credentials:write` |
 | `list_api_keys` | GET `/api-keys/` | `api_keys:read` |
 | `get_api_key` | GET `/api-keys/{key_id}/` | `api_keys:read` |
-| `create_api_key` | POST `/api-keys/` | `api_keys:write` |
-| `revoke_api_key` | DELETE `/api-keys/{key_id}/` | `api_keys:write` |
-| `list_audit_log` | GET `/audit-log/` | `audit_log:read` + superuser |
-| `get_audit_log_entry` | GET `/audit-log/{entry_id}/` | `audit_log:read` + superuser |
+| `create_api_key` | POST `/api-keys/` | `api_keys:create` |
+| `update_api_key` | PATCH `/api-keys/{key_id}/` | `api_keys:update` |
+| `revoke_api_key` | DELETE `/api-keys/{key_id}/` | `api_keys:delete` |
+| `list_apps` | GET `/apps/` | `apps:read` |
+| `get_app` | GET `/apps/{key_id}/` | `apps:read` |
+| `update_app` | PATCH `/apps/{key_id}/` | `apps:update` |
+| `disconnect_app` | DELETE `/apps/{key_id}/` | `apps:delete` |
+| `list_users` | GET `/users/` | `users:read` |
+| `get_user` | GET `/users/{user_id}/` | `users:read` |
+| `create_user` | POST `/users/` | `users:create` |
+| `update_user` | PATCH `/users/{user_id}/` | `users:update` |
+| `deactivate_user` | POST `/users/{user_id}/deactivate/` | `users:deactivate` |
+| `activate_user` | POST `/users/{user_id}/activate/` | `users:deactivate` |
+| `delete_user` | DELETE `/users/{user_id}/` | `users:delete` |
+| `list_audit_log` | GET `/audit-log/` | `audit_log:read` |
+| `get_audit_log_entry` | GET `/audit-log/{entry_id}/` | `audit_log:read` |
 
 The three per-section settings reads (`GET /settings/kubernetes/` and so on)
 have no tool of their own; `get_settings` returns all of them. Pod logs can't
@@ -205,7 +217,8 @@ The console is its own authorization server, following the
   password grants.
 - **Scopes** are the [API key permissions](API.md#permissions). An app's
   `scope` only pre-selects boxes on the consent screen; the person decides.
-  `audit_log:read` can only be granted by a superuser.
+  Nobody can approve what they can't do themselves, and connecting an app
+  takes `apps:create`.
 - **Redirect URIs** must be `https`, or `http` to `localhost`/`127.0.0.1`
   (any port, RFC 8252). An unregistered redirect URI is shown as an error
   page, never redirected to.
@@ -244,8 +257,8 @@ People's connections are under **Console → OAuth connections**:
 Apps and connections can't be added or edited in the admin. Deletions are
 logged as `oauth.app_deleted` and `oauth.connection_deleted`.
 
-Each connection appears in the API's `/api-keys/` listing with
-`"kind": "oauth"`, and in the audit log as that key.
+Each connection appears in the API's `/apps/` listing, and in the audit log
+under the app's name.
 
 ## Protocol details
 

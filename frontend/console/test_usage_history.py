@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .models import APIKey, AuditLog, DeploymentNetworkUsage, DeploymentUsage, Machine, MachineUsage
+from .testing import full_user
 
 DEPLOYMENT = {"namespace": "prod", "deployment_name": "web"}
 
@@ -37,7 +38,7 @@ def machine_row(at, resolution=60, temp=None, samples=2):
 
 class UsageHistoryTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="viewer", password="test-password")
+        self.user = full_user(username="viewer", password="test-password")
         self.client.force_login(self.user)
         self.now = timezone.now()
         self.minute = self.now.replace(second=0, microsecond=0)

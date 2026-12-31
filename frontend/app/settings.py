@@ -96,6 +96,8 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'console.errors.PlainTextErrorPageMiddleware',
     'console.audit.AuditLoggerMiddleware',
+    # last, so that what it refuses is in the audit log too
+    'console.access.AccessMiddleware',
 ]
 
 ROOT_URLCONF = 'app.urls'
@@ -111,6 +113,7 @@ TEMPLATES = [
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
                 'console.version.console_version',
+                'console.access.permissions_context',
             ],
         },
     },

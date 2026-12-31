@@ -154,7 +154,7 @@ def kubernetes_settings(request):
         "linked_apis.html",
         linked_api_context(
             "kubernetes",
-            user=request.user,
+            request,
             api_server=api_server,
             kube_error_message=error_message or "",
             kube_success_message=success_message or "",

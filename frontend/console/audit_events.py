@@ -47,6 +47,7 @@ MACHINE = ("machine", "{machine_name}")
 VM = ("vm", "{machine_name}/{vm_name}")
 SERVICE = ("service", "{machine_name}/{service_name}")
 AUTOMATION = ("automation", "{automation_id}")
+USER = ("user", "{user_id}")
 
 DEPLOY_FIELDS = (
     "name", "namespace", "image", "replicas", "image_pull_policy", "ports",
@@ -104,7 +105,21 @@ EVENTS = {
         "api_key.created", "Created API key {name}", "api_key", "{key_id}",
         fields=("name", "permissions"),
     ),
+    "update_api_key": Event(
+        "api_key.updated", "Changed API key {key_name}", "api_key", "{key_id}", fields=("name", "permissions"),
+    ),
     "revoke_api_key": Event("api_key.revoked", "Revoked API key {key_name}", "api_key", "{key_id}"),
+    "update_app": Event(
+        "oauth.permissions_updated", "Changed what {key_name} can do", "api_key", "{key_id}", fields=("permissions",),
+    ),
+    "disconnect_app": Event("oauth.disconnected", "Disconnected {key_name}", "api_key", "{key_id}"),
+    "users": Event("user.list_viewed", "Viewed users"),
+    # "password" is never recorded, only that the username or permissions were sent
+    "create_user": Event("user.created", "Created user {username}", *USER, fields=("username", "permissions")),
+    "update_user": Event("user.updated", "Changed user {username}", *USER, fields=("username", "permissions")),
+    "deactivate_user": Event("user.deactivated", "Deactivated user {username}", *USER),
+    "activate_user": Event("user.activated", "Reactivated user {username}", *USER),
+    "delete_user": Event("user.deleted", "Deleted user {username}", *USER),
 
     # --- Machines ----------------------------------------------------------
     "machines": Event("machine.list_viewed", "Viewed machines"),
@@ -399,8 +414,24 @@ API_EVENTS = {
     },
     "api_api_key": {
         "GET": Event("api_key.viewed", "Viewed API key {key_name}", "api_key", "{key_id}"),
+        "PATCH": EVENTS["update_api_key"],
         "DELETE": EVENTS["revoke_api_key"],
     },
+    "api_apps": Event("oauth.connections_viewed", "Viewed connected apps"),
+    "api_app": {
+        "GET": Event("oauth.connection_viewed", "Viewed connected app {key_name}", "api_key", "{key_id}"),
+        "PATCH": EVENTS["update_app"],
+        "DELETE": EVENTS["disconnect_app"],
+    },
+    "api_users": {"GET": EVENTS["users"], "POST": EVENTS["create_user"]},
+    "api_user": {
+        "GET": Event("user.viewed", "Viewed user {username}", *USER),
+        "PATCH": EVENTS["update_user"],
+        "DELETE": EVENTS["delete_user"],
+    },
+    "api_user_deactivate": EVENTS["deactivate_user"],
+    "api_user_activate": EVENTS["activate_user"],
+    "api_network_log": EVENTS["network_log"],
     "api_audit_log": Event("audit_log.viewed", "Read the audit log"),
     "api_audit_log_entry": Event("audit_log.entry_viewed", "Read audit log entry {entry_id}", "audit_log", "{entry_id}"),
 }
@@ -410,7 +441,7 @@ EVENTS.update(API_EVENTS)
 EVENTS["mcp"] = Event("mcp.request", "Sent an MCP request")
 
 # OAuth connections to the MCP server (console/oauth.py). The views fill in
-# client_name/client_id/app_name; secrets (codes, tokens, client secrets)
+# client_name/client_id; secrets (codes, tokens, client secrets)
 # are never recorded.
 OAUTH_CLIENT = ("oauth_client", "{client_id}")
 EVENTS.update({
@@ -423,7 +454,6 @@ EVENTS.update({
         "oauth.token_requested", "Requested tokens for {client_name}", "api_key", fields=("grant_type",),
     ),
     "oauth_revoke": Event("oauth.token_revoked", "Revoked a token for {client_name}", "api_key"),
-    "disconnect_app": Event("oauth.disconnected", "Disconnected {app_name}", "api_key", "{key_id}"),
 })
 
 

@@ -17,6 +17,7 @@ from .api.base import APIError, body_fields, respond, ui_endpoint
 from .machine_views import get_machine
 from .models import Machine
 from .ops import OperationError
+from .permissions import request_permissions
 from .shared_folder_views import TRANSFER_TIMEOUT, daemon_call, daemon_json, upload_body, whole_number
 
 FEATURE = "quick launch"
@@ -84,8 +85,7 @@ def _too_old_for_uploads():
 # --- handlers (request.api_data holds the JSON body) -----------------------------------
 
 def _for_caller(request, launch):
-    api_key = getattr(request, "api_key", None)
-    if api_key is not None and "vms:write" not in api_key.permissions:
+    if "vms:update" not in request_permissions(request):
         # The part after the ? is often what gives access to a file.
         launch = {**launch, "files": [{**f, "url": f["url"].partition("?")[0]} for f in launch.get("files") or []]}
     return launch

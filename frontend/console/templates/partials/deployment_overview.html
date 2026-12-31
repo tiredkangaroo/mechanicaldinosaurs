@@ -1,4 +1,4 @@
-{% if containers %}
+{% if containers and can.deployments.update %}
 <form id="deployment-update-form" method="POST" action="{% url 'update_deployment' deployment.namespace deployment.name %}">{% csrf_token %}</form>
 {% endif %}
 {% for problem in image_problems %}
@@ -64,7 +64,7 @@
   {% if service_ports or containers %}
   <div class="panel">
     <div class="page-section-heading">
-      <h2>Exposed ports</h2><a href="{% url 'tunnels' %}?highlight={{ deployment.name|urlencode }}&amp;namespace={{ deployment.namespace|urlencode }}">Network view</a>
+      <h2>Exposed ports</h2>{% if can.networks.read %}<a href="{% url 'tunnels' %}?highlight={{ deployment.name|urlencode }}&amp;namespace={{ deployment.namespace|urlencode }}">Network view</a>{% endif %}
     </div>
     <div class="deployment-readonly">
       <table>
@@ -87,13 +87,13 @@
                   <code>{{ route.type }}://{{ route.hostname }}</code>
                     {% endif %}
                   </div>
-                  <span class="list-row-meta">on <a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a></span>
+                  <span class="list-row-meta">on {% if can.machines.read %}<a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a>{% else %}{{ route.machine_name }}{% endif %}</span>
                   {% if route.path %}<span class="list-row-meta">Path match: <code>{{ route.path }}</code></span>{% endif %}
                   {% else %}
-                  <span class="list-row-meta">Routed on <a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a> · hostname unavailable</span>
+                  <span class="list-row-meta">Routed on {% if can.machines.read %}<a href="{% url 'machine_detail' route.machine_name %}">{{ route.machine_name }}</a>{% else %}{{ route.machine_name }}{% endif %} · hostname unavailable</span>
                   {% endif %}
                   </div>
-                  {% if route.hostname and route.tunnel_id %}
+                  {% if can.networks.delete and route.hostname and route.tunnel_id %}
                   <form method="POST" action="{{ public_route_delete_url }}" class="public-route-remove-form" onsubmit="return confirm('Remove this public route?')">
                     {% csrf_token %}
                     <input type="hidden" name="machine_name" value="{{ route.machine_name }}" />
@@ -114,12 +114,13 @@
                 <span class="list-row-meta">Internal only</span>
                 {% endfor %}
               {% elif public_routes_status == "not_configured" %}
-              <span class="list-row-meta">Not configured · <a href="{% url 'linked_apis' %}?tab=cloudflare">configure Cloudflare</a></span>
+              <span class="list-row-meta">Not configured{% if can.credentials.write %} · <a href="{% url 'linked_apis' %}?tab=cloudflare">configure Cloudflare</a>{% endif %}</span>
               {% else %}
               <span class="list-row-meta">Public route lookup unavailable</span>
               {% endif %}
             </td>
             <td class="public-route-action-cell">
+              {% if can.networks.create %}
               <button
                 class="icon-button public-route-add-button"
                 type="button"
@@ -127,6 +128,7 @@
                 title="Add public route"
                 onclick="openPublicRouteDialog('{{ port.port }}')"
               >+</button>
+              {% endif %}
             </td>
           </tr>
           {% empty %}

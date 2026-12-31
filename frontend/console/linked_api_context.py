@@ -1,6 +1,7 @@
 import os
 
-from .api_key_permissions import PERMISSION_LABELS, permissions_for_user
+from django.contrib.auth.models import User
+
 from .credential_crypto import (
     CredentialEncryptionError,
     decrypt_credentials,
@@ -12,21 +13,73 @@ from .models import (
     EmailSettings,
     KubernetesClusterSettings,
 )
+from .permissions import (
+    KEY_PERMISSIONS, granted_permissions, permission_grid, permission_map, permission_summary, request_permissions,
+)
+
+TABS = {
+    "kubernetes": "credentials", "cloudflare": "credentials", "email": "credentials",
+    "api_keys": "api_keys", "connected_apps": "apps", "users": "users",
+}
+TAB_LABELS = {
+    "kubernetes": "Kubernetes", "cloudflare": "Cloudflare", "email": "Email",
+    "api_keys": "API keys", "connected_apps": "Connected apps", "users": "Users",
+}
 
 
-def linked_api_context(active_tab="kubernetes", user=None, **overrides):
+def settings_tabs(request):
+    """The tabs of the settings that the signed-in user can use."""
+    can = permission_map(request_permissions(request))
+    return [tab for tab, sector in TABS.items() if can[sector]["any"]]
+
+
+def _keys(request, *, app):
+    """Someone's API keys, or connected apps, with the permissions they could have."""
+    from .grants import grantable_to_key
+
+    held = request_permissions(request)
+    if f"{'apps' if app else 'api_keys'}:read" not in held:
+        return []
+    keys = APIKey.objects.filter(user=request.user, oauth_client__isnull=not app).order_by("-created_at")
+    if app:
+        keys = keys.filter(revoked_at__isnull=True)
+    keys = list(keys.select_related("oauth_client", "created_by"))
+    for key in keys:
+        key.summary = permission_summary(key.permissions)
+        if key.revoked_at is None:
+            key.grid = permission_grid(grantable_to_key(key, held), key.permissions)
+    return keys
+
+
+def _users(request):
+    from .grants import Actor
+    from .user_views import cannot_manage
+
+    held = request_permissions(request)
+    if "users:read" not in held:
+        return []
+    actor = Actor.of(request)
+    users = list(User.objects.select_related("access").order_by("-is_active", "username"))
+    for user in users:
+        granted = granted_permissions(user)
+        user.is_self = user.pk == request.user.pk
+        user.summary = permission_summary(granted)
+        user.locked = cannot_manage(actor, user)
+        user.grid = None if user.is_self or user.is_superuser else permission_grid(held, granted)
+    return users
+
+
+def linked_api_context(active_tab, request, **overrides):
+    held = request_permissions(request)
     context = {
         "active_tab": active_tab,
-        "api_keys": APIKey.objects.filter(user=user, oauth_client__isnull=True).order_by("-created_at")
-        if user is not None
-        else [],
-        "connected_apps": APIKey.objects.filter(
-            user=user, oauth_client__isnull=False, revoked_at__isnull=True,
-        ).select_related("oauth_client").order_by("-created_at")
-        if user is not None
-        else [],
-        "available_permissions": permissions_for_user(user),
-        "permission_labels": PERMISSION_LABELS,
+        "tabs": [(tab, TAB_LABELS[tab]) for tab in settings_tabs(request)],
+        "api_keys": _keys(request, app=False) if active_tab == "api_keys" else [],
+        "connected_apps": _keys(request, app=True) if active_tab == "connected_apps" else [],
+        "users": _users(request) if active_tab == "users" else [],
+        "new_key_grid": permission_grid(KEY_PERMISSIONS & held, overrides.pop("new_key_permissions", ())),
+        "new_user_grid": permission_grid(held),
+        "notice": request.GET.get("notice", ""),
         "api_server": os.environ.get("KUBERNETES_API_URL", ""),
         "kube_credentials_configured": False,
         "kube_encryption_error": "",
@@ -45,6 +98,10 @@ def linked_api_context(active_tab="kubernetes", user=None, **overrides):
         "email_error_message": "",
         "email_success_message": "",
     }
+
+    if "credentials:write" not in held:
+        context.update(overrides)
+        return context
 
     try:
         kube = KubernetesClusterSettings.objects.filter(pk=1).first()

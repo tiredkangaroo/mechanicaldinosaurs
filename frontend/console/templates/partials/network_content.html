@@ -5,7 +5,7 @@
 <section class="panel">
   <h2>Connect Cloudflare</h2>
   <p class="list-row-meta">Save your account ID and API token to view tunnel routes and associate tunnels with machines.</p>
-  <a class="button button-primary" href="{% url 'linked_apis' %}?tab=cloudflare">Configure Cloudflare</a>
+  {% if can.credentials.write %}<a class="button button-primary" href="{% url 'linked_apis' %}?tab=cloudflare">Configure Cloudflare</a>{% endif %}
 </section>
 {% elif machine_exposed_port_services %}
   {% for machine_name, ports_map in machine_exposed_port_services.items %}
@@ -27,7 +27,7 @@
           <span class="route-context">
             {% if details.k3_deployment_name %}
             <span class="badge badge-k3s-deployment">Deployment</span>
-            <a href="{% url 'deployment_detail' details.k3_namespace details.k3_deployment_name %}">{{ details.k3_deployment_name }}</a>
+            {% if can.deployments.read %}<a href="{% url 'deployment_detail' details.k3_namespace details.k3_deployment_name %}">{{ details.k3_deployment_name }}</a>{% else %}{{ details.k3_deployment_name }}{% endif %}
             {% elif details.k3_service_name %}
             <span class="badge badge-k3s-service">Service</span>{{ details.k3_service_name }}
             {% elif details.name %}Native process{% else %}Unclassified{% endif %}
@@ -47,13 +47,13 @@
                   {% else %}
                   <code class="route-host">{{ route.ingress_type }}://{{ route.ingress_rule.hostname }}</code>
                   {% endif %}
-                  <span class="route-private">on <a href="{% url 'machine_detail' machine_name %}">{{ machine_name }}</a></span>
+                  <span class="route-private">on {% if can.machines.read %}<a href="{% url 'machine_detail' machine_name %}">{{ machine_name }}</a>{% else %}{{ machine_name }}{% endif %}</span>
                   {% if route.ingress_rule.path %}<span class="route-private">Path match: <code>{{ route.ingress_rule.path }}</code></span>{% endif %}
                 {% else %}
                 <span class="route-private"><span class="badge badge-tunnel">Routed</span> Hostname unavailable</span>
                 {% endif %}
               </div>
-              {% if route.ingress_rule.hostname and route.tunnel_id %}
+              {% if can.networks.delete and route.ingress_rule.hostname and route.tunnel_id %}
               <form method="POST" action="{% url 'delete_machine_public_route' %}" class="route-remove-form" onsubmit="return confirm('Remove this public route?')">
                 {% csrf_token %}
                 <input type="hidden" name="machine_name" value="{{ machine_name }}" />
@@ -76,7 +76,7 @@
           {% endif %}
         </div>
         <div class="route-actions">
-          {% if machine_tunnels|get_item:machine_name %}
+          {% if can.networks.create and machine_tunnels|get_item:machine_name %}
           <button
             class="route-add-button"
             type="button"

@@ -3,11 +3,12 @@ import uuid
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
 from . import audit
+from .access import redirect_if_allowed
 from .machine_views import get_machine
 from .models import ProxySession
 from .ops import OperationError
@@ -70,4 +71,4 @@ def kill_shell_session(request, machine_name, session_id):
     except OperationError as error:
         audit.annotate(request, error=error.message)
         return HttpResponse(error.message, status=error.status)
-    return redirect('machine_detail', machine_name=machine_name)
+    return redirect_if_allowed(request, 'machine_detail', machine_name=machine_name)

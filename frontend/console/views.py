@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import k3
 from . import automation_schema
+from .permissions import permission_map, permissions_tag, request_permissions
 # note: organize imports
 
 # Create your views here.
@@ -34,14 +35,19 @@ automation_engine_secret = environ.get("AUTOMATION_ENGINE_SECRET")
 
 @login_required
 def index(request):
-    machines = list(Machine.objects.all())
-    automations = _dashboard_automations()
+    can = permission_map(request_permissions(request))
+    machines = list(Machine.objects.all()) if can["machines"]["read"] else []
+    automations = _dashboard_automations() if can["automations"]["read"] else []
 
     return render(request, 'index.html', {
         'machines': machines,
         'automations': automations,
+        'has_sections': any(
+            can[sector][action] for sector in ('machines', 'vms', 'deployments', 'automations')
+            for action in ('read', 'create')
+        ),
         'index_data_url': reverse("index_data"),
-        'cache_key': f"dashboard:{request.user.pk}",
+        'cache_key': f"dashboard:{request.user.pk}:{permissions_tag(request)}",
     })
 
 
@@ -149,7 +155,10 @@ def _dashboard_deployments():
 @login_required
 @never_cache
 def index_data(request):
-    machines = list(Machine.objects.all())
+    can = permission_map(request_permissions(request))
+    # asking a machine for its VMs also shows whether it can be reached
+    ask_machines = can["machines"]["read"] or can["vms"]["read"]
+    machines = list(Machine.objects.all()) if ask_machines else []
     machine_statuses = {}
     machine_vms_by_pk = {}
     vms = []
@@ -166,7 +175,9 @@ def index_data(request):
     # Machines and Kubernetes are independent data sources. Start them together
     # so one source doesn't add its full latency after the other.
     with ThreadPoolExecutor(max_workers=1) as cluster_executor:
-        deployments_future = cluster_executor.submit(_dashboard_deployments)
+        deployments_future = (
+            cluster_executor.submit(_dashboard_deployments) if can["deployments"]["read"] else None
+        )
         # Machine daemons are independent; don't let one unavailable host block
         # calls to the other registered machines.
         with ThreadPoolExecutor(max_workers=max(1, min(12, len(machines)))) as executor:
@@ -189,21 +200,21 @@ def index_data(request):
                 if isinstance(vm, dict):
                     vm["machine"] = machine
                     vms.append(vm)
-        deployments_by_namespace, deployment_sync_error = deployments_future.result()
+        deployments = deployments_future.result() if deployments_future else None
 
     for machine in machines:
         machine.status = machine_statuses.get(machine.pk, "unreachable")
-    context = {"machines": machines}
-    response_data = {
-        "machines": render_to_string("partials/dashboard_machines.html", context, request=request),
-        "vms": render_to_string("partials/dashboard_vms.html", {"vms": vms}, request=request),
-        "deployments": render_to_string(
-            "partials/dashboard_deployments.html",
-            {
-                "deployments_by_ns": deployments_by_namespace,
-                "deployment_sync_error": deployment_sync_error,
-            },
-            request=request,
-        ),
-    }
+
+    def part(name, context):
+        return render_to_string(f"partials/dashboard_{name}.html", context, request=request)
+
+    response_data = {}
+    if can["machines"]["read"]:
+        response_data["machines"] = part("machines", {"machines": machines})
+    if can["vms"]["read"]:
+        response_data["vms"] = part("vms", {"vms": vms})
+    if deployments:
+        response_data["deployments"] = part(
+            "deployments", {"deployments_by_ns": deployments[0], "deployment_sync_error": deployments[1]},
+        )
     return JsonResponse(response_data)

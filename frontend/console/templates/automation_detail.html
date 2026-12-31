@@ -5,7 +5,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ automation.name }}</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
   </head>
   <body class="app-page">
@@ -21,15 +21,17 @@
           <div class="automation-switch-row">
             <span id="toggle-text">{{ automation.enabled|yesno:"Enabled,Disabled" }}</span>
             <label class="switch-container" aria-label="Enable automation">
-              <input type="checkbox" id="toggle" class="switch-input" {% if automation.enabled %}checked{% endif %} />
+              <input type="checkbox" id="toggle" class="switch-input" {% if automation.enabled %}checked{% endif %} {% if not can.automations.update %}disabled{% endif %} />
               <span class="slider"></span>
             </label>
           </div>
-          <a class="button button-secondary" href="{% url 'edit_automation' automation.id %}">Edit</a>
+          {% if can.automations.update %}<a class="button button-secondary" href="{% url 'edit_automation' automation.id %}">Edit</a>{% endif %}
+          {% if can.automations.delete %}
           <form action="{% url 'delete_automation' automation.id %}" method="POST"
             onsubmit="return confirm('Delete this automation and its history?')">
             {% csrf_token %}<button class="button-dangerous" type="submit">Delete</button>
           </form>
+          {% endif %}
         </div>
       </header>
 
@@ -67,13 +69,14 @@
             <dd><code>{{ webhook_url }}</code><br /><small class="list-row-meta">Copy it now: it is shown only this once. Keep it secret: anyone with it can run this automation. POST JSON or text; it is <code>{% templatetag openvariable %} event.payload {% templatetag closevariable %}</code>.</small></dd>
             {% else %}
             <dd><small class="list-row-meta">Hidden: it was shown once, when it was made. Regenerate it to get a new one (the old URL stops working).</small>
-              <form method="POST" action="{% url 'regenerate_automation_webhook' automation.id %}" style="margin-top: 6px"
+              {% if can.automations.update %}<form method="POST" action="{% url 'regenerate_automation_webhook' automation.id %}" style="margin-top: 6px"
                 onsubmit="return confirm('Make a new webhook URL? The current one stops working.')">
                 {% csrf_token %}<button type="submit" class="button-secondary">Regenerate URL</button>
-              </form></dd>
+              </form>{% endif %}</dd>
             {% endif %}
             {% endif %}
           </dl>
+          {% if can.automations.update %}
           <div class="form-actions" style="margin-top: 14px">
             <form method="POST" action="{% url 'run_automation' automation.id %}"
               onsubmit="return confirm('Run the actions now? This skips the trigger, conditions and cooldown.')">
@@ -84,13 +87,14 @@
             </form>
           </div>
           <p class="list-row-meta">A dry run checks the conditions against what is happening now and says what each action would do, without doing it.</p>
+          {% endif %}
         </div>
       </section>
 
       <section class="panel page-section">
         <div class="page-section-heading">
           <h2>History</h2>
-          {% if runs %}
+          {% if runs and can.automations.update %}
           <form method="post" action="{% url 'clear_automation_error_logs' automation.id %}">
             {% csrf_token %}<button class="button-secondary" type="submit">Clear history</button>
           </form>

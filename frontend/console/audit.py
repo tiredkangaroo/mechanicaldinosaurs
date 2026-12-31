@@ -225,10 +225,12 @@ def record_request(request, response):
     if outcome == AuditLog.OUTCOME_SUCCESS and "error" in audit["metadata"]:
         outcome = AuditLog.OUTCOME_FAILURE
 
+    api_key = getattr(request, "audit_api_key", None)
     return AuditLog.objects.create(
         user=actor if isinstance(actor, User) else None,
         actor=actor_name[:150],
-        api_key=getattr(request, "audit_api_key", None),
+        api_key=api_key,
+        api_key_name=str(api_key or "")[:150],
         source=getattr(request, "audit_source", AuditLog.SOURCE_UI),
         action=(audit.get("action") or event.action)[:64],
         description=_clip(audit.get("description") or render(event.description))[:512],

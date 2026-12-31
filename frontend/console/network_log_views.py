@@ -1,13 +1,13 @@
 """The network log: which hosts the machines' services and deployments talk to.
 
 The automation engine writes the entries (automation-engine/netlog.go); see
-``NetworkLogEntry`` in models.py. Only for superusers, like the audit log: it shows
+``NetworkLogEntry`` in models.py. It has its own permission, like the audit log: it shows
 the addresses of people who connect and every host that the machines look up.
 """
 
 import json
 from datetime import datetime, timedelta
-from functools import reduce, wraps
+from functools import reduce
 from ipaddress import ip_address
 from operator import and_, or_
 
@@ -21,9 +21,9 @@ from django.utils.http import urlencode
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
-from .errors import error_page
 from .models import Machine, NetworkLogCollector, NetworkLogEntry
 from .ops import OperationError
+from .permissions import permission_map, request_permissions
 
 PAGE_SIZE = 100
 # the engine checks every machine every 10 seconds
@@ -48,21 +48,11 @@ INTERNAL_IP = (
 )
 
 
-def superuser_page(view):
-    @wraps(view)
-    @login_required
-    def wrapped(request, *args, **kwargs):
-        if not request.user.is_superuser:
-            return error_page(request, "Only superusers can see the network log.", status=403)
-        return view(request, *args, **kwargs)
-    return wrapped
-
-
 def _option(value, label, group=""):
     return {"value": value, "label": label, "group": group}
 
 
-@superuser_page
+@login_required
 @require_GET
 def network_log(request):
     names = {kind: [_option(kind, any_label, label)] for kind, label, any_label in KINDS}
@@ -188,26 +178,28 @@ def _filtered(params):
     return entries.order_by("-first_seen", "-id")
 
 
-def _links(entry, machines):
-    """Where an entry's machine, source and direction lead. machines are those that still exist."""
+def _links(entry, machines, can):
+    """Where an entry's machine, source and direction lead. machines are those that still
+    exist, and can is what the person may do."""
     machine = source = ingress = ""
     if entry.machine in machines:
-        machine = reverse("machine_detail", args=[entry.machine])
-        if entry.kind == NetworkLogEntry.SERVICE:
+        if can["machines"]["read"]:
+            machine = reverse("machine_detail", args=[entry.machine])
+        if entry.kind == NetworkLogEntry.SERVICE and can["machines"]["update"]:
             source = reverse("service_detail", args=[entry.machine, entry.name])
         # a pod's port is its own, not one of the machine's
-        if entry.incoming and entry.port and entry.kind != NetworkLogEntry.POD:
+        if entry.incoming and entry.port and entry.kind != NetworkLogEntry.POD and can["networks"]["read"]:
             ingress = f"{reverse('tunnels')}?{urlencode({'machine': entry.machine, 'port': entry.port})}"
     if entry.kind == NetworkLogEntry.DEPLOYMENT:
-        source = reverse("deployment_detail", args=[entry.namespace, entry.name])
-        if entry.incoming:
+        if can["deployments"]["read"]:
+            source = reverse("deployment_detail", args=[entry.namespace, entry.name])
+        if entry.incoming and can["networks"]["read"]:
             ingress = f"{reverse('tunnels')}?{urlencode({'highlight': entry.name, 'namespace': entry.namespace})}"
     return {"machine_url": machine, "source_url": source, "ingress_url": ingress}
 
 
-def _entry(entry, machines):
+def _entry(entry):
     return {
-        **_links(entry, machines),
         "id": entry.id,
         "time": entry.first_seen.isoformat(),
         "last_seen": entry.last_seen.isoformat(),
@@ -253,21 +245,35 @@ def _notices(now):
     return notices
 
 
-@superuser_page
+def _data(request):
+    entries = list(_filtered(request.GET)[:PAGE_SIZE + 1])
+    more = len(entries) > PAGE_SIZE
+    entries = entries[:PAGE_SIZE]
+    return entries, {
+        "entries": [_entry(entry) for entry in entries],
+        "next": f"{entries[-1].first_seen.isoformat()},{entries[-1].id}" if more else None,
+        "notices": _notices(timezone.now()),
+    }
+
+
+@login_required
 @never_cache
 @require_GET
 def network_log_data(request):
     # the page asks every few seconds; opening it is what's in the audit log
     request.audit_skip = True
     try:
-        entries = list(_filtered(request.GET)[:PAGE_SIZE + 1])
+        entries, data = _data(request)
     except OperationError as error:
         return JsonResponse({"error": error.message}, status=400)
-    more = len(entries) > PAGE_SIZE
-    entries = entries[:PAGE_SIZE]
     machines = set(Machine.objects.values_list("name", flat=True))
-    return JsonResponse({
-        "entries": [_entry(entry, machines) for entry in entries],
-        "next": f"{entries[-1].first_seen.isoformat()},{entries[-1].id}" if more else None,
-        "notices": _notices(timezone.now()),
-    })
+    can = permission_map(request_permissions(request))
+    data["entries"] = [
+        {**shown, **_links(entry, machines, can)} for entry, shown in zip(entries, data["entries"])
+    ]
+    return JsonResponse(data)
+
+
+# for the JSON API
+def network_log_get(request):
+    return JsonResponse(_data(request)[1])

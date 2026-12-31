@@ -15,6 +15,7 @@ from .automation_state import deployment_snapshot
 from .automation_variables import TYPES, variable_schema
 from .models import AuditLog, Automation, Deployment, Machine
 from .ops import OperationError
+from .testing import full_user
 
 ENGINE = "console.automation_views.automation_engine_url"
 SECRET = "console.automation_views.automation_engine_secret"
@@ -361,7 +362,7 @@ class EngineEndpointTests(TestCase):
 @patch(SECRET, "engine-secret")
 class AutomationViewTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("ops", password="pw")
+        self.user = full_user("ops", password="pw")
         self.client.force_login(self.user)
 
     def engine(self, request, status=200, body=None):
@@ -567,7 +568,7 @@ class VariableSchemaTests(TestCase):
                 self.assertEqual(TYPES[kind][metric]["type"], "number")
 
     def test_form_gets_the_types(self):
-        self.client.force_login(User.objects.create_user("ops3", password="pw"))
+        self.client.force_login(full_user("ops3", password="pw"))
         page = self.client.get(reverse("create_automation")).content.decode()
         options = json.loads(page.split('id="automation-options">')[1].split("</script>")[0])
         self.assertEqual(options["variables"]["events"]["deployment.status"]["deployment"]["type"], "text")
@@ -576,7 +577,7 @@ class VariableSchemaTests(TestCase):
 @patch(ENGINE, "http://engine")
 class PrefillTests(TestCase):
     def test_create_form_prefills_the_target(self):
-        self.client.force_login(User.objects.create_user("ops2", password="pw"))
+        self.client.force_login(full_user("ops2", password="pw"))
         response = self.client.get(reverse("create_automation") + "?deployment=prod/web")
         definition_json = response.content.decode().split('id="automation-definition">')[1].split("</script>")[0]
         self.assertEqual(json.loads(definition_json)["trigger"]["deployment"], "web")

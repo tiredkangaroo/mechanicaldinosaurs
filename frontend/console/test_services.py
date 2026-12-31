@@ -4,7 +4,9 @@ from django.test import Client
 from django.urls import reverse
 
 from .models import AuditLog, Machine
+from .permissions import PERMISSIONS
 from .test_vm_display_and_files import FakeResponse
+from .testing import user_with
 from .tests import APITestCase
 
 BOX = {"machine_name": "box"}
@@ -22,14 +24,14 @@ class ServicesTests(APITestCase):
     def send(self, method, name, kwargs, data=None):
         return self.call(method, reverse(name, kwargs=kwargs), data=data)
 
-    def test_only_superusers_can_use_them(self, daemon):
+    def test_they_take_permission_to_update_machines(self, daemon):
         routes = [
             ("GET", "services", BOX), ("GET", "create_service", BOX), ("GET", "service_detail", APP),
             ("GET", "services_data", BOX), ("POST", "services_data", BOX), ("GET", "service_data", APP),
             ("PUT", "service_data", APP), ("DELETE", "service_data", APP), ("POST", "service_action", APP),
             ("GET", "service_logs", APP),
         ]
-        self.client.force_login(self.user)
+        self.client.force_login(user_with([p for p in PERMISSIONS if p != "machines:update"]))
         for method, name, kwargs in routes:
             self.assertEqual(self.send(method, name, kwargs).status_code, 403, (method, name))
         self.assertNotContains(self.client.get(reverse("machine_detail", kwargs=BOX)), reverse("services", kwargs=BOX))

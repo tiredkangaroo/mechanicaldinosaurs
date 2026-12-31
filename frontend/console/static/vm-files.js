@@ -5,6 +5,7 @@
 
   const panel = document.getElementById("vm-shared-folder");
   const { folderUrl, filesUrl, contentUrl } = panel.dataset;
+  const readOnly = "readOnly" in panel.dataset;
   const csrfToken = document.querySelector("[name=csrfmiddlewaretoken]").value;
   const part = (name) => panel.querySelector(`[data-${name}]`);
   const dialog = document.getElementById("shared-folder-dialog");
@@ -111,15 +112,19 @@
 
   function renderFolder() {
     part("loading").hidden = true;
-    part("setup").hidden = folder.enabled;
+    part("setup").hidden = folder.enabled || readOnly;
+    part("none").hidden = folder.enabled || !readOnly;
     part("manager").hidden = !folder.enabled;
-    part("settings").hidden = !folder.enabled;
+    part("settings").hidden = !folder.enabled || readOnly;
     if (!folder.enabled) return;
 
     part("usage").textContent = `${formatSize(folder.used_bytes)} of ${formatSize(folder.max_bytes)} used`;
     part("meter").value = folder.used_bytes / folder.max_bytes;
 
+    // only for people who can change the folder, as its address lets anyone do that
     const { mount } = folder;
+    part("connect").hidden = !mount;
+    if (!mount) return;
     part("mount-error").hidden = !mount.error;
     part("mount-error").textContent = mount.error ? `VMs can't reach shared folders right now: ${mount.error}` : "";
     part("commands").hidden = Boolean(mount.error);
@@ -191,7 +196,7 @@
       });
       if (confirmed) change(() => request("DELETE", filesUrl, { json: { path } }));
     });
-    actions.append(rename, remove);
+    if (!readOnly) actions.append(rename, remove);
 
     return element(
       "tr",
@@ -319,7 +324,7 @@
   }
 
   const dropZone = part("manager");
-  const hasFiles = (event) => event.dataTransfer?.types.includes("Files");
+  const hasFiles = (event) => !readOnly && event.dataTransfer?.types.includes("Files");
   dropZone.addEventListener("dragover", (event) => {
     if (!hasFiles(event)) return;
     event.preventDefault();

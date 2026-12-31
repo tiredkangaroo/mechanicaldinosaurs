@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Create VM · {{ machine_name }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
     <main class="page-wrap page-wrap-narrow">
-      <a class="back-link" href="{% url 'machine_detail' machine_name %}">← {{ machine_name }}</a>
+      <a class="back-link" href="{% if can.machines.read %}{% url 'machine_detail' machine_name %}{% else %}{% url 'index' %}{% endif %}">← {% if can.machines.read %}{{ machine_name }}{% else %}Overview{% endif %}</a>
       <header class="page-heading"><div><h1>Create a virtual machine</h1><p>On {{ machine_name }}</p></div></header>
       <form class="form-card" method="POST" action="{% url 'create_vm' machine_name %}">
         {% csrf_token %}
@@ -46,7 +46,7 @@
         </label>
         <div class="form-actions">
           <button type="submit">Create VM</button>
-          <a class="button button-secondary" href="{% url 'machine_detail' machine_name %}">Cancel</a>
+          <a class="button button-secondary" href="{% if can.machines.read %}{% url 'machine_detail' machine_name %}{% else %}{% url 'index' %}{% endif %}">Cancel</a>
         </div>
       </form>
     </main>

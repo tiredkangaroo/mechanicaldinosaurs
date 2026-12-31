@@ -14,6 +14,7 @@ from . import audit
 from .api.base import APIError, body_fields, respond, ui_endpoint
 from .machine_views import get_machine
 from .ops import OperationError, daemon_request
+from .permissions import request_permissions
 
 FOLDER_PATH = "/api/vms/shared-folder"
 FILES_PATH = FOLDER_PATH + "/files"
@@ -93,8 +94,7 @@ def _audit_path(request, file_path, **metadata):
 
 
 def _folder(request, folder):
-    api_key = getattr(request, "api_key", None)
-    if api_key is not None and "vms:write" not in api_key.permissions:
+    if "vms:update" not in request_permissions(request):
         # The mount address lets whoever has it change files.
         folder = {k: v for k, v in folder.items() if k != "mount"}
     return respond(folder)

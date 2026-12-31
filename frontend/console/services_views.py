@@ -1,8 +1,8 @@
 """A machine's systemd services: see, control, make, edit and delete them.
 
-The daemon does the work (daemon/services); the console stores nothing. Only for
-superusers: whoever can write a service can run anything on the machine as root, and
-service files often have secrets in them.
+The daemon does the work (daemon/services); the console stores nothing. All of it takes the
+permission to change machines: whoever can write a service can run anything on the machine
+as root, and service files often have secrets in them.
 """
 
 from functools import wraps
@@ -35,15 +35,6 @@ def _daemon(call, machine_name, method, path, **kwargs):
 
 # --- data for the pages (request.api_data holds the JSON body) ---------------------------
 
-def _superuser(handler):
-    @wraps(handler)
-    def wrapped(request, **kwargs):
-        if not request.user.is_superuser:
-            raise APIError("Only superusers can manage services.", status=403)
-        return handler(request, **kwargs)
-    return wrapped
-
-
 def _refreshing(request):
     # pages ask again every few seconds; opening them is what's in the audit log
     if request.GET.get("refresh") == "1":
@@ -56,7 +47,6 @@ def _text(data, field):
     return data[field]
 
 
-@_superuser
 def services_list(request, machine_name):
     _refreshing(request)
     return respond({"services": _daemon(daemon_json, machine_name, "GET", "/list")})
@@ -69,7 +59,6 @@ def _save(machine_name, service_name, content, revision):
     )
 
 
-@_superuser
 def service_create(request, machine_name):
     data = body_fields(request.api_data, ("name", "content"), required=("name", "content"))
     name = _text(data, "name")
@@ -77,25 +66,21 @@ def service_create(request, machine_name):
     return respond(_save(machine_name, name, _text(data, "content"), ""), status=201)
 
 
-@_superuser
 def service_get(request, machine_name, service_name):
     _refreshing(request)
     return respond(_daemon(daemon_json, machine_name, "GET", "/get", params={"name": service_name}))
 
 
-@_superuser
 def service_save(request, machine_name, service_name):
     data = body_fields(request.api_data, ("content", "revision"), required=("content", "revision"))
     return respond(_save(machine_name, service_name, _text(data, "content"), _text(data, "revision")))
 
 
-@_superuser
 def service_delete(request, machine_name, service_name):
     _daemon(daemon_call, machine_name, "POST", "/delete", json={"name": service_name}, timeout=CHANGE_TIMEOUT)
     return respond(status=204)
 
 
-@_superuser
 def service_act(request, machine_name, service_name):
     data = body_fields(request.api_data, ("action",), required=("action",))
     action = _text(data, "action")
@@ -107,7 +92,6 @@ def service_act(request, machine_name, service_name):
     ))
 
 
-@_superuser
 def service_logs(request, machine_name, service_name):
     _refreshing(request)
     return respond(_daemon(
@@ -130,8 +114,6 @@ def _page(view):
     @require_GET
     @ensure_csrf_cookie
     def wrapped(request, machine_name, **kwargs):
-        if not request.user.is_superuser:
-            return error_page(request, "Only superusers can manage services.", status=403)
         try:
             machine = get_machine(machine_name)
         except OperationError as error:

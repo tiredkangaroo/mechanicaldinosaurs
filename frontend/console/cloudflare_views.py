@@ -131,7 +131,7 @@ def cloudflare_settings(request):
         "linked_apis.html",
         linked_api_context(
             "cloudflare",
-            user=request.user,
+            request,
             cf_account_id=account_id,
             cf_error_message=error_message or "",
             cf_success_message=success_message or "",

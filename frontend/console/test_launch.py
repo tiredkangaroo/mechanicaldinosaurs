@@ -65,7 +65,7 @@ class LaunchTests(APITestCase):
         patcher = patch("console.shared_folder_views.daemon_request", side_effect=self.daemons)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.key = _make_key(self.user, ["vms:read", "vms:write"])
+        self.key = _make_key(self.user, ["vms:read", "vms:create", "vms:update", "vms:delete"])
 
     def launch(self, **data):
         return self.call("POST", reverse("api_launches"), self.key, data)
@@ -177,7 +177,7 @@ class LaunchMCPTests(MCPTestCase):
     def test_launch_tool(self):
         Machine.objects.create(name="pi", hostport="pi:6337", secret_key="s")
         with patch("console.shared_folder_views.daemon_request", side_effect=FakeDaemons()):
-            key = _make_key(self.user, ["vms:read", "vms:write"])
+            key = _make_key(self.user, ["vms:read", "vms:create", "vms:update", "vms:delete"])
             result = self.rpc("tools/call", {
                 "name": "launch_vm", "arguments": {"os": "debian-13", "urls": [SECRET_URL]},
             }, key=key).json()["result"]

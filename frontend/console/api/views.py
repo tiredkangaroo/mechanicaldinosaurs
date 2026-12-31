@@ -4,16 +4,12 @@ See frontend/API.md for the reference documentation.
 """
 
 from django.conf import settings
+from django.contrib.auth.models import User
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils.dateparse import parse_datetime
 
 from .. import audit
-from ..api_key_permissions import (
-    AUDIT_LOG_READ_PERMISSION,
-    RESTART_DEPLOYMENT_PERMISSION,
-    VALID_PERMISSIONS,
-)
-from ..api_key_views import issue_api_key, revoke_key
+from ..api_key_views import annotate_revoked
 from ..automation_views import (
     clear_automation_logs,
     create_automation_record,
@@ -26,6 +22,7 @@ from ..automation_views import (
 )
 from ..cloudflare_views import apply_cloudflare_settings, cloudflare_settings_summary
 from ..email_views import apply_email_settings, email_settings_summary
+from ..grants import Actor, find_key, issue_api_key, revoke_key, update_key
 from ..k3_views import (
     _health_check,
     create_deployment,
@@ -44,7 +41,9 @@ from ..k3_views import (
 from ..kubernetes_views import apply_kubernetes_settings, kubernetes_settings_summary
 from ..machine_views import create_machine, delete_machine, fetch_machine_state, get_machine, shell_sessions
 from ..models import APIKey, AuditLog, Machine, ProxySession
+from ..network_log_views import network_log_get
 from ..ops import NotFound, OperationError
+from ..permissions import CRUD, ordered
 from .. import launch_views as launching, shared_folder_views as shared
 from ..shell_views import create_shell_session, shell_proxy_url, shell_websocket_url
 from ..tunnels_views import (
@@ -60,6 +59,15 @@ from ..tunnels_views import (
 )
 from ..image_inspect import inspect_image
 from ..usage_history import deployment_history, machine_history
+from ..user_views import (
+    annotate_user,
+    create_user_account,
+    delete_user_account,
+    find_user,
+    set_user_active,
+    update_user_account,
+    user_summary,
+)
 from ..views import _dashboard_deployments
 from ..vm_views import (
     close_session,
@@ -78,7 +86,7 @@ from ..vm_views import (
     vm_session_urls,
     vm_sessions,
 )
-from .base import APIError, body_fields, endpoint, require_superuser, respond
+from .base import APIError, body_fields, endpoint, respond
 
 
 # --- serializers ----------------------------------------------------------------
@@ -105,6 +113,8 @@ def _api_key(api_key):
         "created_at": api_key.created_at,
         "last_used_at": api_key.last_used_at,
         "revoked_at": api_key.revoked_at,
+        # the key or app that created it, which can always do at least as much
+        "created_by": api_key.created_by_id,
         # "oauth" for an app someone connected through the MCP server's OAuth.
         "kind": "oauth" if api_key.oauth_client_id else "key",
     }
@@ -121,6 +131,7 @@ def _audit_entry(entry):
         "actor": entry.actor or None,
         "user_id": entry.user_id,
         "api_key_id": entry.api_key_id,
+        "api_key_name": entry.api_key_name or None,
         "target_type": entry.target_type or None,
         "target_id": entry.target_id or None,
         "status_code": entry.status_code,
@@ -144,6 +155,7 @@ def me(request):
     return respond({
         "user": {"username": request.api_user.get_username(), "is_superuser": request.api_user.is_superuser},
         "api_key": _api_key(request.api_key),
+        "permissions": ordered(request.permissions),
     })
 
 
@@ -162,14 +174,15 @@ def machines_create(request):
 def machine_get(request, machine_name):
     machine = get_machine(machine_name)
     state = fetch_machine_state(machine)
-    return respond({
-        **_machine(machine),
-        "info": state["info"],
-        "vms_available": state["vms_available"],
-        "vms": state["vms"],
-        "account_tunnels": state["account_tunnels"],
-        "shell_sessions": [_session(s) for s in shell_sessions(machine)],
-    })
+    result = {**_machine(machine), "info": state["info"], "vms_available": state["vms_available"]}
+    # the rest only for keys that could get it elsewhere too
+    if V_R in request.permissions:
+        result["vms"] = state["vms"]
+    if {N_R, N_U} & request.permissions:
+        result["account_tunnels"] = state["account_tunnels"]
+    if M_U in request.permissions:
+        result["shell_sessions"] = [_session(s) for s in shell_sessions(machine)]
+    return respond(result)
 
 
 def machine_delete(request, machine_name):
@@ -490,7 +503,7 @@ def automations_create(request):
         data = body_fields(data, AUTOMATION_DEFINITION_FIELDS + ("enabled",), required=("name", "trigger", "actions"))
     definition = {k: v for k, v in data.items() if k != "enabled"}
     automation = create_automation_record(
-        definition, enabled=bool(data.get("enabled")), permissions=request.api_key.permissions,
+        definition, request.permissions, enabled=bool(data.get("enabled")),
     )
     audit.annotate(request, context={"automation_id": automation["id"]})
     return respond(automation, status=201)
@@ -498,14 +511,12 @@ def automations_create(request):
 
 def automation_update(request, automation_id):
     data = body_fields(request.api_data, AUTOMATION_DEFINITION_FIELDS, required=("name", "trigger", "actions"))
-    return respond(update_automation_record(automation_id, data, permissions=request.api_key.permissions))
+    return respond(update_automation_record(automation_id, data, request.permissions))
 
 
 def automation_run(request, automation_id):
     data = body_fields(request.api_data, ("dry_run",))
-    result = run_automation(
-        automation_id, dry_run=bool(data.get("dry_run")), permissions=request.api_key.permissions,
-    )
+    result = run_automation(automation_id, request.permissions, dry_run=bool(data.get("dry_run")))
     if data.get("dry_run"):
         return respond(result)
     return respond({"id": automation_id, "status": "started"}, status=202)
@@ -523,7 +534,7 @@ def automation_delete(request, automation_id):
 def _automation_state(enabled):
     def handler(request, automation_id):
         body_fields(request.api_data, ())
-        set_automation_enabled(automation_id, enabled, permissions=request.api_key.permissions)
+        set_automation_enabled(automation_id, enabled, request.permissions)
         return respond({"id": automation_id, "enabled": enabled})
     return handler
 
@@ -609,48 +620,118 @@ email_get, email_put, email_test = _settings_handlers(
 )
 
 
-# --- API keys ----------------------------------------------------------------------
+# --- API keys and connected apps ------------------------------------------------
+#
+# Both only the caller's own. An app is a connection that someone made by signing in, so
+# there is no endpoint that creates one. No answer ever has a key or token in it, except
+# the one that creates an API key.
+
+def _keys(request, *, app):
+    return APIKey.objects.filter(user=request.api_user, oauth_client__isnull=not app).order_by("-created_at")
+
 
 def api_keys_list(request):
-    keys = APIKey.objects.filter(user=request.api_user).order_by("-created_at")
-    return respond({"api_keys": [_api_key(k) for k in keys]})
+    return respond({"api_keys": [_api_key(key) for key in _keys(request, app=False)]})
 
 
 def api_keys_create(request):
     data = body_fields(request.api_data, ("name", "permissions"), required=("name", "permissions"))
-    # A key can only hand out permissions it holds itself.
-    api_key, raw_key = issue_api_key(
-        request.api_user, data["name"], data["permissions"], allowed=request.api_key.permissions,
-    )
+    api_key, raw_key = issue_api_key(Actor.of(request), data["name"], data["permissions"])
     audit.annotate(request, context={"key_id": api_key.id}, metadata={"key_prefix": api_key.key_prefix})
     return respond({**_api_key(api_key), "key": raw_key}, status=201)
 
 
-def _own_key(request, key_id):
-    api_key = APIKey.objects.filter(id=key_id, user=request.api_user).first()
-    if api_key is None:
-        raise NotFound("API key not found.")
-    audit.annotate(request, context={"key_name": api_key.name})
-    return api_key
+def apps_list(request):
+    return respond({"apps": [_api_key(key) for key in _keys(request, app=True)]})
 
 
-def api_key_get(request, key_id):
-    return respond(_api_key(_own_key(request, key_id)))
+def _key_handlers(*, app):
+    fields = ("permissions",) if app else ("name", "permissions")
+
+    def find(request, key_id):
+        api_key = find_key(request.api_user, key_id, app=app)
+        audit.annotate(request, context={"key_name": api_key.name})
+        return api_key
+
+    def get(request, key_id):
+        return respond(_api_key(find(request, key_id)))
+
+    def update(request, key_id):
+        data = body_fields(request.api_data, fields)
+        if not data:
+            raise APIError("Send at least one field to change.")
+        find(request, key_id)
+        return respond(_api_key(update_key(Actor.of(request), key_id, app=app, **data)))
+
+    def revoke(request, key_id):
+        find(request, key_id)
+        annotate_revoked(request, revoke_key(request.api_user, key_id, app=app))
+        return respond(status=204)
+
+    return get, update, revoke
 
 
-def api_key_revoke(request, key_id):
-    _own_key(request, key_id)
-    revoke_key(request.api_user, key_id)
+api_key_get, api_key_update, api_key_revoke = _key_handlers(app=False)
+app_get, app_update, app_disconnect = _key_handlers(app=True)
+
+
+# --- users ----------------------------------------------------------------------
+
+def _user(request, user_id):
+    user = find_user(user_id)
+    audit.annotate(request, context={"username": user.username})
+    return user
+
+
+def users_list(request):
+    return respond({"users": [
+        user_summary(user) for user in User.objects.select_related("access").order_by("username")
+    ]})
+
+
+def users_create(request):
+    data = body_fields(request.api_data, ("username", "password", "permissions"), required=("username", "password"))
+    user = create_user_account(
+        Actor.of(request), data["username"], data["password"], data.get("permissions", []),
+    )
+    audit.annotate(request, context={"username": user.username, "user_id": user.pk})
+    return respond(user_summary(user), status=201)
+
+
+def user_get(request, user_id):
+    return respond(user_summary(_user(request, user_id)))
+
+
+def user_update(request, user_id):
+    data = body_fields(request.api_data, ("username", "password", "permissions"))
+    if not data:
+        raise APIError("Send at least one field to change.")
+    _user(request, user_id)
+    return respond(user_summary(update_user_account(Actor.of(request), user_id, **data)))
+
+
+def user_delete(request, user_id):
+    _user(request, user_id)
+    annotate_user(request, delete_user_account(Actor.of(request), user_id))
     return respond(status=204)
 
 
-# --- audit log (read-only, superusers) ---------------------------------------------
+def _user_active(active):
+    def handler(request, user_id):
+        body_fields(request.api_data, ())
+        _user(request, user_id)
+        user = set_user_active(Actor.of(request), user_id, active)
+        annotate_user(request, user)
+        return respond(user_summary(user))
+    return handler
+
+
+# --- audit log (read-only) ---------------------------------------------------------
 
 AUDIT_FILTERS = ("action", "action_prefix", "actor", "source", "outcome", "target_type", "target_id", "api_key_id")
 
 
 def audit_log_list(request):
-    require_superuser(request)
     entries = AuditLog.objects.all().order_by("-id")
     params = request.GET
     unknown = set(params) - set(AUDIT_FILTERS) - {"since", "until", "before", "limit"}
@@ -699,7 +780,6 @@ def audit_log_list(request):
 
 
 def audit_log_get(request, entry_id):
-    require_superuser(request)
     entry = AuditLog.objects.filter(id=entry_id).first()
     if entry is None:
         raise NotFound("Audit log entry not found.")
@@ -708,77 +788,88 @@ def audit_log_get(request, entry_id):
 
 # --- endpoint table --------------------------------------------------------------
 
-M_R, M_W = "machines:read", "machines:write"
-V_R, V_W = "vms:read", "vms:write"
-D_R, D_W = "deployments:read", "deployments:write"
-A_R, A_W = "automations:read", "automations:write"
-N_R, N_W = "network:read", "network:write"
-S_R, S_W = "settings:read", "settings:write"
-K_R, K_W = "api_keys:read", "api_keys:write"
-ANY = tuple(sorted(VALID_PERMISSIONS))  # /me works with any key
+M_C, M_R, M_U, M_D = (f"machines:{action}" for action in CRUD)
+V_C, V_R, V_U, V_D = (f"vms:{action}" for action in CRUD)
+D_C, D_R, D_U, D_D = (f"deployments:{action}" for action in CRUD)
+A_C, A_R, A_U, A_D = (f"automations:{action}" for action in CRUD)
+N_C, N_R, N_U, N_D = (f"networks:{action}" for action in CRUD)
+K_C, K_R, K_U, K_D = (f"api_keys:{action}" for action in CRUD)
+P_R, P_U, P_D = "apps:read", "apps:update", "apps:delete"
+U_C, U_R, U_U, U_D = (f"users:{action}" for action in CRUD)
+U_DEACTIVATE = "users:deactivate"
+C_W = "credentials:write"
+ANY_KEY = ()
 
-api_me = endpoint(GET=(ANY, me))
-api_machines = endpoint(GET=(M_R, machines_list), POST=(M_W, machines_create))
-api_machine = endpoint(GET=(M_R, machine_get), DELETE=(M_W, machine_delete))
+api_me = endpoint(GET=(ANY_KEY, me))
+api_machines = endpoint(GET=(M_R, machines_list), POST=(M_C, machines_create))
+api_machine = endpoint(GET=(M_R, machine_get), DELETE=(M_D, machine_delete))
 api_machine_metrics_history = endpoint(GET=(M_R, machine_history))
-api_machine_tunnels = endpoint(POST=(M_W, machine_tunnel_link))
-api_machine_tunnel = endpoint(DELETE=(M_W, machine_tunnel_unlink))
-api_machine_isos = endpoint(POST=(V_W, machine_iso_download))
-api_machine_shell_sessions = endpoint(GET=("shell", shell_sessions_list), POST=("shell", shell_session_create))
-api_machine_shell_session = endpoint(DELETE=("shell", shell_session_close))
-api_vm_options = endpoint(GET=(V_R, vm_options))
-api_vms = endpoint(GET=(V_R, vms_list), POST=(V_W, vms_create))
-api_vm = endpoint(GET=(V_R, vm_get), PATCH=(V_W, vm_update), DELETE=(V_W, vm_delete))
-api_vm_start = endpoint(POST=(V_W, _vm_power("start")))
-api_vm_stop = endpoint(POST=(V_W, _vm_power("stop")))
-api_vm_restart = endpoint(POST=(V_W, _vm_power("restart")))
-api_vm_sessions = endpoint(GET=(V_R, vm_sessions_list), POST=(V_W, vm_session_create))
-api_vm_session = endpoint(DELETE=(V_W, vm_session_close))
-api_launch_options = endpoint(GET=(V_R, launching.options_get))
-api_launches = endpoint(POST=(V_W, launching.launch_create))
-api_vm_launch = endpoint(GET=(V_R, launching.launch_get), DELETE=(V_W, launching.launch_cancel))
-api_vm_launch_content = endpoint(PUT=(V_W, launching.launch_upload))
+api_machine_tunnels = endpoint(POST=(N_U, machine_tunnel_link))
+api_machine_tunnel = endpoint(DELETE=(N_U, machine_tunnel_unlink))
+api_machine_isos = endpoint(POST=(V_C, machine_iso_download))
+api_machine_shell_sessions = endpoint(GET=(M_U, shell_sessions_list), POST=(M_U, shell_session_create))
+api_machine_shell_session = endpoint(DELETE=(M_U, shell_session_close))
+api_vm_options = endpoint(GET=((V_R, V_C), vm_options))
+api_vms = endpoint(GET=(V_R, vms_list), POST=(V_C, vms_create))
+api_vm = endpoint(GET=(V_R, vm_get), PATCH=(V_U, vm_update), DELETE=(V_D, vm_delete))
+api_vm_start = endpoint(POST=(V_U, _vm_power("start")))
+api_vm_stop = endpoint(POST=(V_U, _vm_power("stop")))
+api_vm_restart = endpoint(POST=(V_U, _vm_power("restart")))
+api_vm_sessions = endpoint(GET=(V_R, vm_sessions_list), POST=(V_U, vm_session_create))
+api_vm_session = endpoint(DELETE=(V_U, vm_session_close))
+api_launch_options = endpoint(GET=((V_R, V_C), launching.options_get))
+api_launches = endpoint(POST=(V_C, launching.launch_create))
+api_vm_launch = endpoint(GET=((V_R, V_C), launching.launch_get), DELETE=(V_C, launching.launch_cancel))
+api_vm_launch_content = endpoint(PUT=(V_C, launching.launch_upload))
 api_vm_shared_folder = endpoint(
-    GET=(V_R, shared.folder_get), PUT=(V_W, shared.folder_set), DELETE=(V_W, shared.folder_delete),
+    GET=(V_R, shared.folder_get), PUT=(V_U, shared.folder_set), DELETE=(V_U, shared.folder_delete),
 )
 api_vm_shared_files = endpoint(
-    GET=(V_R, shared.files_list), POST=(V_W, shared.files_create),
-    PATCH=(V_W, shared.files_move), DELETE=(V_W, shared.files_delete),
+    GET=(V_R, shared.files_list), POST=(V_U, shared.files_create),
+    PATCH=(V_U, shared.files_move), DELETE=(V_U, shared.files_delete),
 )
-api_vm_shared_content = endpoint(GET=(V_R, shared.content_get), PUT=(V_W, shared.content_put))
-api_image = endpoint(GET=(D_R, image_get))
-api_deployments = endpoint(GET=(D_R, deployments_list), POST=(D_W, deployments_create))
-api_deployment = endpoint(GET=(D_R, deployment_get), PATCH=(D_W, deployment_update), DELETE=(D_W, deployment_delete))
-api_deployment_start = endpoint(POST=(D_W, deployment_start))
-api_deployment_stop = endpoint(POST=(D_W, deployment_stop))
-api_restart_deployment = endpoint(POST=((D_W, RESTART_DEPLOYMENT_PERMISSION), deployment_restart))
+api_vm_shared_content = endpoint(GET=(V_R, shared.content_get), PUT=(V_U, shared.content_put))
+api_image = endpoint(GET=((D_R, D_C), image_get))
+api_deployments = endpoint(GET=(D_R, deployments_list), POST=(D_C, deployments_create))
+api_deployment = endpoint(GET=(D_R, deployment_get), PATCH=(D_U, deployment_update), DELETE=(D_D, deployment_delete))
+api_deployment_start = endpoint(POST=(D_U, deployment_start))
+api_deployment_stop = endpoint(POST=(D_U, deployment_stop))
+api_restart_deployment = endpoint(POST=(D_U, deployment_restart))
 api_deployment_metrics = endpoint(GET=(D_R, deployment_metrics))
 api_deployment_metrics_history = endpoint(GET=(D_R, deployment_history))
 api_deployment_public_routes = endpoint(
     GET=((D_R, N_R), deployment_routes_list),
-    POST=(N_W, deployment_route_create),
-    DELETE=(N_W, deployment_route_delete),
+    POST=(N_C, deployment_route_create),
+    DELETE=(N_D, deployment_route_delete),
 )
-api_deployment_public_route_options = endpoint(GET=((D_R, N_R), deployment_route_options))
+api_deployment_public_route_options = endpoint(GET=((N_R, N_C), deployment_route_options))
 api_pod_logs = endpoint(GET=(D_R, pod_logs))
-api_automations = endpoint(GET=(A_R, automations_list), POST=(A_W, automations_create))
-api_automation = endpoint(GET=(A_R, automation_get), PUT=(A_W, automation_update), DELETE=(A_W, automation_delete))
-api_automation_run = endpoint(POST=(A_W, automation_run))
-api_automation_enable = endpoint(POST=(A_W, _automation_state(True)))
-api_automation_disable = endpoint(POST=(A_W, _automation_state(False)))
-api_automation_clear_error_logs = endpoint(POST=(A_W, automation_clear_logs))
+api_automations = endpoint(GET=(A_R, automations_list), POST=(A_C, automations_create))
+api_automation = endpoint(GET=(A_R, automation_get), PUT=(A_U, automation_update), DELETE=(A_D, automation_delete))
+api_automation_run = endpoint(POST=(A_U, automation_run))
+api_automation_enable = endpoint(POST=(A_U, _automation_state(True)))
+api_automation_disable = endpoint(POST=(A_U, _automation_state(False)))
+api_automation_clear_error_logs = endpoint(POST=(A_U, automation_clear_logs))
 api_network = endpoint(GET=(N_R, network))
-api_network_public_route_options = endpoint(GET=(N_R, network_route_options))
-api_network_public_routes = endpoint(POST=(N_W, network_route_create), DELETE=(N_W, network_route_delete))
-api_settings = endpoint(GET=(S_R, settings_all))
-api_settings_kubernetes = endpoint(GET=(S_R, k8s_get), PUT=(S_W, k8s_put))
-api_settings_kubernetes_test = endpoint(POST=(S_W, k8s_test))
-api_settings_cloudflare = endpoint(GET=(S_R, cf_get), PUT=(S_W, cf_put))
-api_settings_cloudflare_test = endpoint(POST=(S_W, cf_test))
-api_settings_email = endpoint(GET=(S_R, email_get), PUT=(S_W, email_put))
-api_settings_email_test = endpoint(POST=(S_W, email_test))
-api_api_keys = endpoint(GET=(K_R, api_keys_list), POST=(K_W, api_keys_create))
-api_api_key = endpoint(GET=(K_R, api_key_get), DELETE=(K_W, api_key_revoke))
+api_network_public_route_options = endpoint(GET=((N_R, N_C), network_route_options))
+api_network_public_routes = endpoint(POST=(N_C, network_route_create), DELETE=(N_D, network_route_delete))
+api_network_log = endpoint(GET=("network_logs:read", network_log_get))
+# Credentials can only be written: the GETs say what is configured, never a secret.
+api_settings = endpoint(GET=(C_W, settings_all))
+api_settings_kubernetes = endpoint(GET=(C_W, k8s_get), PUT=(C_W, k8s_put))
+api_settings_kubernetes_test = endpoint(POST=(C_W, k8s_test))
+api_settings_cloudflare = endpoint(GET=(C_W, cf_get), PUT=(C_W, cf_put))
+api_settings_cloudflare_test = endpoint(POST=(C_W, cf_test))
+api_settings_email = endpoint(GET=(C_W, email_get), PUT=(C_W, email_put))
+api_settings_email_test = endpoint(POST=(C_W, email_test))
+api_api_keys = endpoint(GET=(K_R, api_keys_list), POST=(K_C, api_keys_create))
+api_api_key = endpoint(GET=(K_R, api_key_get), PATCH=(K_U, api_key_update), DELETE=(K_D, api_key_revoke))
+api_apps = endpoint(GET=(P_R, apps_list))
+api_app = endpoint(GET=(P_R, app_get), PATCH=(P_U, app_update), DELETE=(P_D, app_disconnect))
+api_users = endpoint(GET=(U_R, users_list), POST=(U_C, users_create))
+api_user = endpoint(GET=(U_R, user_get), PATCH=(U_U, user_update), DELETE=(U_D, user_delete))
+api_user_deactivate = endpoint(POST=(U_DEACTIVATE, _user_active(False)))
+api_user_activate = endpoint(POST=(U_DEACTIVATE, _user_active(True)))
 # Read-only on purpose: there is no endpoint that changes the audit log.
-api_audit_log = endpoint(GET=(AUDIT_LOG_READ_PERMISSION, audit_log_list))
-api_audit_log_entry = endpoint(GET=(AUDIT_LOG_READ_PERMISSION, audit_log_get))
+api_audit_log = endpoint(GET=("audit_log:read", audit_log_list))
+api_audit_log_entry = endpoint(GET=("audit_log:read", audit_log_get))

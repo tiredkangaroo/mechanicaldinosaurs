@@ -23,9 +23,9 @@ from django.views.decorators.csrf import csrf_exempt
 from .. import audit
 from ..api.base import authenticate_api_key, bearer_token
 from ..oauth import authenticate_access_token, protected_resource_metadata_url
-from ..api_key_permissions import AUDIT_LOG_READ_PERMISSION
 from ..models import AuditLog
-from .tools import AUDIT_LOG_TOOLS, TOOLS, TOOLS_BY_NAME
+from ..permissions import key_permissions
+from .tools import TOOLS, TOOLS_BY_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ SERVER_INFO = {
 }
 INSTRUCTIONS = (
     "Manage the Mechanical Dinosaurs console: machines and their VMs, Kubernetes deployments, "
-    "public routes through Cloudflare tunnels, automations, settings and API keys. "
+    "public routes through Cloudflare tunnels, automations, credentials, API keys, connected apps and users. "
     "Only the tools this API key's permissions allow are listed. Deployment names usually end "
     "in -deployment; use list_deployments or list_machines to find names before acting."
 )
@@ -100,17 +100,12 @@ def _required_permissions(tool):
 
 
 def available_tools(api_key):
-    """The tools this key can use: its permissions allow it (and, for the audit log, a superuser)."""
-    granted = set(api_key.permissions)
-    tools = []
-    for tool in TOOLS:
-        if tool.name in AUDIT_LOG_TOOLS and not (
-            api_key.user.is_superuser and AUDIT_LOG_READ_PERMISSION in granted
-        ):
-            continue
-        if _required_permissions(tool) & granted:
-            tools.append(tool)
-    return tools
+    """The tools that this key's permissions allow."""
+    granted = key_permissions(api_key)
+    return [
+        tool for tool in TOOLS
+        if not (required := _required_permissions(tool)) or required & granted
+    ]
 
 
 def _check_arguments(tool, arguments):

@@ -6,15 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="same-origin" />
     <title>Connect an app</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
+    <script src="{% static 'permissions.js' %}?v=20261231-1" defer></script>
     <style>
       .oauth-consent { width: min(560px, 100%); }
       .oauth-consent h1 { margin: 0; font-size: 22px; }
       .oauth-consent p { margin: 0; line-height: 1.5; }
-      .oauth-consent fieldset { display: flex; flex-direction: column; gap: 8px; }
-      .oauth-consent .checkbox-group { flex-wrap: nowrap; align-items: flex-start; gap: 9px; }
-      .oauth-consent .checkbox-group input { margin-top: 3px; flex: none; }
       .oauth-consent .form-actions { display: flex; gap: 10px; }
     </style>
   </head>
@@ -48,15 +46,7 @@
         {% endif %}
         {% if error %}<div class="error-flash" role="alert">{{ error }}</div>{% endif %}
 
-        <fieldset class="form-group">
-          <legend>Permissions</legend>
-          {% for value, label, checked in permissions %}
-          <label class="checkbox-group">
-            <input type="checkbox" name="permissions" value="{{ value }}" {% if checked %}checked{% endif %} />
-            <span>{{ label }}</span>
-          </label>
-          {% endfor %}
-        </fieldset>
+        {% include "partials/permission_grid.html" %}
 
         {% for name, value in params.items %}{% if value %}
         <input type="hidden" name="{{ name }}" value="{{ value }}" />

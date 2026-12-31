@@ -1,0 +1,5 @@
+{# summary: from permissions.permission_summary #}
+<ul class="permission-summary" aria-label="Permissions">
+  {% for label, actions in summary %}<li><strong>{{ label }}</strong> {{ actions }}</li>
+  {% empty %}<li>No permissions</li>{% endfor %}
+</ul>

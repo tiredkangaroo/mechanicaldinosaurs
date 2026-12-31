@@ -87,7 +87,7 @@
   const addressRows = () => $$("[data-address-row]", addressList);
 
   async function loadRoutes() {
-    if (routesRequested) return;
+    if (routesRequested || !form.dataset.routesUrl) return; // no URL: they may not create addresses
     routesRequested = true;
     const status = $("[data-routes-status]");
     setStatus(status, "Loading your domains…");

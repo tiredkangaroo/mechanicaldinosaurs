@@ -7,6 +7,7 @@ from django.shortcuts import HttpResponse, redirect, render, reverse
 from django.views.decorators.http import require_POST
 
 from . import audit
+from .access import redirect_if_allowed
 from .api.base import respond, ui_endpoint
 from .disconnect_session import disconnect_session
 from .machine_views import get_machine
@@ -299,7 +300,7 @@ def create_vm(request, machine_name):
                 disk_gb=request.POST.get('disk_gb'),
                 graphics_type=request.POST.get('graphics_type'),
             )
-            return redirect('vm_detail', machine_name=machine_name, vm_name=name)
+            return redirect_if_allowed(request, 'vm_detail', machine_name=machine_name, vm_name=name)
         options = vm_create_options(machine)
     except OperationError as error:
         return _error_response(request, error)
@@ -336,13 +337,13 @@ def vm_edit(request, machine_name, vm_name):
             }
             try:
                 update_vm(machine, vm_name, **values)
-                return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
+                return redirect_if_allowed(request, 'vm_detail', machine_name=machine_name, vm_name=vm_name)
             except OperationError as failure:
                 error = failure
                 audit.annotate(request, error=error.message)
         vm = get_vm(machine, vm_name)
         if vm.get('status') != 'stopped' and error is None:
-            return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
+            return redirect_if_allowed(request, 'vm_detail', machine_name=machine_name, vm_name=vm_name)
         options = vm_create_options(machine)
     except OperationError as failure:
         return _error_response(request, failure)
@@ -374,7 +375,7 @@ def _power_view(action):
             vm_power_action(machine, vm_name, action, force=request.POST.get('force') == 'true')
         except OperationError as error:
             return _error_response(request, error)
-        return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
+        return redirect_if_allowed(request, 'vm_detail', machine_name=machine_name, vm_name=vm_name)
     view.__name__ = f"vm_{action}"
     return view
 
@@ -391,7 +392,7 @@ def vm_delete(request, machine_name, vm_name):
         delete_vm(get_machine(machine_name), vm_name)
     except OperationError as error:
         return _error_response(request, error)
-    return redirect('machine_detail', machine_name=machine_name)
+    return redirect_if_allowed(request, 'machine_detail', machine_name=machine_name)
 
 
 @login_required
@@ -409,7 +410,7 @@ def vm_connect(request, machine_name, vm_name):
             )
         return _error_response(request, error)
     audit.annotate(request, metadata={"session_id": session.session_id})
-    return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
+    return redirect_if_allowed(request, 'vm_detail', machine_name=machine_name, vm_name=vm_name)
 
 
 def _open_display(request, machine_name, vm_name):
@@ -429,7 +430,7 @@ def vm_disconnect(request, machine_name, vm_name, session_id):
         close_session(machine, session_id, proxy_urls=vm_session_urls(machine, vm_name))
     except OperationError as error:
         return _error_response(request, error)
-    return redirect('vm_detail', machine_name=machine_name, vm_name=vm_name)
+    return redirect_if_allowed(request, 'vm_detail', machine_name=machine_name, vm_name=vm_name)
 
 
 @login_required

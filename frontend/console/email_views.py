@@ -188,7 +188,7 @@ def email_settings(request):
         "linked_apis.html",
         linked_api_context(
             "email",
-            user=request.user,
+            request,
             email_address=email_address,
             email_domain=domain,
             test_email=test_email,
