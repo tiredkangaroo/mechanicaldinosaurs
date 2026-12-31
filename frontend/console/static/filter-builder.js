@@ -1,6 +1,9 @@
 // The Filter button and its panel: conditions of a field, an operator and any number of
-// values. createFilterBuilder(root, fields, onChange) returns value() and set().
+// values. createFilterBuilder(root, fields, onChange, options) returns value() and set().
+// Options: groups, to allow groups of conditions, and noun, what is being filtered.
 //
+// A field's type decides its operators: text, number, time, choice, yesno or json. With
+// "empty" it can also be filtered by whether it has a value. Logs have fields without a type:
 // A field with options lets you pick from them; the others take what you type, separated by
 // spaces or commas (only commas with "phrases"). A "time" field takes one moment. Options
 // can come from the network, so they are only ever added as text.
@@ -21,10 +24,77 @@
     return element;
   }
 
-  const operators = (field) => field.time ? [["after", "is on or after"], ["before", "is before"]] : [
+  const PICK = [["any", "is any of"], ["none", "is none of"]];
+  const CONTAINS = [["contains", "contains any of"], ["excludes", "contains none of"]];
+  const MOMENTS = [["after", "is on or after"], ["before", "is before"], ["last", "is in the last"], ["next", "is in the next"]];
+  const TYPES = {
+    text: [...CONTAINS, ...PICK, ["starts", "starts with"], ["ends", "ends with"]],
+    number: [["any", "="], ["none", "≠"], ["lt", "<"], ["lte", "≤"], ["gt", ">"], ["gte", "≥"]],
+    time: MOMENTS,
+    choice: PICK,
+    yesno: [["any", "is"]],
+    json: CONTAINS,
+  };
+  const EMPTY = [["empty", "is empty"], ["filled", "is not empty"]];
+  const UNITS = [["h", "hours"], ["d", "days"], ["w", "weeks"], ["m", "months"]];
+  const MAX_DEPTH = 3; // the filters themselves, and groups in groups
+
+  const operators = (field) => field.type ? [...TYPES[field.type], ...(field.empty ? EMPTY : [])] : field.time ? [["after", "is on or after"], ["before", "is before"]] : [
     ...(field.partial ? [["contains", "contains any of"], ["excludes", "contains none of"]] : []),
     ["any", "is any of"], ["none", "is none of"],
   ];
+
+  // What the values are entered with. Changing to an operator with another one clears them.
+  function controlFor(field, op) {
+    if (op === "empty" || op === "filled") return noControl;
+    if (op === "last" || op === "next") return spanControl;
+    if (field.time || field.type === "time") return timeControl;
+    if (field.type === "number") return numberControl;
+    if (field.type === "yesno") return yesNoControl;
+    return valuesControl;
+  }
+
+  const noControl = () => make("span", { className: "filter-none" });
+
+  function numberControl(field, values, onChange) {
+    const input = make("input", { type: "number", step: "any", className: "filter-single", value: values[0] ?? "" });
+    input.setAttribute("aria-label", `${field.label} value`);
+    let waiting;
+    input.addEventListener("input", () => {
+      clearTimeout(waiting);
+      waiting = setTimeout(() => {
+        values.splice(0, values.length, ...(input.value === "" ? [] : [input.value]));
+        onChange();
+      }, 300);
+    });
+    return input;
+  }
+
+  function yesNoControl(field, values, onChange) {
+    if (!values.length) values.push(field.options[0].value);
+    const control = select(`${field.label} value`, field.options.map(({ value, label }) => [value, label]), values[0], (value) => {
+      values.splice(0, values.length, value);
+      onChange();
+    });
+    control.classList.add("filter-single");
+    return control;
+  }
+
+  // A length of time, kept as "7d".
+  function spanControl(field, values, onChange) {
+    const saved = /^(\d+)([hdwm])$/.exec(values[0] ?? "") || ["", "7", "d"];
+    const amount = make("input", { type: "number", min: 1, max: 9999, value: saved[1] });
+    amount.setAttribute("aria-label", "How many");
+    const unit = select("Unit", UNITS, saved[2], update);
+    function update() {
+      const valid = /^[1-9]\d{0,3}$/.test(amount.value);
+      values.splice(0, values.length, ...(valid ? [amount.value + unit.value] : []));
+      onChange();
+    }
+    values.splice(0, values.length, saved[1] + saved[2]);
+    amount.addEventListener("change", update);
+    return make("div", { className: "filter-span" }, amount, unit);
+  }
 
   // One moment, entered in the browser's time zone and kept as UTC.
   function timeControl(field, values, onChange) {
@@ -180,18 +250,25 @@
     return box;
   }
 
-  window.createFilterBuilder = (root, fields, onChange) => {
+  window.createFilterBuilder = (root, fields, onChange, { groups = false, noun = "entries" } = {}) => {
     const button = root.querySelector(".filter-button");
     const panel = root.querySelector(".filter-panel");
     const byName = new Map(fields.map((field) => [field.name, field]));
-    let conditions = [];
-    let match = "all";
+    // A group is { match, conditions }, and its conditions can be groups too.
+    let all = { match: "all", conditions: [] };
+    let rows = new Map(); // what is shown for each condition and group
 
-    const complete = () => conditions.filter((condition) => condition.values.length);
+    const isGroup = (entry) => Array.isArray(entry.conditions);
+    const flat = (group) => group.conditions.flatMap((entry) => (isGroup(entry) ? flat(entry) : [entry]));
+    // without what isn't filled in yet
+    const complete = (group) => group.conditions.map((entry) => (isGroup(entry) ? { match: entry.match, conditions: complete(entry) } : entry))
+      .filter((entry) => (isGroup(entry) ? entry.conditions.length : entry.values.length || controlFor(byName.get(entry.field), entry.op) === noControl));
     const blank = (field) => ({ field: field.name, op: operators(field)[0][0], values: [] });
+    // the next field without a condition
+    const next = () => blank(fields.find(({ name }) => !flat(all).some((condition) => condition.field === name)) || fields[0]);
 
     function renderButton() {
-      const names = [...new Set(complete().map((condition) => byName.get(condition.field).label))];
+      const names = [...new Set(flat({ conditions: complete(all) }).map((condition) => byName.get(condition.field).label))];
       button.querySelector("span").textContent = names.length ? `Filtered by ${names.join(", ")}` : "Filter";
       button.classList.toggle("is-filtered", names.length > 0);
     }
@@ -201,63 +278,114 @@
       onChange();
     }
 
-    function joint(index) {
+    function focusValue(condition) {
+      const inputs = ".filter-values input, .filter-time, .filter-single, .filter-span input";
+      const row = rows.get(condition);
+      (row.querySelector(inputs) || row.querySelector("select")).focus();
+    }
+
+    function joint(group, index) {
       if (index === 0) return make("span", { className: "filter-joint", textContent: "Where" });
-      if (index > 1) return make("span", { className: "filter-joint", textContent: match === "any" ? "or" : "and" });
-      return select("How conditions combine", [["all", "and"], ["any", "or"]], match, (value) => {
-        match = value;
+      if (index > 1) return make("span", { className: "filter-joint", textContent: group.match === "any" ? "or" : "and" });
+      return select("How conditions combine", [["all", "and"], ["any", "or"]], group.match, (value) => {
+        group.match = value;
         renderPanel();
-        panel.querySelectorAll(".filter-row")[1].querySelector("select").focus();
+        rows.get(group.conditions[1]).querySelector("select").focus();
         changed();
       });
     }
 
-    function row(condition, index) {
-      const field = byName.get(condition.field);
+    function removeButton(group, entry, label) {
       const remove = make("button", { type: "button", className: "filter-remove", textContent: "×" });
-      remove.setAttribute("aria-label", `Remove the ${field.label} condition`);
+      remove.setAttribute("aria-label", label);
       remove.addEventListener("click", () => {
-        conditions.splice(index, 1);
+        group.conditions.splice(group.conditions.indexOf(entry), 1);
         renderPanel();
-        panel.querySelector(".filter-add").focus();
+        panel.querySelector(":scope > .filter-actions .filter-add").focus();
         changed();
       });
+      return remove;
+    }
+
+    function conditionRow(group, condition, index) {
+      const field = byName.get(condition.field);
+      const control = controlFor(field, condition.op);
       return make("div", { className: "filter-row" },
-        joint(index),
+        joint(group, index),
         select("Field", fields.map(({ name, label }) => [name, label]), field.name, (name) => {
-          conditions[index] = blank(byName.get(name));
+          const other = blank(byName.get(name));
+          group.conditions[index] = other;
           renderPanel();
-          panel.querySelectorAll(".filter-row")[index].querySelector(".filter-values input, .filter-time").focus();
+          focusValue(other);
           changed();
         }),
         select("Operator", operators(field), condition.op, (op) => {
           condition.op = op;
+          if (controlFor(field, op) !== control) {
+            condition.values = [];
+            renderPanel();
+            focusValue(condition);
+          }
           changed();
         }),
-        (field.time ? timeControl : valuesControl)(field, condition.values, changed),
-        remove,
+        control(field, condition.values, changed),
+        removeButton(group, condition, `Remove the ${field.label} condition`),
       );
     }
 
-    function renderPanel() {
+    function groupRow(group, inner, index, depth) {
+      const box = make("div", { className: "filter-nested" }, ...entriesOf(inner, depth), actions(inner, depth));
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", "Condition group");
+      return make("div", { className: "filter-row filter-group-row" }, joint(group, index), box, removeButton(group, inner, "Remove the group"));
+    }
+
+    function entriesOf(group, depth) {
+      return group.conditions.map((entry, index) => {
+        const row = isGroup(entry) ? groupRow(group, entry, index, depth + 1) : conditionRow(group, entry, index);
+        rows.set(entry, row);
+        return row;
+      });
+    }
+
+    function actions(group, depth) {
       const add = make("button", { type: "button", className: "filter-add", textContent: "+ Add condition" });
       add.addEventListener("click", () => {
-        // the next field without a condition
-        conditions.push(blank(fields.find(({ name }) => !conditions.some((condition) => condition.field === name)) || fields[0]));
+        const condition = next();
+        group.conditions.push(condition);
         renderPanel();
-        [...panel.querySelectorAll(".filter-values input, .filter-time")].at(-1).focus();
+        focusValue(condition);
+        changed(); // some have a value from the start
       });
-      const clear = make("button", { type: "button", className: "filter-clear", textContent: "Clear all", hidden: !conditions.length });
+      const box = make("div", { className: "filter-actions" }, add);
+      if (groups && depth < MAX_DEPTH) {
+        const addGroup = make("button", { type: "button", className: "filter-add-group", textContent: "+ Add group" });
+        addGroup.addEventListener("click", () => {
+          const condition = next();
+          group.conditions.push({ match: "any", conditions: [condition] });
+          renderPanel();
+          focusValue(condition);
+          changed();
+        });
+        box.append(addGroup);
+      }
+      return box;
+    }
+
+    function renderPanel() {
+      rows = new Map();
+      const clear = make("button", { type: "button", className: "filter-clear", textContent: "Clear all", hidden: !all.conditions.length });
       clear.addEventListener("click", () => {
-        conditions = [];
+        all = { match: "all", conditions: [] };
         renderPanel();
         panel.querySelector(".filter-add").focus();
         changed();
       });
+      const bottom = actions(all, 1);
+      bottom.append(clear);
       panel.replaceChildren(
-        make("p", { textContent: conditions.length ? "Show entries" : "No filters yet. Add a condition to narrow the log down." }),
-        ...conditions.map(row),
-        make("div", { className: "filter-actions" }, add, clear),
+        make("p", { textContent: all.conditions.length ? `Show ${noun}` : `No filters yet. Add a condition to show fewer ${noun}.` }),
+        ...entriesOf(all, 1), bottom,
       );
     }
 
@@ -266,7 +394,7 @@
       panel.hidden = !open;
       button.setAttribute("aria-expanded", String(open));
       if (!open) return;
-      if (!conditions.length) conditions.push(blank(fields[0]));
+      if (!all.conditions.length) all.conditions.push(blank(fields[0]));
       renderPanel();
     }
 
@@ -279,15 +407,25 @@
     // pointerdown, as a click may have replaced what was clicked by the time it gets here
     document.addEventListener("pointerdown", (event) => { if (!root.contains(event.target)) toggle(false); });
 
+    // from the page's address, so it can be anything
+    function read(saved, depth = 1) {
+      return (Array.isArray(saved) ? saved : []).flatMap((entry) => {
+        if (Array.isArray(entry?.conditions)) {
+          const conditions = groups && depth < MAX_DEPTH ? read(entry.conditions, depth + 1) : [];
+          return conditions.length ? [{ match: entry.match === "any" ? "any" : "all", conditions }] : [];
+        }
+        const field = byName.get(entry?.field);
+        const values = entry?.values ?? [];
+        const valid = field && operators(field).some(([op]) => op === entry.op)
+          && Array.isArray(values) && values.every((value) => typeof value === "string" && value);
+        return valid ? [{ field: entry.field, op: entry.op, values: [...new Set(values)] }] : [];
+      });
+    }
+
     return {
-      value: () => ({ conditions: complete(), match }),
-      set(saved, savedMatch) { // from the page's address, so it can be anything
-        conditions = (Array.isArray(saved) ? saved : []).filter((condition) => {
-          const field = byName.get(condition?.field);
-          return field && operators(field).some(([op]) => op === condition.op)
-            && Array.isArray(condition.values) && condition.values.every((value) => typeof value === "string" && value);
-        }).map(({ field, op, values }) => ({ field, op, values: [...new Set(values)] }));
-        match = savedMatch === "any" ? "any" : "all";
+      value: () => ({ conditions: complete(all), match: all.match }),
+      set(saved, savedMatch) {
+        all = { match: savedMatch === "any" ? "any" : "all", conditions: read(saved) };
         renderButton();
         if (!panel.hidden) renderPanel();
       },

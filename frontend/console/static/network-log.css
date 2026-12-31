@@ -18,12 +18,17 @@
 .filter-joint { min-height: 38px; display: flex; align-items: center; padding-left: 8px; color: var(--app-muted); font-size: 13px; }
 .app-page .filter-row .filter-remove { width: 32px; min-height: 38px; border: 0; padding: 0; background: transparent; color: var(--app-muted); font-size: 18px; line-height: 1; }
 .app-page .filter-row .filter-remove:hover { background: var(--app-danger-soft); color: var(--app-danger); }
-.filter-actions { display: flex; justify-content: space-between; margin-top: 4px; }
+.filter-actions { display: flex; flex-wrap: wrap; margin-top: 4px; }
+.filter-actions .filter-clear { margin-left: auto; }
 .app-page .filter-actions button { min-height: 32px; border: 0; padding: 4px 8px; background: transparent; color: var(--app-ink); }
 .app-page .filter-actions button:hover { background: var(--app-fill); }
 .app-page .filter-actions .filter-clear { color: var(--app-muted); }
 
-.app-page .filter-row .filter-time { width: 100%; min-width: 0; }
+.app-page .filter-row :is(.filter-time, .filter-single) { width: 100%; min-width: 0; }
+.filter-span { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.app-page .filter-span > * { width: 100%; min-width: 0; }
+.filter-row.filter-group-row { grid-template-columns: 78px minmax(0, 1fr) 32px; }
+.filter-nested { border: 1px solid var(--app-line); border-radius: 8px; padding: 8px; background: var(--app-surface-soft); }
 .filter-values {
   position: relative; min-width: 0; min-height: 38px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
   border: 1px solid var(--app-line); border-radius: 6px; padding: 4px 6px; background: var(--app-surface); cursor: text;
@@ -73,6 +78,9 @@
   .filter-row > :nth-child(3) { grid-area: 2 / 2; }
   .filter-row > :nth-child(4) { grid-area: 3 / 2; }
   .filter-row > :nth-child(5) { grid-area: 1 / 3; }
+  .filter-row.filter-group-row { grid-template-columns: minmax(0, 1fr) 32px; }
+  .filter-group-row > .filter-nested { grid-area: 2 / 1 / auto / span 2; }
+  .filter-group-row > .filter-remove { grid-area: 1 / 2; }
   .netlog-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .netlog-table table, .netlog-table tbody { display: block; }
   .netlog-table tr { display: flex; flex-wrap: wrap; gap: 3px 12px; border-bottom: 1px solid var(--app-line); padding: 11px 8px; }

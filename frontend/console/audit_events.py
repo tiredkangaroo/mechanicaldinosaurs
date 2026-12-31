@@ -505,7 +505,11 @@ EVENTS.update({
     },
     "admin_database": Event("database.viewed", "Viewed the database tables", "database"),
     "admin_table": Event("database.table_viewed", "Viewed the database table {table}", "database", "{table}"),
-    # which fields were changed is recorded, but not their values
+    # what was changed, from what to what, is added by the views; of JSON only where
+    "admin_cell": {
+        "GET": Event("database.record_viewed", "Viewed a value of {table}: {record}", *RECORD),
+        "POST": Event("database.record_changed", "Changed a record of {table}: {record}", *RECORD),
+    },
     "admin_record": {
         "GET": Event("database.record_viewed", "Viewed a record of {table}: {record}", *RECORD),
         "POST": Event("database.record_changed", "Changed a record of {table}: {record}", *RECORD),

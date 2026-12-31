@@ -1,6 +1,7 @@
 """The admin pages."""
 
 import json
+import uuid
 from datetime import timedelta
 
 from django.contrib.auth.models import User
@@ -10,8 +11,11 @@ from django.urls import reverse
 from django.utils import timezone
 
 from .access import ROUTES, SUPERUSER
-from .admin_database import _can_add, _is_secret, _tables
-from .models import APIKey, AuditLog, Automation, Machine, OAuthClient, RegistryCredential
+from .admin_database import DELETE_ONLY, READ_ONLY, _can_add, _is_secret, _tables
+from .models import (
+    APIKey, AuditLog, Automation, Deployment, DeploymentUsage, Machine, MachineUsage, NetworkLogEntry, OAuthClient,
+    ProxySession, RegistryCredential, UserInvite,
+)
 from .permissions import PERMISSIONS, user_permissions
 from .testing import full_user, user_with
 from .tests import APITestCase, _make_key
@@ -26,9 +30,9 @@ class AdminTestCase(APITestCase):
 class AccessTests(AdminTestCase):
     def test_only_for_superusers(self):
         names = [name for name, needed in ROUTES.items() if needed == SUPERUSER]
-        self.assertEqual(len(names), 9)
+        self.assertEqual(len(names), 10)
         arguments = {"admin_user": [self.admin.pk], **dict.fromkeys(
-            ("admin_table", "admin_record", "admin_delete"), ["console.machine"])}
+            ("admin_table", "admin_cell", "admin_record", "admin_delete"), ["console.machine"])}
         self.assertContains(self.client.get("/"), reverse("admin_overview"))
         self.client.force_login(full_user("everything", is_staff=True))
         self.assertNotContains(self.client.get("/"), reverse("admin_overview"))
@@ -166,10 +170,12 @@ class UserPageTests(AdminTestCase):
         self.assertTrue(AuditLog.objects.filter(action="user.deleted", description="Deleted user api-user").exists())
 
 
-class DatabaseTests(AdminTestCase):
+class DatabaseTestCase(AdminTestCase):
     def url(self, name, table, **query):
         return reverse(name, args=[table], query=query or None)
 
+
+class DatabaseTests(DatabaseTestCase):
     def test_every_table_opens_without_showing_secrets(self):
         Machine.objects.create(name="box", hostport="h:1", secret_key="very-secret-1")
         client = OAuthClient.objects.create(client_id="c", name="App", redirect_uris=[], client_secret_hash="very-secret-2")
@@ -220,12 +226,14 @@ class DatabaseTests(AdminTestCase):
         self.assertNotIn("s2", str(list(AuditLog.objects.values("metadata", "description"))))
 
     def test_json_is_checked(self):
-        Automation.objects.create(automation_id="a", json_data={"name": "x"})
+        Automation.objects.create(automation_id="a", json_data={"id": "a", "name": "x"})
         url = self.url("admin_record", "console.automation", pk="a")
         self.assertContains(self.client.get(url), "&quot;name&quot;: &quot;x&quot;")
         response = self.client.post(url, {"json_data": '{"name": '})
         self.assertContains(response, "Enter a valid JSON.", status_code=400)
-        self.assertEqual(Automation.objects.get().json_data, {"name": "x"})
+        for value in ('{"name": "y"}', '{"id": "b"}', "[]"):  # the dashboard would break
+            self.assertEqual(self.client.post(url, {"json_data": value}).status_code, 400, value)
+        self.assertEqual(Automation.objects.get().json_data, {"id": "a", "name": "x"})
 
     def test_the_audit_log_cannot_be_changed(self):
         entry = AuditLog.objects.create(action="x", description="x", ipaddr="1.1.1.1")
@@ -276,3 +284,243 @@ class DatabaseTests(AdminTestCase):
             self.url("admin_record", "console.deployment", pk="abc"), self.url("admin_record", "console.networklogentry", pk="9" * 40),
         ):
             self.assertEqual(self.client.get(url).status_code, 404, url)
+
+
+class DatabaseFilterTests(DatabaseTestCase):
+    def found(self, table, *filters, match="all", **query):
+        response = self.client.get(self.url("admin_table", table, filters=json.dumps(filters), match=match, **query))
+        self.assertEqual(response.status_code, 200, response.context["error"])
+        return sorted(str(row["pk"]) for row in response.context["rows"])
+
+    def is_(self, field, op, *values):
+        return {"field": field, "op": op, "values": list(values)}
+
+    def test_text(self):
+        for name, service in (("web", "web-svc"), ("worker", None), ("api", "")):
+            Deployment.objects.create(name=name, namespace="prod", replicas_desired=len(name), service_name=service)
+        names = {str(d.pk): d.name for d in Deployment.objects.all()}
+
+        def found(*filters, **kwargs):
+            return sorted(names[pk] for pk in self.found("console.deployment", *filters, **kwargs))
+        for condition, expected in (
+            (self.is_("name", "contains", "W"), ["web", "worker"]), (self.is_("name", "excludes", "w"), ["api"]),
+            (self.is_("name", "any", "web", "api"), ["api", "web"]), (self.is_("name", "none", "web"), ["api", "worker"]),
+            (self.is_("name", "starts", "WO"), ["worker"]), (self.is_("name", "ends", "b"), ["web"]),
+            (self.is_("service_name", "empty"), ["api", "worker"]), (self.is_("service_name", "filled"), ["web"]),
+            (self.is_("service_name", "excludes", "svc"), ["api", "worker"]),
+            (self.is_("replicas_desired", "any", "3"), ["api", "web"]), (self.is_("replicas_desired", "none", "3"), ["worker"]),
+            (self.is_("replicas_desired", "gt", "3"), ["worker"]), (self.is_("replicas_desired", "lte", "3"), ["api", "web"]),
+            (self.is_("replicas_desired", "gte", "6"), ["worker"]), (self.is_("replicas_desired", "lt", "3"), []),
+        ):
+            self.assertEqual(found(condition), expected, condition)
+        # (starts with w) and (ends with b, or has 6 replicas and (no service))
+        group = {"match": "any", "conditions": [
+            self.is_("name", "ends", "i"),
+            {"match": "all", "conditions": [self.is_("replicas_desired", "any", "6"), self.is_("service_name", "empty")]},
+        ]}
+        self.assertEqual(found(group), ["api", "worker"])
+        self.assertEqual(found(self.is_("name", "starts", "w"), group), ["worker"])
+        self.assertEqual(found(self.is_("name", "any", "web"), group, match="any"), ["api", "web", "worker"])
+        self.assertEqual(found(self.is_("name", "any", "web"), {"match": "any", "conditions": []}, match="any"), ["web"])
+        self.assertEqual(found(self.is_("name", "starts", "w"), q="web"), ["web"])
+
+    def test_times_choices_and_related_records(self):
+        now = timezone.now()
+        one, two = (Machine.objects.create(name=name, hostport="h", secret_key="s") for name in ("one", "two"))
+        for name, machine, days in (("old", one, 40), ("new", two, 2)):
+            session = ProxySession.objects.create(session_id=name, machine=machine, proxy_url="u", claimed=name == "old")
+            ProxySession.objects.filter(pk=session.pk).update(created_at=now - timedelta(days=days))
+        ids = {s.session_id: str(s.pk) for s in ProxySession.objects.all()}
+        for condition, expected in (
+            (self.is_("machine", "any", "one"), "old"), (self.is_("machine", "none", "one"), "new"),
+            (self.is_("claimed", "any", "True"), "old"), (self.is_("claimed", "any", "False"), "new"),
+            (self.is_("created_at", "last", "3d"), "new"), (self.is_("created_at", "before", (now - timedelta(days=9)).isoformat()), "old"),
+            (self.is_("created_at", "after", (now - timedelta(days=9)).isoformat()), "new"),
+        ):
+            self.assertEqual(self.found("console.proxysession", condition), [ids[expected]], condition)
+        self.assertEqual(self.found("console.proxysession", self.is_("created_at", "next", "3d")), [])
+        invite = UserInvite.objects.create(
+            email="a@example.org", token_hash="h", invited_by=self.admin, sent_at=now, expires_at=now + timedelta(days=2))
+        self.assertEqual(self.found("console.userinvite", self.is_("expires_at", "next", "1w")), [str(invite.pk)])
+        self.assertEqual(self.found("console.auditlog", self.is_("outcome", "none", "success")), [])
+
+    def test_network_log_types(self):
+        now = timezone.now()
+        for ip in ("198.51.100.1", None):
+            NetworkLogEntry.objects.create(
+                key=uuid.uuid4(), machine="m", incoming=True, protocol="tcp", remote_ip=ip, port=1, local=False,
+                ongoing=False, connections=1, bytes_sent=2**40, bytes_received=1, first_seen=now, last_seen=now)
+        first, second = NetworkLogEntry.objects.order_by("pk")
+        table = "console.networklogentry"
+        for op, values, expected in (
+            ("any", ["198.51.100.1"], first), ("contains", ["51.1"], first), ("starts", ["198."], first), ("empty", [], second),
+        ):
+            self.assertEqual(self.found(table, self.is_("remote_ip", op, *values)), [str(expected.pk)], op)
+        self.assertEqual(self.found(table, self.is_("key", "any", str(first.key))), [str(first.pk)])
+        self.assertEqual(self.found(table, self.is_("key", "starts", str(first.key)[:8])), [str(first.pk)])
+        self.assertEqual(len(self.found(table, self.is_("bytes_sent", "gt", "1000000000000"))), 2)
+
+    def test_every_field_can_be_used_in_every_way_it_offers(self):
+        values = {"number": "1", "time": timezone.now().isoformat(), "json": "x", "text": "x"}
+        operators = {
+            "text": ["contains", "excludes", "any", "none", "starts", "ends"], "json": ["contains", "excludes"],
+            "number": ["any", "none", "lt", "lte", "gt", "gte"], "time": ["after", "before"], "choice": ["any", "none"], "yesno": ["any"],
+        }
+        for table in _tables():
+            for field in self.client.get(self.url("admin_table", table)).context["filters"]:
+                value = values.get(field["type"]) or next((o["value"] for o in field["options"]), None)
+                if field["name"] == "key":
+                    value = str(uuid.uuid4())
+                elif field["name"] == "remote_ip":
+                    value = "10.0.0.1"
+                filters = [self.is_(field["name"], op, value) for op in operators[field["type"]]] if value else []
+                filters += [self.is_(field["name"], op) for op in (["empty", "filled"] if field["empty"] else [])]
+                if filters:
+                    with self.subTest(table=table, field=field["name"]):
+                        self.found(table, *filters, match="any")
+
+    def test_what_cannot_be_filtered(self):
+        Machine.objects.create(name="box", hostport="h:1", secret_key="needle")
+        deep = {"conditions": [{"conditions": [{"conditions": [self.is_("name", "any", "x")]}]}]}
+        for filters in (
+            [self.is_("secret_key", "contains", "needle")], [self.is_("secret_key", "filled")], [self.is_("hostport", "gt", "1")],
+            [deep], [{"conditions": [self.is_("name", "any", "x")] * 21}], [{"conditions": "x"}],
+            [{"match": "none", "conditions": [self.is_("name", "any", "x")]}], [self.is_("name", "contains")],
+        ):
+            response = self.client.get(self.url("admin_table", "console.machine", filters=json.dumps(filters)))
+            self.assertEqual((response.status_code, response.context["rows"]), (400, []), filters)
+        for table, condition in (
+            ("console.deployment", self.is_("replicas_desired", "gt", "many")), ("console.proxysession", self.is_("created_at", "last", "0d")),
+            ("console.networklogentry", self.is_("remote_ip", "any", "nope")), ("console.networklogentry", self.is_("key", "any", "nope")),
+            ("console.machineusage", self.is_("cpu_percent", "gt", "nan")),
+        ):
+            self.assertEqual(self.client.get(self.url("admin_table", table, filters=json.dumps([condition]))).status_code, 400, condition)
+
+    def test_sorting_and_pages_keep_the_filters(self):
+        now = timezone.now()
+        MachineUsage.objects.bulk_create(MachineUsage(
+            machine="m", resolution=60, sampled_at=now - timedelta(minutes=n), samples=1, cpu_percent=n, cpu_percent_max=n,
+            memory_used_bytes=1, memory_used_bytes_max=1, memory_capacity_bytes=1, storage_used_bytes=1, storage_capacity_bytes=1,
+        ) for n in range(120))
+        page = self.client.get(self.url(
+            "admin_table", "console.machineusage", filters=json.dumps([self.is_("cpu_percent", "gte", "10")]), sort="cpu_percent"))
+        self.assertEqual(page.context["page"].paginator.count, 110)
+        second = self.client.get(self.url("admin_table", "console.machineusage") + page.context["next_url"])
+        self.assertEqual((second.context["page"].number, second.context["page"].paginator.count, second.context["sort"]), (2, 110, "cpu_percent"))
+
+
+class CellTests(DatabaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.deployment = Deployment.objects.create(name="web", namespace="prod", replicas_desired=1)
+
+    def open(self, table, pk, field):
+        return self.client.get(self.url("admin_cell", table, pk=pk, field=field))
+
+    def save(self, table, pk, field, value, version=None):
+        version = version or self.open(table, pk, field).json().get("version", "")
+        return self.client.post(self.url("admin_cell", table), {"pk": pk, "field": field, "version": version, field: value})
+
+    def test_the_table_says_what_can_be_edited(self):
+        page = self.client.get(self.url("admin_table", "console.deployment"))
+        self.assertContains(page, "Make edits")
+        self.assertNotContains(page, ">Open<")
+        cells = {cell["field"]: cell for cell in page.context["rows"][0]["cells"]}
+        self.assertEqual({name for name, cell in cells.items() if cell["editable"]},
+                         {"name", "namespace", "replicas_desired", "service_name", "health_check_url"})
+        self.assertEqual(cells["id"]["url"], self.url("admin_record", "console.deployment", pk=self.deployment.pk))
+        for table in _tables():
+            shown = "Make edits" in self.client.get(self.url("admin_table", table)).content.decode()
+            self.assertEqual(shown, table not in READ_ONLY | DELETE_ONLY, table)
+        for table in ("console.auditlog", "console.networklogentry", "admin.logentry"):
+            self.assertIn(table, READ_ONLY)
+
+    def test_saving_is_logged_with_the_values(self):
+        response = self.save("console.deployment", self.deployment.pk, "replicas_desired", "3")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn(">3<", response.json()["cells"]["replicas_desired"])
+        self.deployment.refresh_from_db()
+        self.assertEqual(self.deployment.replicas_desired, 3)
+        entry = self.last_event()
+        self.assertEqual((entry.action, entry.user, entry.outcome), ("database.record_changed", self.admin, "success"))
+        self.assertEqual(entry.description, "Changed a record of console.deployment: web in prod")
+        self.assertEqual(entry.target_id, f"console.deployment/{self.deployment.pk}")
+        self.assertEqual(entry.metadata["changes"], {"replicas_desired": {"from": 1, "to": 3}})
+
+    def test_what_is_wrong_is_not_saved_but_logged(self):
+        response = self.save("console.deployment", self.deployment.pk, "replicas_desired", "many")
+        self.assertEqual((response.status_code, response.json()), (400, {"error": "Enter a whole number."}))
+        self.assertEqual((self.last_event().action, self.last_event().outcome), ("database.record_changed", "failure"))
+        Deployment.objects.create(name="api", namespace="prod", replicas_desired=1)
+        self.assertEqual(self.save("console.deployment", self.deployment.pk, "name", "api").status_code, 400)
+        self.deployment.refresh_from_db()
+        self.assertEqual((self.deployment.name, self.deployment.replicas_desired), ("web", 1))
+
+    def test_changes_by_others_are_not_overwritten(self):
+        version = self.open("console.deployment", self.deployment.pk, "replicas_desired").json()["version"]
+        Deployment.objects.update(service_name="svc")  # another field is no problem
+        self.assertEqual(self.save("console.deployment", self.deployment.pk, "replicas_desired", "2", version).status_code, 200)
+        self.assertEqual(self.save("console.deployment", self.deployment.pk, "replicas_desired", "5", version).status_code, 409)
+        self.assertEqual(self.save("console.deployment", 999, "name", "x", version).status_code, 404)
+        self.deployment.refresh_from_db()
+        self.assertEqual((self.deployment.replicas_desired, self.deployment.service_name), (2, "svc"))
+
+    def test_what_is_out_of_reach(self):
+        Machine.objects.create(name="box", hostport="h:1", secret_key="very-secret")
+        entry = AuditLog.objects.create(action="x", description="x", ipaddr="1.1.1.1")
+        for table, pk, field in (
+            ("console.machine", "box", "secret_key"), ("console.machine", "box", "hostport"), ("console.machine", "box", "name"),
+            ("console.auditlog", entry.pk, "description"), ("auth.user", self.user.pk, "username"),
+            ("console.useraccess", self.user.access.pk, "permissions"), ("console.deployment", self.deployment.pk, "nope"),
+        ):
+            self.assertEqual(self.open(table, pk, field).status_code, 403, field)
+            response = self.save(table, pk, field, "changed")
+            self.assertEqual(response.status_code, 403, field)
+            self.assertNotContains(response, "very-secret", status_code=403)
+        entry.refresh_from_db()
+        self.assertEqual(entry.description, "x")
+
+    def test_other_types(self):
+        machine = Machine.objects.create(name="box", hostport="h:1", secret_key="s", cf_tunnels=[])
+        other = Machine.objects.create(name="other", hostport="h:1", secret_key="s")
+        session = ProxySession.objects.create(session_id="s", machine=machine, proxy_url="u")
+        self.assertIn("<select", self.open("console.proxysession", session.pk, "claimed").json()["input"])
+        self.save("console.proxysession", session.pk, "claimed", "True")
+        self.save("console.proxysession", session.pk, "machine", "other")
+        self.save("console.machine", "box", "cf_tunnels", '[{"id": "private-value"}]')
+        session.refresh_from_db()
+        self.assertEqual((session.claimed, session.machine), (True, other))
+        self.assertEqual(Machine.objects.get(name="box").cf_tunnels, [{"id": "private-value"}])
+        # of JSON only the place is logged
+        self.assertEqual(self.last_event().metadata["changes"], {"cf_tunnels": {"changed": ["everything"]}})
+        when = "2026-05-01T10:30:00+00:00"
+        usage = DeploymentUsage.objects.create(
+            namespace="n", deployment="d", resolution=60, samples=1, sampled_at=timezone.now(), pod_count=1, cpu_millicores=1,
+            cpu_millicores_max=1, memory_bytes=1, memory_bytes_max=1, cpu_request_millicores=1, cpu_limit_millicores=1,
+            memory_request_bytes=1, memory_limit_bytes=1)
+        self.assertIn("data-time=", self.open("console.deploymentusage", usage.pk, "sampled_at").json()["input"])
+        self.assertEqual(self.save("console.deploymentusage", usage.pk, "sampled_at", "2026-05-01T10:30:00.000Z").status_code, 200)
+        usage.refresh_from_db()
+        self.assertEqual(usage.sampled_at.isoformat(), when)
+
+    def test_webhook_tokens_stay_hidden(self):
+        stored = {"id": "a", "name": "x", "trigger": {"type": "webhook", "token_hash": "very-secret-hash"}}
+        Automation.objects.create(automation_id="a", json_data=stored)
+        table = "console.automation"
+        for url in (
+            self.url("admin_table", table), self.url("admin_record", table, pk="a"), self.url("admin_cell", table, pk="a", field="json_data"),
+        ):
+            self.assertNotContains(self.client.get(url), "very-secret")
+        for query in ({"q": "very-secret"}, {"filters": json.dumps([{"field": "json_data", "op": "contains", "values": ["very-secret"]}])}):
+            self.assertEqual(self.client.get(self.url("admin_table", table, **query)).context["rows"], [])
+        self.assertEqual(len(self.client.get(self.url("admin_table", table, q="webhook")).context["rows"]), 1)
+
+        shown = {"id": "a", "name": "y", "trigger": {"type": "webhook", "token_hash": "(hidden)"}}
+        self.assertEqual(self.save(table, "a", "json_data", json.dumps(shown)).status_code, 200)
+        self.assertEqual(Automation.objects.get().json_data, {**stored, "name": "y"})
+        self.assertEqual(self.last_event().metadata["changes"], {"json_data": {"changed": ["name"]}})
+        self.client.post(self.url("admin_record", table, pk="a"), {"json_data": json.dumps({**shown, "name": "z"})})
+        self.assertEqual(Automation.objects.get().json_data, {**stored, "name": "z"})
+        # it can't be moved to where it would be shown, or to nowhere
+        self.assertEqual(self.save(table, "a", "json_data", '{"id": "a", "token": "(hidden)"}').status_code, 400)
+        self.assertNotIn("very-secret", str(list(AuditLog.objects.values())))

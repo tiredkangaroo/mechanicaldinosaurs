@@ -67,6 +67,7 @@ urlpatterns = [
     path('admin/users/<int:user_id>/', admin_views.user, name='admin_user'),
     path('admin/database/', admin_database.tables, name='admin_database'),
     path('admin/database/<str:table>/', admin_database.records, name='admin_table'),
+    path('admin/database/<str:table>/cell/', admin_database.cell, name='admin_cell'),
     path('admin/database/<str:table>/record/', admin_database.record, name='admin_record'),
     path('admin/database/<str:table>/delete/', admin_database.delete, name='admin_delete'),
 

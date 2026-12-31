@@ -1110,7 +1110,7 @@ Event names are `<area>.<what happened>`. Common ones:
 | `user` | `list_viewed`, `viewed`, `updated`, `deactivated`, `activated`, `deleted`, `signed_out` (`created` before there were invites) |
 | `invite` | `list_viewed`, `sent`, `resent`, `withdrawn`, `opened`, `accepted` |
 | `audit_log` | `viewed`, `entry_viewed` |
-| `database` (the admin pages) | `viewed`, `table_viewed`, `record_viewed`, `record_added`, `record_changed`, `delete_viewed`, `records_deleted` |
+| `database` (the admin pages) | `viewed`, `table_viewed`, `record_viewed`, `record_added`, `record_changed`, `delete_viewed`, `records_deleted`; `record_changed` has each changed field with its old and new value (of JSON only which parts changed, and never of secrets) |
 | other | `api.identity_viewed`, `admin.viewed`, `admin.used` (the former Django admin), `page.not_found`, `request.method_not_allowed`, `legacy.request` (entries from before events existed) |
 
 The full list is in `console/audit_events.py`.
