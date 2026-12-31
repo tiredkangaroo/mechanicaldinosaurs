@@ -1,0 +1,12 @@
+<label class="form-group">Registry<input name="registry" type="text" maxlength="255" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="registry.example.com" value="{{ values.registry|default:'' }}" /></label>
+<label class="form-group" data-registry-path>Only for<input name="path" type="text" maxlength="255" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="All images" value="{{ values.path|default:'' }}" />
+  <small>An organization or image, such as <code>my-org</code>, if others need a different login.</small>
+</label>
+<label class="form-group">Username<input name="username" type="text" maxlength="255" required autocomplete="off" autocapitalize="off" spellcheck="false" value="{{ values.username|default:'' }}" /></label>
+<label class="form-group">Password or access token<input name="password" type="password" autocomplete="new-password" {% if saved %}placeholder="Leave blank to keep the saved one"{% else %}required{% endif %} /></label>
+<label class="form-group">Name<input name="name" type="text" maxlength="100" autocomplete="off" placeholder="Optional" value="{{ values.name|default:'' }}" /></label>
+<div class="api-details-fields hidden" data-registry-test="{% url 'test_registry' %}">
+  <label class="form-group">Private image to test with<input type="text" data-test-image autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Optional, such as ghcr.io/my-org/app:latest" /></label>
+  <button class="button-secondary" type="button">Test login</button>
+  <p role="status" hidden></p>
+</div>

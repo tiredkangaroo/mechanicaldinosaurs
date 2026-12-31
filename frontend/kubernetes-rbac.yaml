@@ -24,6 +24,15 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get", "list", "create"]
+  # the registry logins for private images: one Secret in each namespace that needs it.
+  # Kubernetes can't limit "create" to a name.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["mechanicaldinosaurs-registries"]
+    verbs: ["patch"]
   # to warn about images that aren't built for the nodes' architectures
   - apiGroups: [""]
     resources: ["nodes"]

@@ -146,6 +146,12 @@
         <dt>IP</dt><dd>{{ pod.ip }}</dd>
         <dt>Node</dt><dd>{% if pod.node_machine_name and can.machines.read %}<a href="{% url 'machine_detail' pod.node_machine_name %}">{{ pod.node }}</a>{% else %}{{ pod.node }}{% endif %}</dd>
       </dl>
+      {% if pod.waiting %}
+      <div class="notice-warning" role="alert">
+        <strong>{{ pod.waiting.reason }}</strong> {{ pod.waiting.message }}
+        {% if pod.waiting.image_pull %}<p>If the image is private, {% if can.credentials.write %}<a href="{% url 'registries' %}">save a login for its registry</a>{% else %}a login for its registry has to be saved in the settings{% endif %}, then restart the deployment.</p>{% endif %}
+      </div>
+      {% endif %}
       {% if pod.volumes %}<h4>Volumes</h4><ul>{% for volume in pod.volumes %}<li><strong>{{ volume.name }}</strong>{% if volume.persistent_volume_claim %} · PVC {{ volume.persistent_volume_claim.claim_name }}{% endif %}</li>{% endfor %}</ul>{% endif %}
     </article>
     {% endfor %}

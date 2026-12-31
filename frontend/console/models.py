@@ -105,6 +105,39 @@ class EmailSettings(models.Model):
         return f"Automation email from {self.email_address}"
 
 
+class RegistryCredential(models.Model):
+    """A login for a container registry, for images that not everyone can pull."""
+    name = models.CharField(max_length=100)
+    registry = models.CharField(max_length=255)  # host, as in image names; "docker.io" for Docker Hub
+    # only for repositories below this, such as an organization; blank for the whole registry
+    path = models.CharField(max_length=255, blank=True)
+    username = models.CharField(max_length=255)
+    encrypted_credentials = models.TextField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["registry", "path"]
+        constraints = [models.UniqueConstraint(fields=["registry", "path"], name="one_login_per_registry_path")]
+
+    @property
+    def scope(self):
+        return f"{self.registry}/{self.path}" if self.path else self.registry
+
+    def __str__(self):
+        return f"{self.name} ({self.scope})"
+
+
+class RegistryPullSecret(models.Model):
+    """A namespace that the registry logins were copied to (see pull_secrets.py).
+
+    Kept so that changed and removed logins also change there, whatever is deployed by then.
+    """
+    namespace = models.CharField(max_length=253, unique=True)
+
+    def __str__(self):
+        return self.namespace
+
+
 class OAuthClient(models.Model):
     """An app registered (usually by itself, through dynamic client registration)
     to ask people to connect it to the console's MCP server with OAuth."""

@@ -219,7 +219,17 @@
   function showImage() {
     const status = $("#image-status");
     if (!image) return setStatus(status, "");
-    if (!image.found) return setStatus(status, `This image couldn't be looked up, so nothing was filled in or checked. ${image.error}`);
+    if (!image.found) {
+      setStatus(status, `This image couldn't be looked up, so nothing was filled in or checked. ${image.error}`);
+      if (image.denied && form.dataset.registriesUrl) {
+        const link = document.createElement("a");
+        link.href = form.dataset.registriesUrl;
+        link.target = "_blank"; // what was entered here stays
+        link.textContent = "Manage registry logins";
+        status.append(" ", link);
+      }
+      return;
+    }
     const { status: result, message } = image.compatibility;
     if (result === "incompatible") return setStatus(status, message, "blocked");
     if (result === "partial") return setStatus(status, message, "warning");

@@ -45,6 +45,16 @@ from ..network_log_views import network_log_get
 from ..ops import NotFound, OperationError
 from ..permissions import CRUD, ordered
 from .. import launch_views as launching, shared_folder_views as shared
+from ..registry_views import (
+    annotate_registry,
+    create_registry_login,
+    delete_registry_login,
+    find_registry_login,
+    registry_summaries,
+    registry_summary,
+    test_registry_login,
+    update_registry_login,
+)
 from ..shell_views import create_shell_session, shell_proxy_url, shell_websocket_url
 from ..tunnels_views import (
     _network_data_context,
@@ -591,6 +601,7 @@ def settings_all(request):
         "kubernetes": kubernetes_settings_summary(),
         "cloudflare": cloudflare_settings_summary(),
         "email": email_settings_summary(),
+        "registries": registry_summaries(),
     })
 
 
@@ -618,6 +629,47 @@ cf_get, cf_put, cf_test = _settings_handlers(cloudflare_settings_summary, apply_
 email_get, email_put, email_test = _settings_handlers(
     email_settings_summary, apply_email_settings, EMAIL_FIELDS, extra_test_fields=("test_email",),
 )
+
+
+REGISTRY_FIELDS = ("name", "registry", "path", "username", "password")
+
+
+def registries_list(request):
+    return respond({"registries": registry_summaries()})
+
+
+def registries_create(request):
+    data = body_fields(request.api_data, REGISTRY_FIELDS, required=("registry", "username", "password"))
+    login, warning = create_registry_login(data)
+    annotate_registry(request, login)
+    return respond({**registry_summary(login), "warning": warning}, status=201)
+
+
+def registry_get(request, registry_id):
+    login = find_registry_login(registry_id)
+    annotate_registry(request, login)
+    return respond(registry_summary(login))
+
+
+def registry_update(request, registry_id):
+    data = body_fields(request.api_data, REGISTRY_FIELDS)
+    if not data:
+        raise APIError("Send at least one field to change.")
+    annotate_registry(request, find_registry_login(registry_id))
+    login, warning = update_registry_login(registry_id, data)
+    annotate_registry(request, login)
+    return respond({**registry_summary(login), "warning": warning})
+
+
+def registry_delete(request, registry_id):
+    annotate_registry(request, find_registry_login(registry_id))
+    # not a 204, as there can be a warning
+    return respond({"warning": delete_registry_login(registry_id)})
+
+
+def registries_test(request):
+    data = body_fields(request.api_data, (*REGISTRY_FIELDS, "registry_id", "image"))
+    return respond({"message": test_registry_login(data)})
 
 
 # --- API keys and connected apps ------------------------------------------------
@@ -862,6 +914,9 @@ api_settings_cloudflare = endpoint(GET=(C_W, cf_get), PUT=(C_W, cf_put))
 api_settings_cloudflare_test = endpoint(POST=(C_W, cf_test))
 api_settings_email = endpoint(GET=(C_W, email_get), PUT=(C_W, email_put))
 api_settings_email_test = endpoint(POST=(C_W, email_test))
+api_settings_registries = endpoint(GET=(C_W, registries_list), POST=(C_W, registries_create))
+api_settings_registry = endpoint(GET=(C_W, registry_get), PATCH=(C_W, registry_update), DELETE=(C_W, registry_delete))
+api_settings_registries_test = endpoint(POST=(C_W, registries_test))
 api_api_keys = endpoint(GET=(K_R, api_keys_list), POST=(K_C, api_keys_create))
 api_api_key = endpoint(GET=(K_R, api_key_get), PATCH=(K_U, api_key_update), DELETE=(K_D, api_key_revoke))
 api_apps = endpoint(GET=(P_R, apps_list))

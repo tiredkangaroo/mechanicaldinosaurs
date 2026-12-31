@@ -523,11 +523,13 @@ to get it in this format.
 ### `GET /images/inspect/` — `deployments:read` or `deployments:create`
 
 What the image `?image=nginx:1.27` says about itself, read from its registry
-without pulling it, and whether the cluster can run it. Only works for public
-images; for others `found` is `false` and `error` says why.
+without pulling it, and whether the cluster can run it. Private images are read
+with the [registry login](#registry-logins--credentialswrite) saved for them. If an
+image can't be read, `found` is `false`, `error` says why, and `denied` is `true`
+if a (different) login could help.
 
 ```json
-{"found": true, "error": "", "architectures": ["amd64"], "ports": [80],
+{"found": true, "error": "", "denied": false, "architectures": ["amd64"], "ports": [80],
  "command": ["/docker-entrypoint.sh"], "command_text": "/docker-entrypoint.sh",
  "args": ["nginx", "-g", "daemon off;"], "args_text": "nginx -g 'daemon off;'",
  "health_check": null,
@@ -555,9 +557,13 @@ to be left out when you use it to create a deployment.
   "service_ports": [{"name": "port-80", "port": 8080, "target_port": 80, "public_routes": []}],
   "public_routes_status": "available",
   "pods": [{"name": "web-deployment-6d…", "status": "Running", "ip": "10.42.0.7", "node": "pineapple",
-            "node_machine_name": "pineapple", "restarts": 0, "created_at": "…", "volumes": […]}]
+            "node_machine_name": "pineapple", "restarts": 0, "created_at": "…", "volumes": […],
+            "waiting": null}]
 }
 ```
+
+A pod's `waiting` says why its containers don't start, such as
+`{"reason": "ImagePullBackOff", "message": "…", "image_pull": true}`.
 
 `image_problems` lists images that some or all nodes can't run because of their
 architecture, like `compatibility` in [Inspect](#get-imagesinspect--deploymentsread).
@@ -898,11 +904,12 @@ clear them.
 ```json
 {"kubernetes": {"api_server": "https://10.0.0.5:6443", "credentials_configured": true, "error": ""},
  "cloudflare": {"account_id": "abc123", "credentials_configured": true, "error": ""},
- "email": {"email_address": "alerts@example.com", "domain": "example.com", "credentials_configured": true, "error": ""}}
+ "email": {"email_address": "alerts@example.com", "domain": "example.com", "credentials_configured": true, "error": ""},
+ "registries": [{"id": 1, "name": "My organization", "registry": "ghcr.io", "path": "my-org", "username": "me", "updated_at": "…", "error": ""}]}
 ```
 
 Each section is also at `GET /settings/kubernetes/`, `/settings/cloudflare/`
-and `/settings/email/` (`credentials:write`).
+`/settings/email/` and `/settings/registries/` (`credentials:write`).
 
 ### Change and test — `credentials:write`
 
@@ -915,6 +922,28 @@ the given values (merged with saved secrets) without saving and returns
 | `PUT /settings/kubernetes/`, `POST /settings/kubernetes/test/` | `api_server` (required, `https://…:6443`), `token`, `ca_cert`, `client_cert`, `client_key` (cert and key together), `clear_saved_credentials` |
 | `PUT /settings/cloudflare/`, `POST /settings/cloudflare/test/` | `account_id` (required), `api_token`, `clear_saved_credentials` |
 | `PUT /settings/email/`, `POST /settings/email/test/` | `domain` (required), `email_address` (on that domain, or just the part before `@`), `api_key` (Resend), `clear_saved_credentials`; the test also needs `test_email`, the address to send the test to |
+
+### Registry logins — `credentials:write`
+
+Logins for private images. A deployment gets them by itself when it's created,
+its image changes or it's restarted, if there is one for its image. The most
+specific `path` is used.
+
+| Endpoint | Fields |
+| --- | --- |
+| `POST /settings/registries/` | `registry` (required, such as `ghcr.io`; `docker.io` for Docker Hub), `username` (required), `password` (required; a password or access token), `path` (only for images below it, such as `my-org`; not for Docker Hub), `name` |
+| `PATCH /settings/registries/{registry_id}/` | The same, all optional. A new `registry` or `username` needs the `password` again |
+| `DELETE /settings/registries/{registry_id}/` | |
+| `POST /settings/registries/test/` | The same, or `registry_id` to test a saved one, and optionally an `image` it has to be able to read. Saves nothing and returns `{"message": "…"}`, or `502` with the reason it failed |
+
+`GET /settings/registries/` lists them as `{"registries": […]}`, and
+`GET /settings/registries/{registry_id}/` returns one. Passwords are never
+returned. Creating, changing and deleting return a `warning`, which isn't empty
+if the change is saved but Kubernetes couldn't be given it; it gets it with the
+next deployment or change.
+
+For `ghcr.io`, use a personal access token (classic) with `read:packages`.
+Passwords that expire within hours, such as Amazon ECR's, aren't renewed.
 
 ## API keys
 
@@ -1051,7 +1080,7 @@ Event names are `<area>.<what happened>`. Common ones:
 | `pod` | `logs_viewed` |
 | `automation` | `list_viewed`, `viewed`, `create_form_viewed`, `edit_form_viewed`, `created`, `updated`, `run`, `dry_run`, `webhook_called`, `webhook_regenerated`, `enabled`, `disabled`, `deleted`, `history_cleared` |
 | `network` | `viewed`, `data_loaded`, `log_viewed`, `log_loaded`, `public_route_created`, `public_route_deleted`, `public_route_options_viewed` |
-| `settings` | `viewed`, `<kubernetes\|cloudflare\|email>.viewed`, `.updated`, `.tested` |
+| `settings` | `viewed`, `<kubernetes\|cloudflare\|email>.viewed`, `.updated`, `.tested`, `registries.viewed`, `registry.viewed`, `registry.created`, `registry.updated`, `registry.deleted`, `registry.tested` |
 | `api_key` | `list_viewed`, `viewed`, `created`, `updated`, `revoked` |
 | `oauth` (connected apps) | `consent_viewed`, `authorized`, `connected`, `connections_viewed`, `connection_viewed`, `permissions_updated`, `disconnected`, `client_registered`, `token_requested`, `token_revoked` |
 | `user` | `list_viewed`, `viewed`, `created`, `updated`, `deactivated`, `activated`, `deleted` |
@@ -1108,6 +1137,9 @@ The full list is in `console/audit_events.py`.
 | GET | `/settings/` | `credentials:write` |
 | GET, PUT | `/settings/kubernetes/`, `/settings/cloudflare/`, `/settings/email/` | `credentials:write` |
 | POST | `/settings/kubernetes/test/`, `/settings/cloudflare/test/`, `/settings/email/test/` | `credentials:write` |
+| GET, POST | `/settings/registries/` | `credentials:write` |
+| GET, PATCH, DELETE | `/settings/registries/{registry_id}/` | `credentials:write` |
+| POST | `/settings/registries/test/` | `credentials:write` |
 | GET, POST | `/api-keys/` | `api_keys:read`, `api_keys:create` |
 | GET, PATCH, DELETE | `/api-keys/{id}/` | `api_keys:read`, `api_keys:update`, `api_keys:delete` |
 | GET | `/apps/` | `apps:read` |

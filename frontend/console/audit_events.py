@@ -40,11 +40,13 @@ def _service_action_event(request, data):
 
 KUBERNETES_FIELDS = ("action", "api_server", "clear_saved_credentials")
 CLOUDFLARE_FIELDS = ("action", "account_id", "clear_saved_credentials")
+REGISTRY_FIELDS = ("name", "registry", "path", "username")
 EMAIL_FIELDS = ("action", "email_address", "domain", "test_email", "clear_saved_credentials")
 
 DEPLOYMENT = ("deployment", "{namespace}/{deployment_name}")
 MACHINE = ("machine", "{machine_name}")
 VM = ("vm", "{machine_name}/{vm_name}")
+REGISTRY = ("settings", "registry/{registry_id}")
 SERVICE = ("service", "{machine_name}/{service_name}")
 AUTOMATION = ("automation", "{automation_id}")
 USER = ("user", "{user_id}")
@@ -100,6 +102,15 @@ EVENTS = {
         "GET": Event("settings.email.viewed", "Viewed email settings", "settings", "email"),
         "POST": _settings_event("email", "email", EMAIL_FIELDS),
     },
+    # "password" is a secret field, so its value is never recorded
+    "registries": Event("settings.registries.viewed", "Viewed registry logins", "settings", "registries"),
+    "create_registry": Event("settings.registry.created", "Added the registry login {registry_name}", *REGISTRY, fields=REGISTRY_FIELDS),
+    "update_registry": Event("settings.registry.updated", "Changed the registry login {registry_name}", *REGISTRY, fields=REGISTRY_FIELDS),
+    "delete_registry": Event("settings.registry.deleted", "Deleted the registry login {registry_name}", *REGISTRY),
+    "test_registry": Event(
+        "settings.registry.tested", "Tested a login for {registry}", "settings", "registries",
+        fields=("registry_id", *REGISTRY_FIELDS, "image"),
+    ),
     "api_keys": Event("api_key.list_viewed", "Viewed API keys"),
     "create_api_key": Event(
         "api_key.created", "Created API key {name}", "api_key", "{key_id}",
@@ -408,6 +419,13 @@ API_EVENTS = {
         "PUT": Event("settings.email.updated", "Updated email settings", "settings", "email", fields=EMAIL_FIELDS),
     },
     "api_settings_email_test": Event("settings.email.tested", "Sent a test email to {test_email}", "settings", "email", fields=EMAIL_FIELDS),
+    "api_settings_registries": {"GET": EVENTS["registries"], "POST": EVENTS["create_registry"]},
+    "api_settings_registry": {
+        "GET": Event("settings.registry.viewed", "Viewed the registry login {registry_name}", *REGISTRY),
+        "PATCH": EVENTS["update_registry"],
+        "DELETE": EVENTS["delete_registry"],
+    },
+    "api_settings_registries_test": EVENTS["test_registry"],
     "api_api_keys": {
         "GET": EVENTS["api_keys"],
         "POST": EVENTS["create_api_key"],

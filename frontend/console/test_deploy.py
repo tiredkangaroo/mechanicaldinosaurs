@@ -81,7 +81,7 @@ def node(name, architecture, **spec):
     )
 
 
-class ImageInspectTests(SimpleTestCase):
+class ImageInspectTests(TestCase):  # saved logins are looked up
     def setUp(self):
         cache.clear()
         self.addCleanup(cache.clear)

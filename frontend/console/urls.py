@@ -20,6 +20,7 @@ from . import user_views
 from . import network_log_views
 from . import process_views
 from . import services_views
+from . import registry_views
 from .api.base import ui_endpoint
 from .mcp_server import views as mcp_views
 from . import oauth
@@ -37,6 +38,11 @@ urlpatterns = [
     path('settings/kubernetes/', kubernetes_views.kubernetes_settings, name='kubernetes_settings'),
     path('settings/cloudflare/', cloudflare_views.cloudflare_settings, name='cloudflare_settings'),
     path('settings/email/', email_views.email_settings, name='email_settings'),
+    path('settings/registries/', registry_views.registries, name='registries'),
+    path('settings/registries/create/', registry_views.create_registry, name='create_registry'),
+    path('settings/registries/test/', registry_views.test_registry, name='test_registry'),
+    path('settings/registries/<int:registry_id>/update/', registry_views.update_registry, name='update_registry'),
+    path('settings/registries/<int:registry_id>/delete/', registry_views.delete_registry, name='delete_registry'),
     path('settings/apis/', linked_apis_views.linked_apis, name='linked_apis'),
     path('settings/api-keys/', api_key_views.api_keys, name='api_keys'),
     path('settings/api-keys/create/', api_key_views.create_api_key, name='create_api_key'),

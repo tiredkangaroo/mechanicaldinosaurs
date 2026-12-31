@@ -73,6 +73,9 @@ urlpatterns = [
     path("settings/cloudflare/test/", views.api_settings_cloudflare_test, name="api_settings_cloudflare_test"),
     path("settings/email/", views.api_settings_email, name="api_settings_email"),
     path("settings/email/test/", views.api_settings_email_test, name="api_settings_email_test"),
+    path("settings/registries/", views.api_settings_registries, name="api_settings_registries"),
+    path("settings/registries/test/", views.api_settings_registries_test, name="api_settings_registries_test"),
+    path("settings/registries/<int:registry_id>/", views.api_settings_registry, name="api_settings_registry"),
 
     path("api-keys/", views.api_api_keys, name="api_api_keys"),
     path("api-keys/<int:key_id>/", views.api_api_key, name="api_api_key"),
