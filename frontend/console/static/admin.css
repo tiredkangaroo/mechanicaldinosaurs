@@ -1,0 +1,59 @@
+/* The admin pages */
+.admin-message { margin-bottom: 16px; }
+.admin-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 14px; }
+.admin-heading h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.admin-heading a:not(.button) { font-size: 13px; }
+.admin-nowrap { white-space: nowrap; }
+
+.admin-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 16px; padding: 0; list-style: none; }
+.admin-counts a { height: 100%; display: flex; flex-direction: column; gap: 4px; border-radius: 10px; padding: 14px 16px; background: var(--app-surface-soft); color: var(--app-ink); text-decoration: none; }
+.admin-counts a:hover { background: var(--app-fill); }
+.admin-counts span { color: var(--app-muted); font-size: 12px; }
+.admin-counts strong { font-size: 20px; font-weight: 400; }
+
+.admin-table { overflow-x: auto; }
+.admin-table table { width: 100%; border-collapse: collapse; background: none; font-size: 13px; }
+.admin-table th, .admin-table td { padding: 9px 12px 9px 0; }
+.admin-table tbody tr:last-child td { border-bottom: 0; }
+.admin-table small { display: block; margin-top: 2px; color: var(--app-muted); font-size: 12px; }
+.admin-table .permission-summary { margin: 0; }
+.admin-records { border-radius: 10px; padding: 4px 14px; background: var(--app-surface-soft); }
+.admin-records th { white-space: nowrap; }
+.admin-records th a { color: inherit; text-decoration: none; }
+.admin-records th a:hover, .admin-records th[aria-sort] a { color: var(--app-ink); }
+.admin-records .admin-value { max-width: 280px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-records input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
+.admin-search { display: flex; gap: 8px; margin: 14px 0; }
+.admin-search input[type="search"] { flex: 1; max-width: 340px; }
+.admin-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+.admin-pages .list-row-meta { margin-right: auto; }
+
+.admin-form { display: flex; flex-direction: column; gap: 14px; max-width: 640px; margin-top: 16px; }
+.admin-form .form-group { width: 100%; }
+.admin-form .form-group > small, .admin-form label small { color: var(--app-muted); font-weight: 400; }
+.admin-form .form-group > .admin-field-error { color: var(--app-danger); }
+.admin-form textarea { width: 100%; resize: vertical; }
+.admin-form .admin-json { font-family: var(--font-mono); font-size: 12px; }
+.admin-check { display: flex; align-items: flex-start; gap: 10px; }
+.admin-check input { width: 16px; height: 16px; flex: none; margin: 2px 0 0; }
+.admin-check small { display: block; margin-top: 2px; }
+.admin-values { margin-bottom: 16px; }
+.admin-values pre { max-height: 420px; overflow: auto; margin: 0; padding: 10px; font-size: 12px; white-space: pre-wrap; }
+.admin-delete-list { max-height: 260px; overflow-y: auto; font-size: 13px; overflow-wrap: anywhere; }
+.admin-invites { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 28px; }
+.admin-invites .settings-invites { margin-top: 0; }
+
+.audit-table .audit-event { width: 50%; min-width: 170px; }
+.audit-table .audit-toggle { width: 28px; min-height: 28px; padding: 0; font-size: 15px; line-height: 1; }
+.audit-table tr:has(+ .audit-details) td { border-bottom: 0; }
+.audit-details td { padding-top: 0; }
+.audit-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 16px; margin: 0; border-radius: 8px; padding: 12px 14px; background: var(--app-surface); font-size: 12.5px; }
+.audit-details dt { color: var(--app-muted); }
+.audit-details dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+@media (max-width: 760px) {
+  .admin-invites { grid-template-columns: minmax(0, 1fr); }
+  .audit-table .audit-event { width: auto; min-width: 0; flex: 1 0 100%; }
+  .audit-table .audit-details { padding-top: 0; }
+  .audit-table .audit-details td { flex: 1 0 100%; }
+}

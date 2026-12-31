@@ -226,6 +226,7 @@ REGISTRY_LOGIN = {
 }
 APP_ID = integer("Connected app ID, as listed by list_apps.")
 USER_ID = integer("User ID, as listed by list_users.")
+INVITE_ID = integer("Invite ID, as listed by list_invites.")
 PERMISSIONS = {
     "type": "array",
     "items": {"type": "string"},
@@ -646,16 +647,24 @@ TOOLS = [
     # Users
     Tool("list_users", "List users", "List the console's users and what they can do.", "GET", "/api/v1/users/"),
     Tool("get_user", "Get user", "Get one user.", "GET", "/api/v1/users/{user_id}/", params={"user_id": USER_ID}),
-    Tool("create_user", "Create user", "Create a user. Without permissions they can sign in but do nothing.",
-         "POST", "/api/v1/users/",
-         params={"username": string("Name to sign in with."), "password": string("Their password."),
-                 "permissions": PERMISSIONS},
-         required=("username", "password"), idempotent=False),
+    Tool("list_invites", "List invites", "List the people who were invited and have no account yet.",
+         "GET", "/api/v1/users/invites/"),
+    Tool("invite_user", "Invite user",
+         "Email someone a link to make their account, with their own username and password. It works once, for "
+         "7 days. Without permissions they can sign in but do nothing.",
+         "POST", "/api/v1/users/invites/",
+         params={"email": string("Email address to send the invite to."), "permissions": PERMISSIONS},
+         required=("email",), idempotent=False),
+    Tool("resend_invite", "Send invite again", "Email an invite again, with a new link. The earlier link stops working.",
+         "POST", "/api/v1/users/invites/{invite_id}/resend/", params={"invite_id": INVITE_ID}, idempotent=False),
+    Tool("withdraw_invite", "Withdraw invite", "Delete an invite, so that its link stops working.",
+         "DELETE", "/api/v1/users/invites/{invite_id}/", params={"invite_id": INVITE_ID}, destructive=True),
     Tool("update_user", "Update user",
-         "Change a user's name, password or permissions; only what is sent changes. Permissions they lose are "
+         "Change a user's name, email address, password or permissions; only what is sent changes. Permissions they lose are "
          "taken from their API keys and apps too. Works for users who can do nothing that this key can't.",
          "PATCH", "/api/v1/users/{user_id}/",
          params={"user_id": USER_ID, "username": string("New name to sign in with."),
+                 "email": string("New email address."),
                  "password": string("New password."), "permissions": PERMISSIONS},
          destructive=True, idempotent=True),
     Tool("deactivate_user", "Deactivate user", "Stop a user from signing in, and delete their API keys and apps.",

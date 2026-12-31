@@ -9,7 +9,7 @@ These rules hold everywhere, so nobody can end up with more than they were given
 - Deactivating someone deletes their keys. The audit log keeps the keys' names.
 
 The signal receivers at the end make the ones about users hold for changes from anywhere,
-such as the Django admin.
+such as the database pages in the admin.
 """
 
 import hashlib

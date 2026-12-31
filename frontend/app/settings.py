@@ -42,7 +42,7 @@ PROXY_SESSION_CLAIM_SECONDS = int(environ.get("PROXY_SESSION_CLAIM_SECONDS", "60
 
 # How many OAuth apps may register themselves (open dynamic client
 # registration for the MCP server). Registration is refused at this count;
-# delete unused apps in the Django admin to make room.
+# delete unused apps in the admin pages to make room.
 OAUTH_MAX_REGISTERED_APPS = int(environ.get("OAUTH_MAX_REGISTERED_APPS", "50"))
 
 if not DEBUG:
@@ -76,7 +76,9 @@ LOGIN_URL = '/login/'
 
 INSTALLED_APPS = [
     'console.apps.ConsoleConfig',
-    'django.contrib.admin',
+    # Only for its history table, which refers to users. Its pages were replaced by the
+    # console's own (console/admin_views.py).
+    'django.contrib.admin.apps.SimpleAdminConfig',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
@@ -91,7 +93,6 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'console.admin_timezone.AdminTimezoneMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'console.errors.PlainTextErrorPageMiddleware',
@@ -192,7 +193,7 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 
-# Serve static files straight from console/static (and Django admin's own folder). They
+# Serve static files straight from console/static. They
 # are indexed when the console starts. There is deliberately no STATIC_ROOT: a collected
 # copy goes stale whenever a deploy forgets to run collectstatic.
 WHITENOISE_USE_FINDERS = True

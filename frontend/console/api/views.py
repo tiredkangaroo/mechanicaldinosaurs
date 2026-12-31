@@ -40,7 +40,8 @@ from ..k3_views import (
 )
 from ..kubernetes_views import apply_kubernetes_settings, kubernetes_settings_summary
 from ..machine_views import create_machine, delete_machine, fetch_machine_state, get_machine, shell_sessions
-from ..models import APIKey, AuditLog, Machine, ProxySession
+from ..invites import annotate_invite, invite_summary, invite_user, resend_invite, withdraw_invite
+from ..models import APIKey, AuditLog, Machine, ProxySession, UserInvite
 from ..network_log_views import network_log_get
 from ..ops import NotFound, OperationError
 from ..permissions import CRUD, ordered
@@ -71,7 +72,6 @@ from ..image_inspect import inspect_image
 from ..usage_history import deployment_history, machine_history
 from ..user_views import (
     annotate_user,
-    create_user_account,
     delete_user_account,
     find_user,
     set_user_active,
@@ -741,21 +741,12 @@ def users_list(request):
     ]})
 
 
-def users_create(request):
-    data = body_fields(request.api_data, ("username", "password", "permissions"), required=("username", "password"))
-    user = create_user_account(
-        Actor.of(request), data["username"], data["password"], data.get("permissions", []),
-    )
-    audit.annotate(request, context={"username": user.username, "user_id": user.pk})
-    return respond(user_summary(user), status=201)
-
-
 def user_get(request, user_id):
     return respond(user_summary(_user(request, user_id)))
 
 
 def user_update(request, user_id):
-    data = body_fields(request.api_data, ("username", "password", "permissions"))
+    data = body_fields(request.api_data, ("username", "email", "password", "permissions"))
     if not data:
         raise APIError("Send at least one field to change.")
     _user(request, user_id)
@@ -776,6 +767,29 @@ def _user_active(active):
         annotate_user(request, user)
         return respond(user_summary(user))
     return handler
+
+
+def invites_list(request):
+    return respond({"invites": [invite_summary(invite) for invite in UserInvite.objects.select_related("invited_by")]})
+
+
+def invites_create(request):
+    data = body_fields(request.api_data, ("email", "permissions"), required=("email",))
+    invite = invite_user(request, Actor.of(request), data["email"], data.get("permissions", []))
+    annotate_invite(request, invite)
+    return respond(invite_summary(invite), status=201)
+
+
+def invite_resend(request, invite_id):
+    body_fields(request.api_data, ())
+    invite = resend_invite(request, Actor.of(request), invite_id)
+    annotate_invite(request, invite)
+    return respond(invite_summary(invite))
+
+
+def invite_withdraw(request, invite_id):
+    annotate_invite(request, withdraw_invite(request, Actor.of(request), invite_id))
+    return respond(status=204)
 
 
 # --- audit log (read-only) ---------------------------------------------------------
@@ -921,7 +935,10 @@ api_api_keys = endpoint(GET=(K_R, api_keys_list), POST=(K_C, api_keys_create))
 api_api_key = endpoint(GET=(K_R, api_key_get), PATCH=(K_U, api_key_update), DELETE=(K_D, api_key_revoke))
 api_apps = endpoint(GET=(P_R, apps_list))
 api_app = endpoint(GET=(P_R, app_get), PATCH=(P_U, app_update), DELETE=(P_D, app_disconnect))
-api_users = endpoint(GET=(U_R, users_list), POST=(U_C, users_create))
+api_users = endpoint(GET=(U_R, users_list))
+api_user_invites = endpoint(GET=((U_R, U_C), invites_list), POST=(U_C, invites_create))
+api_user_invite = endpoint(DELETE=(U_C, invite_withdraw))
+api_user_invite_resend = endpoint(POST=(U_C, invite_resend))
 api_user = endpoint(GET=(U_R, user_get), PATCH=(U_U, user_update), DELETE=(U_D, user_delete))
 api_user_deactivate = endpoint(POST=(U_DEACTIVATE, _user_active(False)))
 api_user_activate = endpoint(POST=(U_DEACTIVATE, _user_active(True)))

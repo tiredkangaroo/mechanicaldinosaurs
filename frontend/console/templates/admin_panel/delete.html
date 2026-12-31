@@ -1,0 +1,18 @@
+{% extends "admin_panel/base.html" %}
+{% block title %}Delete from {{ title }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'admin_table' table %}">← {{ title }}</a>
+<section class="panel">
+  <h2>Delete {{ records|length }} record{{ records|length|pluralize }}?</h2>
+  <p>This can't be undone.</p>
+  <ul class="admin-delete-list">{% for pk, name in records %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% if also %}
+  <p>These go with {{ records|length|pluralize:"it,them" }}:</p>
+  <ul class="admin-delete-list">{% for name, count in also %}<li>{{ name }}: {{ count }}</li>{% endfor %}</ul>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}{% for pk, name in records %}<input type="hidden" name="pk" value="{{ pk }}" />{% endfor %}
+    <div class="action-row"><button class="button-dangerous" type="submit">Delete for good</button><a class="button button-secondary" href="{% url 'admin_table' table %}">Cancel</a></div>
+  </form>
+</section>
+{% endblock %}

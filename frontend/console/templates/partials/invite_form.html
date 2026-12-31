@@ -1,0 +1,11 @@
+{# Inviting someone. action_url and, for a page with several actions, action_name. #}
+<form class="form-card settings-key-create" method="post" action="{{ action_url }}">
+  {% csrf_token %}
+  {% if action_name %}<input type="hidden" name="action" value="{{ action_name }}" />{% endif %}
+  <h3>Invite someone</h3>
+  <p class="settings-form-note">They get an email with a link to choose their own username and password.</p>
+  {% if not invites_ready %}<div class="notice-error">Email isn't set up yet, so invites can't be sent.{% if can.credentials.write %} <a href="{% url 'console_settings' %}?tab=email">Set it up</a>{% endif %}</div>{% endif %}
+  <label class="form-group">Email<input name="email" type="email" maxlength="254" required autocomplete="off" value="{{ new_email|default:'' }}" /></label>
+  {% include "partials/permission_grid.html" with grid=new_user_grid %}
+  <div class="form-actions"><button type="submit"{% if not invites_ready %} disabled{% endif %}>Send invite</button></div>
+</form>

@@ -50,6 +50,8 @@ REGISTRY = ("settings", "registry/{registry_id}")
 SERVICE = ("service", "{machine_name}/{service_name}")
 AUTOMATION = ("automation", "{automation_id}")
 USER = ("user", "{user_id}")
+INVITE = ("invite", "{invite_id}")
+RECORD = ("database", "{table}/{pk}")
 
 DEPLOY_FIELDS = (
     "name", "namespace", "image", "replicas", "image_pull_policy", "ports",
@@ -126,8 +128,14 @@ EVENTS = {
     "disconnect_app": Event("oauth.disconnected", "Disconnected {key_name}", "api_key", "{key_id}"),
     "users": Event("user.list_viewed", "Viewed users"),
     # "password" is never recorded, only that the username or permissions were sent
-    "create_user": Event("user.created", "Created user {username}", *USER, fields=("username", "permissions")),
-    "update_user": Event("user.updated", "Changed user {username}", *USER, fields=("username", "permissions")),
+    "invite_user": Event("invite.sent", "Invited {email}", *INVITE, fields=("email", "permissions")),
+    "resend_invite": Event("invite.resent", "Sent the invite for {email} again", *INVITE),
+    "withdraw_invite": Event("invite.withdrawn", "Withdrew the invite for {email}", *INVITE),
+    "accept_invite": {
+        "GET": Event("invite.opened", "Opened the invite for {email}", *INVITE),
+        "POST": Event("invite.accepted", "Accepted the invite for {email}", *INVITE, fields=("username",)),
+    },
+    "update_user": Event("user.updated", "Changed user {username}", *USER, fields=("username", "email", "permissions")),
     "deactivate_user": Event("user.deactivated", "Deactivated user {username}", *USER),
     "activate_user": Event("user.activated", "Reactivated user {username}", *USER),
     "delete_user": Event("user.deleted", "Deleted user {username}", *USER),
@@ -441,7 +449,13 @@ API_EVENTS = {
         "PATCH": EVENTS["update_app"],
         "DELETE": EVENTS["disconnect_app"],
     },
-    "api_users": {"GET": EVENTS["users"], "POST": EVENTS["create_user"]},
+    "api_users": EVENTS["users"],
+    "api_user_invites": {
+        "GET": Event("invite.list_viewed", "Viewed invites"),
+        "POST": EVENTS["invite_user"],
+    },
+    "api_user_invite": EVENTS["withdraw_invite"],
+    "api_user_invite_resend": EVENTS["resend_invite"],
     "api_user": {
         "GET": Event("user.viewed", "Viewed user {username}", *USER),
         "PATCH": EVENTS["update_user"],
@@ -454,6 +468,53 @@ API_EVENTS = {
     "api_audit_log_entry": Event("audit_log.entry_viewed", "Read audit log entry {entry_id}", "audit_log", "{entry_id}"),
 }
 EVENTS.update(API_EVENTS)
+
+
+def _admin_action(actions):
+    """The admin pages have one address for several actions."""
+    return lambda request, data: actions.get(
+        data.get("action"), Event("admin.unknown_action", "Sent an unknown action to an admin page"),
+    )
+
+
+EVENTS.update({
+    "admin_overview": Event("admin.viewed", "Viewed the admin overview"),
+    "admin_audit_log": Event("audit_log.viewed", "Viewed the audit log"),
+    "admin_audit_log_data": Event("audit_log.loaded", "Loaded audit log entries"),
+    "admin_users": {
+        "GET": EVENTS["users"],
+        "POST": _admin_action({
+            "invite": EVENTS["invite_user"],
+            "resend": EVENTS["resend_invite"],
+            "withdraw": EVENTS["withdraw_invite"],
+        }),
+    },
+    "admin_user": {
+        "GET": Event("user.viewed", "Viewed user {username}", *USER),
+        "POST": _admin_action({
+            "update": Event(
+                "user.updated", "Changed user {username}", *USER,
+                fields=("username", "email", "permissions", "is_superuser"),
+            ),
+            "deactivate": EVENTS["deactivate_user"],
+            "activate": EVENTS["activate_user"],
+            "delete": EVENTS["delete_user"],
+            "sign_out": Event("user.signed_out", "Signed out user {username} everywhere", *USER),
+            "revoke_key": Event("api_key.revoked", "Revoked {key_name} of user {username}", *USER, fields=("key_id",)),
+        }),
+    },
+    "admin_database": Event("database.viewed", "Viewed the database tables", "database"),
+    "admin_table": Event("database.table_viewed", "Viewed the database table {table}", "database", "{table}"),
+    # which fields were changed is recorded, but not their values
+    "admin_record": {
+        "GET": Event("database.record_viewed", "Viewed a record of {table}: {record}", *RECORD),
+        "POST": Event("database.record_changed", "Changed a record of {table}: {record}", *RECORD),
+    },
+    "admin_delete": {
+        "GET": Event("database.delete_viewed", "Opened the page to delete records of {table}", "database", "{table}"),
+        "POST": Event("database.records_deleted", "Deleted records of {table}: {record}", "database", "{table}"),
+    },
+})
 # The MCP endpoint names its own events (mcp.connected, mcp.tools_listed, …),
 # and each tool call is recorded as the API endpoint it calls, with source "mcp".
 EVENTS["mcp"] = Event("mcp.request", "Sent an MCP request")

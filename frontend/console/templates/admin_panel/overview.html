@@ -1,0 +1,35 @@
+{% extends "admin_panel/base.html" %}
+{% block content %}
+<ul class="admin-counts">
+  {% for label, count, url in counts %}
+  <li><a href="{{ url }}"><span>{{ label }}</span><strong>{{ count }}</strong></a></li>
+  {% endfor %}
+</ul>
+<section class="panel">
+  <div class="admin-heading">
+    <h2>Failed and denied in the last 24 hours</h2>
+    <a href="{% url 'admin_audit_log' %}">Audit log ({{ activity }} event{{ activity|pluralize }})</a>
+  </div>
+  {% if problems %}
+  <div class="admin-table">
+    <table>
+      <thead><tr><th scope="col">Time</th><th scope="col">User</th><th scope="col">Event</th><th scope="col">Outcome</th></tr></thead>
+      <tbody>
+        {% for entry in problems %}
+        <tr>
+          <td class="admin-nowrap"><time datetime="{{ entry.timestamp|date:'c' }}" data-local>{{ entry.timestamp|date:"Y-m-d H:i:s" }} UTC</time></td>
+          <td>{{ entry.actor|default:"Nobody signed in" }}</td>
+          <td>{{ entry.description }}</td>
+          <td><span class="status-pill status-critical">{{ entry.get_outcome_display }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="list-row-meta">Nothing failed or was denied.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>System</h2>
+  <dl class="detail-list">{% for label, value in system %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+</section>
+{% endblock %}

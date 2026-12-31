@@ -12,7 +12,7 @@ from django.template.loader import render_to_string
 from django.test import TestCase
 from django.urls import URLPattern, URLResolver, get_resolver, reverse
 
-from .access import OWN_CHECKS, ROUTES
+from .access import OWN_CHECKS, ROUTES, SUPERUSER
 from .models import APIKey, AuditLog, Automation, Machine, OAuthClient, OAuthToken
 from .permissions import (
     KEY_PERMISSIONS, PERMISSIONS, VALID_PERMISSIONS, key_permissions, permission_map, permission_summary,
@@ -32,8 +32,7 @@ def key_named(name):
 def patterns(resolver=None):
     for pattern in (resolver or get_resolver()).url_patterns:
         if isinstance(pattern, URLResolver):
-            if pattern.app_name != "admin":
-                yield from patterns(pattern)
+            yield from patterns(pattern)
         elif isinstance(pattern, URLPattern) and pattern.name:
             yield pattern
 
@@ -54,7 +53,7 @@ class RouteTests(TestCase):
         for pattern in patterns():
             for permissions, _handler in getattr(pattern.callback, "api_methods", {}).values():
                 needed |= {permissions} if isinstance(permissions, str) else set(permissions)
-        self.assertEqual(needed - VALID_PERMISSIONS, set())
+        self.assertEqual(needed - VALID_PERMISSIONS, {SUPERUSER})
 
     def test_someone_without_permissions_gets_nowhere(self):
         self.client.force_login(user_with([]))
@@ -62,6 +61,7 @@ class RouteTests(TestCase):
             "machine_name": "box", "vm_name": "vm", "namespace": "prod", "deployment_name": "web", "tunnel_id": "t",
             "service_name": "a.service", "user_id": 1, "key_id": 1, "automation_id": "a", "session_id": "s",
             "container_name": "c", "pod_name": "p", "launch_id": "l", "registry_id": 1,
+            "invite_id": 1, "table": "console.machine",
         }
         checked = 0
         for pattern in patterns():
@@ -200,16 +200,6 @@ class UserTests(APITestCase):
     def post(self, name, user=None, **data):
         return self.client.post(reverse(name, args=[user.pk] if user else []), data)
 
-    def test_creating(self):
-        new = {"username": "newcomer", "password": "a-long-test-pass-9"}
-        self.assertEqual(self.post("create_user", **new, permissions=["vms:read"]).status_code, 403)
-        self.assertFalse(User.objects.filter(username="newcomer").exists())
-        self.assertRedirects(self.post("create_user", **new, permissions=["machines:read"]), "/settings/users/?notice=created")
-        user = User.objects.get(username="newcomer")
-        self.assertEqual(user_permissions(user), {"machines:read"})
-        self.assertFalse(user.is_superuser or user.is_staff)
-        self.assertNotIn(new["password"], str(list(AuditLog.objects.values())))
-
     def test_changing_permissions(self):
         user = user_with([], "worker")
         response = self.post("update_user", user, username="worker", has_permissions=1, permissions=["vms:read"])
@@ -283,7 +273,7 @@ class UserTests(APITestCase):
         self.assertEqual((entry.actor, entry.user, entry.api_key), ("worker", None, None))
         self.assertIn("key for worker", entry.api_key_name)
 
-    def test_changes_in_the_django_admin_reach_the_keys_too(self):
+    def test_changes_from_anywhere_reach_the_keys_too(self):
         _make_key(self.admin, ["machines:read"])
         self.admin.is_superuser = False
         self.admin.save()
@@ -296,13 +286,7 @@ class UserTests(APITestCase):
     def test_the_api(self):
         self.client.logout()
         key = _make_key(self.manager, ["machines:read", "users:create", "users:update", "users:deactivate"], "mdk_manager")
-        new = {"username": "newcomer", "password": "a-long-test-pass-9"}
-        # the key's owner could grant this, but the key can't
-        self.assertEqual(self.call("POST", reverse("api_users"), key, {**new, "permissions": ["users:read"]}).status_code, 403)
-        response = self.call("POST", reverse("api_users"), key, {**new, "permissions": ["machines:read"]})
-        self.assertEqual(response.status_code, 201, response.content)
-        self.assertNotIn("password", str(response.json()))
-        user = User.objects.get(username="newcomer")
+        user = user_with(["machines:read"], "worker")
         self.assertEqual(self.call("GET", reverse("api_users"), key).status_code, 403)
         # not its owner either, whose password would give it everything they have
         url = reverse("api_user", args=[self.manager.pk])

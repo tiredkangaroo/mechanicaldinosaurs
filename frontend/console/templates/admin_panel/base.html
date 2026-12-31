@@ -1,0 +1,35 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{% block title %}Admin{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-3" />
+    <link rel="stylesheet" href="{% static 'admin.css' %}?v=20261231-1" />
+    {% block styles %}{% endblock %}
+    <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
+    <script src="{% static 'admin.js' %}?v=20261231-1" defer></script>
+    {% block scripts %}{% endblock %}
+  </head>
+  <body class="app-page">
+    {% include "_console_topbar.html" %}
+    <main class="page-wrap">
+      <header class="page-heading"><div><h1>Admin</h1><p>Only superusers can open these pages.</p></div></header>
+      <div class="settings-sidebar">
+        <nav aria-label="Admin sections">
+          <a class="settings-sidebar-tab" href="{% url 'admin_overview' %}" {% if admin_tab == 'overview' %}aria-current="page"{% endif %}>Overview</a>
+          <a class="settings-sidebar-tab" href="{% url 'admin_audit_log' %}" {% if admin_tab == 'audit_log' %}aria-current="page"{% endif %}>Audit log</a>
+          <a class="settings-sidebar-tab" href="{% url 'admin_users' %}" {% if admin_tab == 'users' %}aria-current="page"{% endif %}>Users</a>
+          <a class="settings-sidebar-tab" href="{% url 'admin_database' %}" {% if admin_tab == 'database' %}aria-current="page"{% endif %}>Database</a>
+        </nav>
+      </div>
+      {% for message in messages %}
+      <div class="{% if message.level_tag == 'error' %}error-flash{% else %}notice-success{% endif %} admin-message" role="status">{{ message }}</div>
+      {% endfor %}
+      {% if error %}<div class="error-flash admin-message" role="alert">{{ error }}</div>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+    {% include "_console_footer.html" %}
+  </body>
+</html>

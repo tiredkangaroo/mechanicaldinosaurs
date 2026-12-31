@@ -237,8 +237,13 @@ html:not([data-color-mode="dark"]) :is(.brand-logo, .resource-icon img, .detail-
 .permission-grid label { display: grid; place-items: center; gap: 1px; min-height: 36px; margin: 0; cursor: pointer; }
 .permission-grid label.is-named { padding: 4px 0; color: var(--app-muted); font-size: 11px; font-weight: 400; }
 .permission-grid input { width: 16px; height: 16px; margin: 0; }
+.permission-grid .permission-row-all { display: block; padding: 1px 0; color: var(--app-muted); font-size: 11px; font-weight: 400; }
+.permission-grid .permission-row-all[hidden] { display: none; }
 .permission-summary { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 7px 0 0; padding: 0; color: var(--app-muted); font-size: 12px; list-style: none; }
 .permission-summary strong { color: var(--app-ink); }
+.app-page .settings-form-note { margin: -8px 0 0; color: var(--app-muted); font-size: 13px; }
+.settings-invites { margin-top: 24px; }
+.settings-invites h3 { margin: 0 0 14px; font-size: 15px; }
 .settings-empty-keys { margin: 0; color: var(--app-muted); font-size: 13px; }
 .settings-new-key { margin-bottom: 18px; overflow-wrap: anywhere; }
 .settings-new-key p { margin: 7px 0; }
@@ -376,6 +381,10 @@ iframe { border: 1px solid var(--app-line) !important; border-radius: 8px; backg
 .login-brand { margin-bottom: 18px; padding: 0; }
 .login-card { border: 1px solid var(--app-line); border-radius: 12px; padding: 26px; background: var(--app-surface); }
 .login-card h1 { margin: 0 0 18px; font-size: 20px; font-weight: 400; }
+.login-note { margin: 0 0 16px; color: var(--app-muted); font-size: 13px; overflow-wrap: anywhere; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-form input { width: 100%; }
+.login-card .error-flash { margin-bottom: 14px; }
 .login-card #loginForm { display: flex; flex-direction: column; gap: 12px; }
 .login-card #loginForm input { width: 100%; }
 .login-card #loginForm button { margin-top: 3px; }

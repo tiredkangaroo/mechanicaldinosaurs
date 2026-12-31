@@ -1,14 +1,15 @@
-"""People's accounts: making them, what they may do, deactivating and deleting them.
+"""People's accounts: what they may do, deactivating and deleting them. They are made with
+an invite (invites.py).
 
 Nobody can use this to get more than they have:
 
 - You can only give permissions that you hold.
 - You can only change accounts that hold nothing you don't, or you could take one over by
-  setting its password. Superusers and Django admin staff take a signed-in superuser.
+  setting its password. Superusers take a signed-in superuser.
 - Nobody changes their own permissions, or deactivates or deletes themselves. API keys can't
   change their owner at all.
 
-Whether someone is a superuser is only changed in the Django admin.
+Whether someone is a superuser is only changed by a signed-in superuser, in the admin pages.
 """
 
 from django.contrib.auth import update_session_auth_hash
@@ -35,7 +36,7 @@ def cannot_manage(actor, user):
     """Why the actor can't change this account, or None."""
     if user.pk == actor.user.pk:
         return "An API key can't change the account it belongs to." if actor.api_key else None
-    if user.is_superuser or user.is_staff:
+    if user.is_superuser:
         return None if actor.is_superuser else "Only a signed-in superuser can change this account."
     if granted_permissions(user) - actor.permissions:
         return "You can't change this account, because it has permissions that you don't."
@@ -62,7 +63,7 @@ def _managed_user(actor, user_id, *, self_error=None):
     return user
 
 
-def _set_username(user, username):
+def set_username(user, username):
     user.username = User.normalize_username(str(username or "").strip())
     try:
         user.full_clean(exclude=[field.name for field in User._meta.fields if field.name != "username"])
@@ -70,7 +71,7 @@ def _set_username(user, username):
         raise OperationError(" ".join(error.messages)) from None
 
 
-def _set_password(user, password):
+def set_password(user, password):
     if not isinstance(password, str) or not password:
         raise OperationError("Enter a password.")
     try:
@@ -80,36 +81,34 @@ def _set_password(user, password):
     user.set_password(password)
 
 
-def create_user_account(actor, username, password, permissions):
-    requested = requested_permissions(permissions)
-    require_grantable(requested, actor.permissions)
-    user = User()
-    _set_username(user, username)
-    _set_password(user, password)
-    with transaction.atomic():
-        user.save()
-        set_user_permissions(user, requested)
-    return user
-
-
-def update_user_account(actor, user_id, *, username=None, password=None, permissions=None):
+def update_user_account(actor, user_id, *, username=None, password=None, email=None, permissions=None, is_superuser=None):
     """Change what is given; ``None`` leaves it as it is."""
+    from .invites import clean_email
+
     with transaction.atomic():
         user = _managed_user(actor, user_id)
         if username is not None:
-            _set_username(user, username)
+            set_username(user, username)
+        if email is not None and email != user.email:
+            user.email = clean_email(email, user) if email else ""
         if password is not None:
-            _set_password(user, password)
+            set_password(user, password)
+        if is_superuser is not None and is_superuser != user.is_superuser:
+            if not actor.is_superuser:
+                raise OperationError("Only a signed-in superuser can change who is one.", status=403)
+            if user.pk == actor.user.pk:  # so there is always one left
+                raise OperationError("You can't change whether you are a superuser yourself.", status=403)
+            user.is_superuser = is_superuser
         if permissions is not None:
             requested = requested_permissions(permissions)
             if user.is_superuser:
-                raise OperationError("Superusers can do everything. Change that in the Django admin first.")
+                raise OperationError("Superusers can do everything. Only a superuser can change that, in the admin pages.")
             if requested != granted_permissions(user):
                 if user.pk == actor.user.pk:
                     raise OperationError("You can't change your own permissions.", status=403)
                 require_grantable(requested, actor.permissions)
                 set_user_permissions(user, requested)
-        user.save(update_fields=["username", "password"])
+        user.save(update_fields=["username", "email", "password", "is_superuser"])
     return user
 
 
@@ -137,6 +136,7 @@ def user_summary(user):
     return {
         "id": user.pk,
         "username": user.username,
+        "email": user.email,
         "is_active": user.is_active,
         "is_superuser": user.is_superuser,
         "permissions": ordered(granted_permissions(user)),
@@ -154,14 +154,14 @@ def annotate_user(request, user):
 
 # --- UI views ---------------------------------------------------------------
 
-def _page(request, status=200, **extra):
+def users_page(request, status=200, **extra):
     return render(request, "linked_apis.html", linked_api_context("users", request, **extra), status=status)
 
 
 @login_required
 @require_GET
 def users(request):
-    return _page(request)
+    return users_page(request)
 
 
 def _change(operation, notice):
@@ -176,20 +176,13 @@ def _change(operation, notice):
             user = operation(request, Actor.of(request), **kwargs)
         except OperationError as error:
             audit.annotate(request, error=error.message)
-            return _page(
+            return users_page(
                 request, status=error.status, users_error=error.message, open_user=user_id,
-                new_username="" if user_id else request.POST.get("username", ""),
             )
         annotate_user(request, user)
         audit.annotate(request, context={"user_id": user_id or user.pk})
         return redirect(reverse("users") + f"?notice={notice}")
     return view
-
-
-def _create(request, actor):
-    return create_user_account(
-        actor, request.POST.get("username"), request.POST.get("password"), request.POST.getlist("permissions"),
-    )
 
 
 def _update(request, actor, user_id):
@@ -205,7 +198,6 @@ def _update(request, actor, user_id):
     return user
 
 
-create_user = _change(_create, "created")
 update_user = _change(_update, "saved")
 deactivate_user = _change(lambda request, actor, user_id: set_user_active(actor, user_id, False), "deactivated")
 activate_user = _change(lambda request, actor, user_id: set_user_active(actor, user_id, True), "activated")

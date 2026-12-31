@@ -5,11 +5,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Network log</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
-    <link rel="stylesheet" href="{% static 'network-log.css' %}?v=20261229-2" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-3" />
+    <link rel="stylesheet" href="{% static 'network-log.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
-    <script src="{% static 'filter-builder.js' %}?v=20261227-1" defer></script>
-    <script src="{% static 'network-log.js' %}?v=20261229-2" defer></script>
+    <script src="{% static 'filter-builder.js' %}?v=20261231-1" defer></script>
+    <script src="{% static 'log-table.js' %}?v=20261231-1" defer></script>
+    <script src="{% static 'network-log.js' %}?v=20261231-1" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -18,7 +19,7 @@
       <header class="page-heading"><div><h1>Network log</h1><p>Who your machines, services and deployments connect to, and who connects to them. Kept for 7 days.</p></div></header>
 
       <form class="netlog-toolbar" id="netlog-filters" role="search">
-        <div id="netlog-builder">
+        <div class="filter-root" id="netlog-builder">
           <button class="button-secondary filter-button" type="button" aria-expanded="false" aria-controls="filter-panel">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" /></svg><span>Filter</span>
           </button>

@@ -1,8 +1,9 @@
 // The Filter button and its panel: conditions of a field, an operator and any number of
 // values. createFilterBuilder(root, fields, onChange) returns value() and set().
 //
-// A field with options lets you pick from them; the others take what you type. Options can
-// come from the network, so they are only ever added as text.
+// A field with options lets you pick from them; the others take what you type, separated by
+// spaces or commas (only commas with "phrases"). A "time" field takes one moment. Options
+// can come from the network, so they are only ever added as text.
 (() => {
   let ids = 0;
 
@@ -20,10 +21,26 @@
     return element;
   }
 
-  const operators = (field) => [
+  const operators = (field) => field.time ? [["after", "is on or after"], ["before", "is before"]] : [
     ...(field.partial ? [["contains", "contains any of"], ["excludes", "contains none of"]] : []),
     ["any", "is any of"], ["none", "is none of"],
   ];
+
+  // One moment, entered in the browser's time zone and kept as UTC.
+  function timeControl(field, values, onChange) {
+    const input = make("input", { type: "datetime-local", className: "filter-time" });
+    input.setAttribute("aria-label", field.label);
+    const saved = new Date(values[0] ?? "");
+    if (!Number.isNaN(saved.getTime())) {
+      input.value = new Date(saved.getTime() - saved.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    }
+    input.addEventListener("change", () => {
+      const time = new Date(input.value);
+      values.splice(0, values.length, ...(Number.isNaN(time.getTime()) ? [] : [time.toISOString()]));
+      onChange();
+    });
+    return input;
+  }
 
   // The chosen values as chips, and an input that searches the options or adds what's typed.
   function valuesControl(field, values, onChange) {
@@ -35,7 +52,9 @@
     let shown = [];
     let active = 0;
 
-    const labelOf = (value) => field.options?.find((option) => option.value === value)?.label ?? value.split("/").pop();
+    const labelOf = (value) => field.options
+      ? field.options.find((option) => option.value === value)?.label ?? value.split("/").pop()
+      : value;
 
     function renderChips() {
       box.querySelectorAll(".filter-chip").forEach((chip) => chip.remove());
@@ -58,7 +77,7 @@
     }
 
     function addTyped() {
-      const typed = input.value.split(/[\s,]+/).filter((value) => value && !values.includes(value));
+      const typed = input.value.split(field.phrases ? "," : /[\s,]+/).map((value) => value.trim()).filter((value) => value && !values.includes(value));
       input.value = "";
       if (!typed.length) return;
       values.push(...new Set(typed));
@@ -208,14 +227,14 @@
         select("Field", fields.map(({ name, label }) => [name, label]), field.name, (name) => {
           conditions[index] = blank(byName.get(name));
           renderPanel();
-          panel.querySelectorAll(".filter-row")[index].querySelector(".filter-values input").focus();
+          panel.querySelectorAll(".filter-row")[index].querySelector(".filter-values input, .filter-time").focus();
           changed();
         }),
         select("Operator", operators(field), condition.op, (op) => {
           condition.op = op;
           changed();
         }),
-        valuesControl(field, condition.values, changed),
+        (field.time ? timeControl : valuesControl)(field, condition.values, changed),
         remove,
       );
     }
@@ -226,7 +245,7 @@
         // the next field without a condition
         conditions.push(blank(fields.find(({ name }) => !conditions.some((condition) => condition.field === name)) || fields[0]));
         renderPanel();
-        [...panel.querySelectorAll(".filter-values input")].at(-1).focus();
+        [...panel.querySelectorAll(".filter-values input, .filter-time")].at(-1).focus();
       });
       const clear = make("button", { type: "button", className: "filter-clear", textContent: "Clear all", hidden: !conditions.length });
       clear.addEventListener("click", () => {

@@ -95,7 +95,7 @@ standalone golang file that runs the console, automation engine, and vm proxy al
 
 - get the k3s-config.yaml and copy it over to the frontend folder.
 
-- create a superuser using python manage.py createsuperuser
+- create a superuser using python manage.py createsuperuser. they get the admin pages (`/admin/`): the audit log, users and the database. everyone else is invited by email from there or from the settings, which needs the email settings.
 
 - run the console using python manage.py startproject (when working directory is frontend/console)
 

@@ -1,0 +1,44 @@
+{% extends "admin_panel/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'admin_database' %}">← Tables</a>
+<div class="admin-heading">
+  <h2>{{ title }}</h2>
+  {% if can_add %}<a class="button button-secondary" href="{% url 'admin_record' table %}">Add a record</a>{% endif %}
+</div>
+{% if note %}<p class="list-row-meta">{{ note }}</p>{% endif %}
+<form class="admin-search" method="get" role="search">
+  <input name="q" type="search" value="{{ search }}" placeholder="Search" aria-label="Search {{ title }}" />
+  {% if sort != '-pk' %}<input type="hidden" name="sort" value="{{ sort }}" />{% endif %}
+  <button class="button-secondary" type="submit">Search</button>
+</form>
+<form method="get" action="{% if can_delete %}{% url 'admin_delete' table %}{% endif %}" data-records>
+  <div class="admin-table admin-records">
+    <table>
+      <thead>
+        <tr>
+          {% if can_delete %}<th scope="col"><input type="checkbox" data-select-all aria-label="Select all on this page" /></th>{% endif %}
+          <th scope="col"><span class="visually-hidden">Open</span></th>
+          {% for column in columns %}<th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}>{% if column.url %}<a href="{{ column.url }}">{{ column.name }}{% if column.order == 'ascending' %} ↑{% elif column.order == 'descending' %} ↓{% endif %}</a>{% else %}{{ column.name }}{% endif %}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          {% if can_delete %}<td><input type="checkbox" name="pk" value="{{ row.pk }}" aria-label="Select {{ row.pk }}" /></td>{% endif %}
+          <td><a href="{{ row.url }}">Open</a></td>
+          {% for cell in row.cells %}<td>{% include "admin_panel/cell.html" %}</td>{% endfor %}
+        </tr>
+        {% empty %}<tr><td class="empty-row" colspan="{{ columns|length|add:2 }}">{% if search %}Nothing found.{% else %}No records.{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="admin-pages">
+    {% if can_delete %}<button class="button-dangerous" type="submit" data-delete-selected>Delete selected</button>{% endif %}
+    <span class="list-row-meta">{{ page.paginator.count }} record{{ page.paginator.count|pluralize }}{% if page.paginator.num_pages > 1 %}, page {{ page.number }} of {{ page.paginator.num_pages }}{% endif %}</span>
+    {% if previous_url %}<a class="button button-secondary" href="{{ previous_url }}">Previous</a>{% endif %}
+    {% if next_url %}<a class="button button-secondary" href="{{ next_url }}">Next</a>{% endif %}
+  </div>
+</form>
+{% endblock %}

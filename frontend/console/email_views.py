@@ -59,6 +59,39 @@ def email_settings_summary():
     return summary
 
 
+def _send(api_key, message, what):
+    try:
+        response = requests.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=message,
+            timeout=settings.DEFAULT_TIMEOUT,
+        )
+    except requests.RequestException as error:
+        raise OperationError(f"Could not send the {what}: {type(error).__name__}: {error}", status=502)
+    if not response.ok:
+        try:
+            detail = response.json().get("message")
+        except (ValueError, AttributeError):
+            detail = ""
+        raise OperationError(f"Resend rejected the {what}: {detail or response.reason}", status=502)
+
+
+def send_email(to, subject, text, html, what="email"):
+    """Send an email with the saved settings, or raise OperationError."""
+    record = _saved_settings()
+    try:
+        api_key = decrypt_credentials(record.encrypted_credentials).get("api_key") if record else None
+    except CredentialEncryptionError as error:
+        raise OperationError(str(error), status=409)
+    if not api_key:
+        raise OperationError("Email isn't set up yet. Set it up in the settings under Email first.", status=409)
+    _send(api_key, {
+        "from": f"Mechanical Dinosaurs <{record.email_address}>",
+        "to": [to], "subject": subject, "text": text, "html": html,
+    }, what)
+
+
 def apply_email_settings(data, test=False):
     """Save the Resend sender settings, or send a test email with them.
 
@@ -105,32 +138,12 @@ def apply_email_settings(data, test=False):
         test_api_key = api_key or credentials.get("api_key", "")
         if not test_api_key:
             raise OperationError("Enter a Resend API key or save one before testing.")
-        try:
-            response = requests.post(
-                "https://api.resend.com/emails",
-                headers={
-                    "Authorization": f"Bearer {test_api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "from": f"Infrastructure Automation Engine <{email_address}>",
-                    "to": [recipient],
-                    "subject": "Test email from Mechanical Dinosaurs",
-                    "text": "Your email settings are working.",
-                },
-                timeout=settings.DEFAULT_TIMEOUT,
-            )
-        except requests.RequestException as error:
-            raise OperationError(
-                f"Could not send the test email: {type(error).__name__}: {error}", status=502,
-            )
-        if not response.ok:
-            try:
-                response_data = response.json()
-            except ValueError:
-                response_data = {}
-            detail = response_data.get("message") or response.reason
-            raise OperationError(f"Resend rejected the test email: {detail}", status=502)
+        _send(test_api_key, {
+            "from": f"Infrastructure Automation Engine <{email_address}>",
+            "to": [recipient],
+            "subject": "Test email from Mechanical Dinosaurs",
+            "text": "Your email settings are working.",
+        }, "test email")
         return f"Test email sent to {recipient}.", email_address
 
     updated_credentials = {} if clear_saved_credentials else dict(credentials)

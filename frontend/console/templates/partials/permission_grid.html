@@ -11,7 +11,7 @@
     <tbody>
       {% for row in grid.rows %}
       <tr>
-        <th scope="row">{{ row.label }}{% if row.hint %}<small>{{ row.hint }}</small>{% endif %}</th>
+        <th scope="row">{{ row.label }}{% if row.hint %}<small>{{ row.hint }}</small>{% endif %}<button class="link-button permission-row-all" type="button" data-row-all hidden>Select all</button></th>
         {% for cell in row.cells %}
         <td>{% if cell %}<label{% if cell.named %} class="is-named"{% endif %}><input type="checkbox" name="permissions" value="{{ cell.value }}" aria-label="{{ row.label }}: {{ cell.action }}"{% if cell.checked %} checked{% endif %} />{% if cell.named %}<span>{{ cell.action|capfirst }}</span>{% endif %}</label>{% endif %}</td>
         {% endfor %}
