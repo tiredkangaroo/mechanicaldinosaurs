@@ -1,0 +1,1 @@
+{% if key.revoked_at %}<span class="status-pill">{% if key.is_oauth_connection %}Disconnected{% else %}Revoked{% endif %}</span>{% else %}<span class="status-pill status-running">{% if key.is_oauth_connection %}Connected{% else %}Active{% endif %}</span>{% endif %}

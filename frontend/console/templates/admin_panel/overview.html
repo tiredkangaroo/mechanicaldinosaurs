@@ -18,7 +18,7 @@
         {% for entry in problems %}
         <tr>
           <td class="admin-nowrap"><time datetime="{{ entry.timestamp|date:'c' }}" data-local>{{ entry.timestamp|date:"Y-m-d H:i:s" }} UTC</time></td>
-          <td>{{ entry.actor|default:"Nobody signed in" }}</td>
+          <td>{{ entry.actor|default:"Nobody signed in" }}{% if entry.api_key_name %}<small>{% if entry.api_key_id %}<a href="{% url 'admin_key' entry.api_key_id %}">{{ entry.api_key_name }}</a>{% else %}{{ entry.api_key_name }}{% endif %}</small>{% endif %}</td>
           <td>{{ entry.description }}</td>
           <td><span class="status-pill status-critical">{{ entry.get_outcome_display }}</span></td>
         </tr>

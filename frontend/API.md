@@ -995,6 +995,9 @@ by signing in. They look like keys, with `"kind": "oauth"`. Tokens are never sho
 
 ## Users
 
+On the website only superusers manage users, under **Admin → Users**. The `users`
+permissions are for API keys and connected apps.
+
 ```json
 {"id": 7, "username": "sam", "email": "sam@example.org", "is_active": true, "is_superuser": false, "permissions": ["machines:read"],
  "created_at": "2026-12-01T10:00:00+00:00", "last_login": null}

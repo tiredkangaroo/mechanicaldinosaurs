@@ -126,6 +126,7 @@ EVENTS = {
         "oauth.permissions_updated", "Changed what {key_name} can do", "api_key", "{key_id}", fields=("permissions",),
     ),
     "disconnect_app": Event("oauth.disconnected", "Disconnected {key_name}", "api_key", "{key_id}"),
+    # users have no pages of their own: these are for the admin pages and the API
     "users": Event("user.list_viewed", "Viewed users"),
     # "password" is never recorded, only that the username or permissions were sent
     "invite_user": Event("invite.sent", "Invited {email}", *INVITE, fields=("email", "permissions")),
@@ -501,6 +502,13 @@ EVENTS.update({
             "delete": EVENTS["delete_user"],
             "sign_out": Event("user.signed_out", "Signed out user {username} everywhere", *USER),
             "revoke_key": Event("api_key.revoked", "Revoked {key_name} of user {username}", *USER, fields=("key_id",)),
+        }),
+    },
+    "admin_keys": Event("api_key.list_viewed", "Viewed everyone's API keys and connected apps", "api_key"),
+    "admin_key": {
+        "GET": Event("api_key.viewed", "Viewed {key_name} of user {username}", "api_key", "{key_id}"),
+        "POST": _admin_action({
+            "revoke": Event("api_key.revoked", "Revoked {key_name} of user {username}", "api_key", "{key_id}"),
         }),
     },
     "admin_database": Event("database.viewed", "Viewed the database tables", "database"),

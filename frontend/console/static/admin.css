@@ -26,6 +26,12 @@
 .admin-records .admin-select { width: 16px; }
 .admin-records .admin-select input { display: block; }
 #table-region[aria-busy] { opacity: .6; }
+.admin-key-search { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 16px; }
+.admin-key-search input[type="text"] { flex: 1 1 220px; max-width: 360px; }
+.admin-uri { display: block; overflow-wrap: anywhere; }
+td > .admin-uri { min-width: 220px; }
+.admin-revoke { margin-top: 16px; }
+.detail-list .permission-summary { margin: 0; }
 .admin-toolbar { margin-top: 14px; }
 .admin-toolbar .filter-panel { width: min(820px, 100%); }
 

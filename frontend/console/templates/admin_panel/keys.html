@@ -1,0 +1,54 @@
+{% extends "admin_panel/base.html" %}
+{% block title %}Keys and apps{% endblock %}
+{% block content %}
+<form class="admin-key-search" method="get" role="search">
+  <input name="q" type="text" value="{{ search }}" placeholder="Search by name, key or user" aria-label="Search keys and apps" autocomplete="off" spellcheck="false" />
+  <label class="admin-check"><input name="revoked" type="checkbox" value="1"{% if with_revoked %} checked{% endif %} /><span>Include revoked</span></label>
+  <button class="button-secondary" type="submit">Search</button>
+</form>
+{% for title, column, keys in groups %}
+<section class="panel">
+  <div class="admin-heading"><h2>{{ title }}</h2><span class="list-row-meta">{{ keys|length }}</span></div>
+  {% if keys %}
+  <div class="admin-table">
+    <table>
+      <thead><tr><th scope="col">{{ column }}</th><th scope="col">User</th><th scope="col">Can do</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        {% for key in keys %}
+        <tr>
+          <td><a href="{% url 'admin_key' key.pk %}">{{ key.name }}</a>{% if not key.is_oauth_connection %}<small><code>{{ key.key_prefix }}…</code></small>{% endif %}</td>
+          <td><a href="{% url 'admin_user' key.user_id %}">{{ key.user.username }}</a></td>
+          <td>{% include "partials/permission_summary.html" with summary=key.summary %}</td>
+          <td class="admin-nowrap"><time datetime="{{ key.created_at|date:'c' }}" data-local>{{ key.created_at|date:"Y-m-d H:i" }} UTC</time>{% if key.created_by %}<small>by <a href="{% url 'admin_key' key.created_by_id %}">{{ key.created_by.name }}</a></small>{% endif %}</td>
+          <td class="admin-nowrap">{% if key.last_used_at %}<time datetime="{{ key.last_used_at|date:'c' }}" data-local>{{ key.last_used_at|date:"Y-m-d H:i" }} UTC</time>{% else %}Never{% endif %}</td>
+          <td>{% include "admin_panel/_key_status.html" %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="list-row-meta">None{% if search %} match{% endif %}.</p>{% endif %}
+</section>
+{% endfor %}
+<section class="panel">
+  <div class="admin-heading"><h2>Registered apps</h2><span class="list-row-meta">{{ clients|length }}</span></div>
+  <p class="list-row-meta">Apps that can ask people to connect them. They register themselves and choose their own name, so check where they send people.</p>
+  {% if clients %}
+  <div class="admin-table">
+    <table>
+      <thead><tr><th scope="col">App</th><th scope="col">Sends people to</th><th scope="col">Connections</th><th scope="col">Registered</th></tr></thead>
+      <tbody>
+        {% for client in clients %}
+        <tr>
+          <td><a href="{% url 'admin_record' 'console.oauthclient' %}?pk={{ client.pk }}">{{ client.name }}</a></td>
+          <td>{% for uri in client.redirect_uris %}<code class="admin-uri">{{ uri }}</code>{% endfor %}</td>
+          <td>{{ client.connections }}</td>
+          <td class="admin-nowrap"><time datetime="{{ client.created_at|date:'c' }}" data-local>{{ client.created_at|date:"Y-m-d H:i" }} UTC</time></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="list-row-meta">None{% if search %} match{% endif %}.</p>{% endif %}
+</section>
+{% endblock %}

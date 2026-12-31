@@ -1,0 +1,50 @@
+{% extends "admin_panel/base.html" %}
+{% block title %}{{ key.name }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'admin_keys' %}">← Keys and apps</a>
+<section class="panel">
+  <div class="admin-heading"><h2>{{ key.name }}</h2>{% include "admin_panel/_key_status.html" %}</div>
+  <dl class="detail-list">
+    <dt>Type</dt><dd>{% if key.is_oauth_connection %}Connected app{% else %}API key{% endif %}</dd>
+    <dt>User</dt><dd><a href="{% url 'admin_user' key.user_id %}">{{ key.user.username }}</a></dd>
+    {% if key.is_oauth_connection %}
+    <dt>Registered as</dt><dd><a href="{% url 'admin_record' 'console.oauthclient' %}?pk={{ key.oauth_client_id }}">{{ key.oauth_client.name }}</a></dd>
+    <dt>Sends people to</dt><dd>{% for uri in key.oauth_client.redirect_uris %}<code class="admin-uri">{{ uri }}</code>{% endfor %}</dd>
+    {% else %}
+    <dt>Starts with</dt><dd><code>{{ key.key_prefix }}…</code></dd>
+    {% endif %}
+    <dt>Created</dt><dd><time datetime="{{ key.created_at|date:'c' }}" data-local>{{ key.created_at|date:"Y-m-d H:i" }} UTC</time>{% if key.created_by %} by <a href="{% url 'admin_key' key.created_by_id %}">{{ key.created_by.name }}</a>{% endif %}</dd>
+    <dt>Last used</dt><dd>{% if key.last_used_at %}<time datetime="{{ key.last_used_at|date:'c' }}" data-local>{{ key.last_used_at|date:"Y-m-d H:i" }} UTC</time>{% else %}Never{% endif %}</dd>
+    {% if key.revoked_at %}<dt>Revoked</dt><dd><time datetime="{{ key.revoked_at|date:'c' }}" data-local>{{ key.revoked_at|date:"Y-m-d H:i" }} UTC</time></dd>{% endif %}
+    {% if created_keys %}<dt>Keys it created</dt><dd>{% for created in created_keys %}<a href="{% url 'admin_key' created.pk %}">{{ created.name }}</a>{% if created.revoked_at %} (revoked){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+    <dt>Can do</dt><dd>{% include "partials/permission_summary.html" %}</dd>
+  </dl>
+  {% if not key.revoked_at %}
+  <form class="admin-revoke" method="post" onsubmit="return confirm('{% if key.is_oauth_connection %}Disconnect this app{% else %}Revoke this key{% endif %} for good, with the keys it created?')">
+    {% csrf_token %}<input type="hidden" name="action" value="revoke" />
+    <button class="button-dangerous" type="submit">{% if key.is_oauth_connection %}Disconnect{% else %}Revoke{% endif %}</button>
+  </form>
+  {% endif %}
+</section>
+<section class="panel">
+  <div class="admin-heading"><h2>Latest activity</h2><a href="{{ audit_url }}">All in the audit log</a></div>
+  {% if recent %}
+  <div class="admin-table">
+    <table>
+      <thead><tr><th scope="col">Time</th><th scope="col">Event</th><th scope="col">Source</th><th scope="col">IP address and client</th><th scope="col">Outcome</th></tr></thead>
+      <tbody>
+        {% for entry in recent %}
+        <tr>
+          <td class="admin-nowrap"><time datetime="{{ entry.timestamp|date:'c' }}" data-local>{{ entry.timestamp|date:"Y-m-d H:i:s" }} UTC</time></td>
+          <td>{{ entry.description }}</td>
+          <td class="admin-nowrap">{{ entry.get_source_display }}</td>
+          <td>{{ entry.ipaddr }}{% if entry.user_agent %}<small>{{ entry.user_agent|truncatechars:80 }}</small>{% endif %}</td>
+          <td><span class="status-pill {% if entry.outcome == 'success' %}status-running{% else %}status-critical{% endif %}">{{ entry.get_outcome_display }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="list-row-meta">Nothing yet.</p>{% endif %}
+</section>
+{% endblock %}

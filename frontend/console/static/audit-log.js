@@ -52,7 +52,8 @@
     const row = document.createElement("tr");
     row.append(
       timeCell(entry),
-      cell("netlog-source", entry.actor ? link(entry.actor, entry.user_url) : "Nobody signed in", entry.api_key),
+      cell("netlog-source", entry.actor ? link(entry.actor, entry.user_url) : "Nobody signed in",
+        entry.api_key && [link(entry.api_key, entry.api_key_url)]),
       cell("audit-event", entry.description, entry.action),
       cell("netlog-nowrap", entry.source),
       outcomeCell(entry),

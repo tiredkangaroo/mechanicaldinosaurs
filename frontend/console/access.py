@@ -49,14 +49,6 @@ ROUTES = {
     "revoke_api_key": "api_keys:delete",
     "update_app": "apps:update",
     "disconnect_app": "apps:delete",
-    "users": _any("users"),
-    "invite_user": "users:create",
-    "resend_invite": "users:create",
-    "withdraw_invite": "users:create",
-    "update_user": "users:update",
-    "deactivate_user": "users:deactivate",
-    "activate_user": "users:deactivate",
-    "delete_user": "users:delete",
 
     # Machines. Changing one includes everything that is as good as root on it, and what
     # shows its secrets: the shell, services and processes (with their command lines).
@@ -145,6 +137,8 @@ ROUTES = {
     "admin_audit_log_data": SUPERUSER,
     "admin_users": SUPERUSER,
     "admin_user": SUPERUSER,
+    "admin_keys": SUPERUSER,
+    "admin_key": SUPERUSER,
     "admin_database": SUPERUSER,
     "admin_table": SUPERUSER,
     "admin_cell": SUPERUSER,

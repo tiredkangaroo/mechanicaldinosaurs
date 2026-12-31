@@ -30,7 +30,7 @@
   {% for key in keys %}
   <article class="settings-key-item">
     <div class="settings-key-item-heading">
-      <h4>{{ key }}</h4>
+      <h4><a href="{% url 'admin_key' key.pk %}">{{ key }}</a></h4>
       <form method="post" onsubmit="return confirm('Revoke this for good, with the keys it created?')">
         {% csrf_token %}<input type="hidden" name="action" value="revoke_key" /><input type="hidden" name="key_id" value="{{ key.pk }}" />
         <button class="button-dangerous" type="submit">{% if key.is_oauth_connection %}Disconnect{% else %}Revoke{% endif %}</button>

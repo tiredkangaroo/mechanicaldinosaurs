@@ -1,5 +1,5 @@
 """People's accounts: what they may do, deactivating and deleting them. They are made with
-an invite (invites.py).
+an invite (invites.py). Used by the admin pages and the JSON API.
 
 Nobody can use this to get more than they have:
 
@@ -12,25 +12,17 @@ Nobody can use this to get more than they have:
 Whether someone is a superuser is only changed by a signed-in superuser, in the admin pages.
 """
 
-from django.contrib.auth import update_session_auth_hash
-from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.shortcuts import redirect, render
-from django.urls import reverse
-from django.views.decorators.http import require_GET, require_POST
 
 from . import audit
-from .grants import Actor, require_grantable, requested_permissions, set_user_permissions
-from .linked_api_context import linked_api_context
+from .grants import require_grantable, requested_permissions, set_user_permissions
 from .models import APIKey
 from .ops import NotFound, OperationError
 from .permissions import granted_permissions, ordered
 
-
-# --- shared operations (used by the UI views below and the JSON API) -------
 
 def cannot_manage(actor, user):
     """Why the actor can't change this account, or None."""
@@ -150,55 +142,3 @@ def annotate_user(request, user):
     audit.annotate(
         request, context={"username": user.username}, metadata={"deleted_api_keys": keys} if keys else None,
     )
-
-
-# --- UI views ---------------------------------------------------------------
-
-def users_page(request, status=200, **extra):
-    return render(request, "linked_apis.html", linked_api_context("users", request, **extra), status=status)
-
-
-@login_required
-@require_GET
-def users(request):
-    return users_page(request)
-
-
-def _change(operation, notice):
-    @login_required
-    @require_POST
-    def view(request, **kwargs):
-        user_id = kwargs.get("user_id")
-        target = User.objects.filter(pk=user_id).first()
-        if target is not None:
-            audit.annotate(request, context={"username": target.username})
-        try:
-            user = operation(request, Actor.of(request), **kwargs)
-        except OperationError as error:
-            audit.annotate(request, error=error.message)
-            return users_page(
-                request, status=error.status, users_error=error.message, open_user=user_id,
-            )
-        annotate_user(request, user)
-        audit.annotate(request, context={"user_id": user_id or user.pk})
-        return redirect(reverse("users") + f"?notice={notice}")
-    return view
-
-
-def _update(request, actor, user_id):
-    user = update_user_account(
-        actor, user_id,
-        username=request.POST.get("username"),
-        password=request.POST.get("password") or None,
-        # the form has no permissions for yourself and superusers
-        permissions=request.POST.getlist("permissions") if "has_permissions" in request.POST else None,
-    )
-    if user.pk == request.user.pk:
-        update_session_auth_hash(request, user)  # stay signed in with a new password
-    return user
-
-
-update_user = _change(_update, "saved")
-deactivate_user = _change(lambda request, actor, user_id: set_user_active(actor, user_id, False), "deactivated")
-activate_user = _change(lambda request, actor, user_id: set_user_active(actor, user_id, True), "activated")
-delete_user = _change(lambda request, actor, user_id: delete_user_account(actor, user_id), "deleted")

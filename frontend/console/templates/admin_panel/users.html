@@ -24,8 +24,7 @@
   </div>
 </section>
 <section class="panel admin-invites">
-  {% url 'admin_users' as invite_url %}
-  {% include "partials/invite_form.html" with action_url=invite_url action_name="invite" %}
+  {% include "partials/invite_form.html" %}
   {% include "partials/pending_invites.html" %}
 </section>
 {% endblock %}
