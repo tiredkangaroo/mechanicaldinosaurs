@@ -24,6 +24,8 @@ def _any(sector):
 
 
 SIGNED_IN = ()  # everyone who is signed in; the page itself shows only what they can see
+# Signed-in superusers. Not a permission, so it can't be granted, and API keys never have it.
+SUPERUSER = "superuser"
 
 ROUTES = {
     "index": SIGNED_IN,
@@ -48,7 +50,9 @@ ROUTES = {
     "update_app": "apps:update",
     "disconnect_app": "apps:delete",
     "users": _any("users"),
-    "create_user": "users:create",
+    "invite_user": "users:create",
+    "resend_invite": "users:create",
+    "withdraw_invite": "users:create",
     "update_user": "users:update",
     "deactivate_user": "users:deactivate",
     "activate_user": "users:deactivate",
@@ -134,11 +138,22 @@ ROUTES = {
     "remove_tunnel": "networks:update",
     "network_log": "network_logs:read",
     "network_log_data": "network_logs:read",
+
+    # The admin pages
+    "admin_overview": SUPERUSER,
+    "admin_audit_log": SUPERUSER,
+    "admin_audit_log_data": SUPERUSER,
+    "admin_users": SUPERUSER,
+    "admin_user": SUPERUSER,
+    "admin_database": SUPERUSER,
+    "admin_table": SUPERUSER,
+    "admin_record": SUPERUSER,
+    "admin_delete": SUPERUSER,
 }
 
 # These check who calls them on their own: with a password, a token in the URL or a secret.
 OWN_CHECKS = {
-    "health", "login", "logout", "mcp",
+    "health", "login", "logout", "accept_invite", "mcp",
     "oauth_protected_resource", "oauth_authorization_server",
     "oauth_register", "oauth_authorize", "oauth_token", "oauth_revoke",
     "automation_webhook", "automation_engine_state", "automation_engine_action",
@@ -154,8 +169,16 @@ def required_permissions(url_name, method="GET"):
     return (needed,) if isinstance(needed, str) else needed
 
 
+def is_superuser(request):
+    """Whether a superuser is signed in. Not true for their API keys."""
+    user = getattr(request, "user", None)
+    return bool(user and user.is_active and user.is_superuser and getattr(request, "api_key", None) is None)
+
+
 def allowed(request, url_name, method="GET"):
     needed = required_permissions(url_name, method)
+    if needed == (SUPERUSER,):
+        return is_superuser(request)
     return needed is not None and (not needed or bool(set(needed) & request_permissions(request)))
 
 
@@ -175,7 +198,6 @@ class AccessMiddleware:
         match = request.resolver_match or resolve(request.path_info)
         if (
             hasattr(view, "api_methods") or match.url_name in OWN_CHECKS
-            or "admin" in match.app_names  # Django's admin checks is_staff
             or not request.user.is_authenticated  # the view asks them to sign in
         ):
             return None
@@ -183,12 +205,19 @@ class AccessMiddleware:
             return None
         needed = " or ".join(required_permissions(match.url_name, request.method) or ())
         audit.annotate(request, metadata={"required_permission": needed or "none allows this"})
-        message = f"You don't have permission to do this. It needs {needed}." if needed else "Nobody can do this."
+        message = "Nobody can do this."
+        if needed:
+            message = f"You don't have permission to do this. It needs {needed}."
+        if needed == SUPERUSER:
+            message = "Only superusers can do this."
         if getattr(view, "answers_json", False) or "application/json" in request.headers.get("Accept", ""):
             return JsonResponse({"error": message}, status=403)
         return error_page(request, message, status=403)
 
 
 def permissions_context(request):
-    """``can`` in every template: ``{% if can.vms.update %}``."""
-    return {"can": SimpleLazyObject(lambda: permission_map(request_permissions(request)))}
+    """``can`` in every template: ``{% if can.vms.update %}``, and ``is_superuser``."""
+    return {
+        "can": SimpleLazyObject(lambda: permission_map(request_permissions(request))),
+        "is_superuser": is_superuser(request),
+    }

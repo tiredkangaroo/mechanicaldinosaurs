@@ -5,11 +5,8 @@ The automation engine writes the entries (automation-engine/netlog.go); see
 the addresses of people who connect and every host that the machines look up.
 """
 
-import json
-from datetime import datetime, timedelta
-from functools import reduce
+from datetime import timedelta
 from ipaddress import ip_address
-from operator import and_, or_
 
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q
@@ -21,6 +18,7 @@ from django.utils.http import urlencode
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET
 
+from .log_filters import before, conditions, option, position
 from .models import Machine, NetworkLogCollector, NetworkLogEntry
 from .ops import OperationError
 from .permissions import permission_map, request_permissions
@@ -36,8 +34,6 @@ KINDS = (
     (NetworkLogEntry.POD, "Other pods", "Any other pod"),
 )
 PROTOCOLS = ("tcp", "udp", "icmp")
-MAX_CONDITIONS = 20
-MAX_VALUES = 100
 
 # Addresses that aren't on the internet: private, shared (such as Tailscale's), loopback,
 # link-local, multicast and reserved ones. A pattern, as SQLite has no type for addresses.
@@ -48,29 +44,25 @@ INTERNAL_IP = (
 )
 
 
-def _option(value, label, group=""):
-    return {"value": value, "label": label, "group": group}
-
-
 @login_required
 @require_GET
 def network_log(request):
-    names = {kind: [_option(kind, any_label, label)] for kind, label, any_label in KINDS}
+    names = {kind: [option(kind, any_label, label)] for kind, label, any_label in KINDS}
     sources = NetworkLogEntry.objects.filter(kind__in=names).exclude(name="").order_by("namespace", "name")
     for kind, namespace, name in sources.values_list("kind", "namespace", "name").distinct():
         label = f"{name} ({namespace})" if namespace not in ("", "default") else name
-        names[kind].append(_option(f"{kind}/{namespace}/{name}", label, names[kind][0]["group"]))
+        names[kind].append(option(f"{kind}/{namespace}/{name}", label, names[kind][0]["group"]))
     # machines that were removed keep their entries
     machines = set(Machine.objects.values_list("name", flat=True))
     machines.update(NetworkLogEntry.objects.order_by().values_list("machine", flat=True).distinct())
     return render(request, "network_log.html", {"fields": [
         {"name": "source", "label": "Source", "options": [
-            *(option for options in names.values() for option in options),
-            _option("none", "No deployment or service", "Other"),
+            *(shown for options in names.values() for shown in options),
+            option("none", "No deployment or service", "Other"),
         ]},
-        {"name": "machine", "label": "Machine", "options": [_option(name, name) for name in sorted(machines)]},
-        {"name": "protocol", "label": "Protocol", "options": [_option(name, name.upper()) for name in PROTOCOLS]},
-        {"name": "direction", "label": "Direction", "options": [_option("in", "Incoming"), _option("out", "Outgoing")]},
+        {"name": "machine", "label": "Machine", "options": [option(name, name) for name in sorted(machines)]},
+        {"name": "protocol", "label": "Protocol", "options": [option(name, name.upper()) for name in PROTOCOLS]},
+        {"name": "direction", "label": "Direction", "options": [option("in", "Incoming"), option("out", "Outgoing")]},
         {"name": "domain", "label": "Domain", "partial": True, "placeholder": "example.com"},
         {"name": "ip", "label": "IP address", "partial": True, "placeholder": "203.0.113.7"},
         {"name": "port", "label": "Port", "placeholder": "443"},
@@ -108,57 +100,23 @@ def _ip(value):
         raise OperationError(f"{value} is not an IP address. To match a part of one, use \u201ccontains\u201d.") from None
 
 
-# What a filter's value matches, by field: exactly, and as a part of the text.
+# What a filter's value matches, by field (see log_filters.py).
 FIELDS = {
-    "machine": (lambda value: Q(machine=value), None),
-    "source": (_source, None),
-    "direction": (_direction, None),
-    "protocol": (lambda value: Q(protocol=value), None),
-    "domain": (
-        lambda value: Q(remote_host__iexact=value) | Q(public_host__iexact=value),
-        lambda value: Q(remote_host__icontains=value) | Q(public_host__icontains=value),
-    ),
-    "ip": (_ip, lambda value: Q(remote_ip__icontains=value)),
-    "port": (_port, None),
+    "machine": {"exact": lambda value: Q(machine=value)},
+    "source": {"exact": _source},
+    "direction": {"exact": _direction},
+    "protocol": {"exact": lambda value: Q(protocol=value)},
+    "domain": {
+        "exact": lambda value: Q(remote_host__iexact=value) | Q(public_host__iexact=value),
+        "part": lambda value: Q(remote_host__icontains=value) | Q(public_host__icontains=value),
+    },
+    "ip": {"exact": _ip, "part": lambda value: Q(remote_ip__icontains=value)},
+    "port": {"exact": _port},
 }
-# whether it matches a part of the text, and whether it leaves out what matches
-OPERATORS = {"any": (False, False), "none": (False, True), "contains": (True, False), "excludes": (True, True)}
-
-
-def _condition(condition):
-    if not isinstance(condition, dict):
-        raise OperationError("A filter must be an object.")
-    field, operator, values = condition.get("field"), condition.get("op"), condition.get("values")
-    if not isinstance(field, str) or field not in FIELDS:
-        raise OperationError("Unknown field in a filter.")
-    if not isinstance(operator, str) or operator not in OPERATORS:
-        raise OperationError("Unknown operator in a filter.")
-    part, negated = OPERATORS[operator]
-    match = FIELDS[field][part]
-    if match is None:
-        raise OperationError(f"{field} can't be filtered that way.")
-    if not isinstance(values, list) or not 0 < len(values) <= MAX_VALUES \
-            or not all(isinstance(value, str) and value and "\0" not in value for value in values):
-        raise OperationError(f"A filter needs 1 to {MAX_VALUES} values.")
-    matches = reduce(or_, map(match, values))
-    return ~matches if negated else matches
-
-
-def _conditions(params):
-    try:
-        conditions = json.loads(params.get("filters") or "[]")
-    except (ValueError, RecursionError):
-        raise OperationError("filters is not valid JSON.") from None
-    if not isinstance(conditions, list) or len(conditions) > MAX_CONDITIONS:
-        raise OperationError(f"filters must be a list of up to {MAX_CONDITIONS}.")
-    if params.get("match", "all") not in ("all", "any"):
-        raise OperationError("match must be all or any.")
-    combine = or_ if params.get("match") == "any" else and_
-    return reduce(combine, map(_condition, conditions), Q())
 
 
 def _filtered(params):
-    entries = NetworkLogEntry.objects.filter(_conditions(params))
+    entries = NetworkLogEntry.objects.filter(conditions(params, FIELDS))
     if params.get("internal") != "1":
         entries = entries.filter(local=False).exclude(remote_ip__regex=INTERNAL_IP)
     if search := params.get("q", "").strip().replace("\0", ""):
@@ -166,15 +124,7 @@ def _filtered(params):
         if search.lstrip(":").isascii() and search.lstrip(":").isdigit() and int(search.lstrip(":")) <= 65535:
             match |= Q(port=int(search.lstrip(":")))
         entries = entries.filter(match)
-    if before := params.get("before"):
-        try:
-            time, entry_id = before.split(",")
-            time, entry_id = datetime.fromisoformat(time), int(entry_id)
-            if timezone.is_naive(time):
-                raise ValueError
-        except ValueError:
-            raise OperationError("before is not a position in the log.") from None
-        entries = entries.filter(Q(first_seen__lt=time) | Q(first_seen=time, id__lt=entry_id))
+    entries = before(entries, params, "first_seen")
     return entries.order_by("-first_seen", "-id")
 
 
@@ -251,7 +201,7 @@ def _data(request):
     entries = entries[:PAGE_SIZE]
     return entries, {
         "entries": [_entry(entry) for entry in entries],
-        "next": f"{entries[-1].first_seen.isoformat()},{entries[-1].id}" if more else None,
+        "next": position(entries[-1], "first_seen") if more else None,
         "notices": _notices(timezone.now()),
     }
 

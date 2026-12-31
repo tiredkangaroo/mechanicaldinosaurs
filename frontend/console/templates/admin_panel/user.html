@@ -1,0 +1,60 @@
+{% extends "admin_panel/base.html" %}
+{% load static %}
+{% block title %}{{ person.username }}{% endblock %}
+{% block scripts %}<script src="{% static 'permissions.js' %}?v=20261231-2" defer></script>{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'admin_users' %}">← Users</a>
+<section class="panel">
+  <div class="admin-heading">
+    <h2>{{ person.username }}{% if is_self %} <span class="list-row-meta">(you)</span>{% endif %}</h2>
+    {% if person.is_active %}<span class="status-pill status-running">Active</span>{% else %}<span class="status-pill">Deactivated</span>{% endif %}
+  </div>
+  <p class="list-row-meta">Joined {{ person.date_joined|date:"M j, Y" }} · Last signed in {{ person.last_login|date:"M j, Y"|default:"never" }} · <a data-audit-user="{{ person.username }}" href="{% url 'admin_audit_log' %}">What they did</a></p>
+  <form class="admin-form" method="post">
+    {% csrf_token %}<input type="hidden" name="action" value="update" />
+    <label class="form-group">Username<input name="username" type="text" maxlength="150" required autocomplete="off" value="{{ person.username }}" /></label>
+    <label class="form-group">Email<input name="email" type="email" maxlength="254" autocomplete="off" value="{{ person.email }}" /></label>
+    <label class="form-group">New password<input name="password" type="password" autocomplete="new-password" placeholder="Leave blank to keep the current one" /></label>
+    {% if is_self %}
+    <p class="list-row-meta">You are a superuser. Only another superuser can change that.</p>
+    {% else %}
+    <label class="admin-check"><input name="is_superuser" type="checkbox" value="1" data-superuser{% if person.is_superuser %} checked{% endif %} /><span>Superuser<small>Can do everything and open these admin pages</small></span></label>
+    <div data-unless-superuser>{% include "partials/permission_grid.html" %}</div>
+    {% endif %}
+    <div class="form-actions"><button type="submit">Save</button></div>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>API keys and connected apps</h2>
+  {% for key in keys %}
+  <article class="settings-key-item">
+    <div class="settings-key-item-heading">
+      <h4>{{ key }}</h4>
+      <form method="post" onsubmit="return confirm('Revoke this for good, with the keys it created?')">
+        {% csrf_token %}<input type="hidden" name="action" value="revoke_key" /><input type="hidden" name="key_id" value="{{ key.pk }}" />
+        <button class="button-dangerous" type="submit">{% if key.is_oauth_connection %}Disconnect{% else %}Revoke{% endif %}</button>
+      </form>
+    </div>
+    <p>Created {{ key.created_at|date:"M j, Y" }} · Last used {{ key.last_used_at|date:"M j, Y"|default:"never" }}</p>
+    {% include "partials/permission_summary.html" with summary=key.summary %}
+  </article>
+  {% empty %}<p class="list-row-meta">None.</p>{% endfor %}
+</section>
+
+<section class="panel">
+  <h2>Account</h2>
+  <p class="list-row-meta">Signed in on {{ session_count }} browser{{ session_count|pluralize }}.</p>
+  <div class="action-row">
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="sign_out" /><button class="button-secondary" type="submit">{% if is_self %}Sign out other browsers{% else %}Sign out everywhere{% endif %}</button></form>
+    {% if not is_self %}
+    {% if person.is_active %}
+    <form method="post" onsubmit="return confirm('Deactivate this user? Their API keys and connected apps are deleted for good.')">{% csrf_token %}<input type="hidden" name="action" value="deactivate" /><button class="button-secondary" type="submit">Deactivate</button></form>
+    {% else %}
+    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="activate" /><button class="button-secondary" type="submit">Reactivate</button></form>
+    {% endif %}
+    <form method="post" onsubmit="return confirm('Delete this user, with their API keys and connected apps? The audit log keeps what they did.')">{% csrf_token %}<input type="hidden" name="action" value="delete" /><button class="button-dangerous" type="submit">Delete</button></form>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

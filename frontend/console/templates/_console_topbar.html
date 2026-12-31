@@ -46,6 +46,12 @@
         Settings
       </a>
       {% endif %}
+      {% if is_superuser %}
+      <a class="nav-link {% if '/admin/' in request.path %}is-active{% endif %}" href="{% url 'admin_overview' %}">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V6zM9 12l2 2 4-4" /></svg>
+        Admin
+      </a>
+      {% endif %}
     </div>
   </nav>
   <div class="topbar-actions">

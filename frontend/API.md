@@ -74,7 +74,9 @@ Nobody can use a permission to get more of them:
   get it back by themselves. Revoking a key revokes the keys it created.
 - Deactivating or deleting a user deletes their keys. The audit log stays,
   with the names of the user and the key.
-- Superusers have every permission. That can only be changed in the Django admin.
+- An invite gives no more than its sender holds when it is accepted.
+- Superusers have every permission. Only a signed-in superuser can change who is
+  one, on the admin pages. API keys can't use those pages.
 
 ## Conventions
 
@@ -994,16 +996,14 @@ by signing in. They look like keys, with `"kind": "oauth"`. Tokens are never sho
 ## Users
 
 ```json
-{"id": 7, "username": "sam", "is_active": true, "is_superuser": false, "permissions": ["machines:read"],
+{"id": 7, "username": "sam", "email": "sam@example.org", "is_active": true, "is_superuser": false, "permissions": ["machines:read"],
  "created_at": "2026-12-01T10:00:00+00:00", "last_login": null}
 ```
 
 - `GET /users/` — `users:read` — `{"users": [ … ]}`
-- `POST /users/` — `users:create` — `username`, `password` and optionally
-  `permissions`. `201`.
 - `GET /users/{id}/` — `users:read`
-- `PATCH /users/{id}/` — `users:update` — any of `username`, `password` and
-  `permissions` (which replaces the list)
+- `PATCH /users/{id}/` — `users:update` — any of `username`, `email`,
+  `password` and `permissions` (which replaces the list)
 - `POST /users/{id}/deactivate/` — `users:deactivate` — signs them out and
   deletes their API keys and connected apps
 - `POST /users/{id}/activate/` — `users:deactivate` — lets them sign in again.
@@ -1012,14 +1012,38 @@ by signing in. They look like keys, with `"kind": "oauth"`. Tokens are never sho
 
 A key can only change users who have no permission that it lacks, since
 setting someone's password is a way to become them. It can't change its own
-user, superusers or Django admin staff (`403`).
+user or superusers (`403`).
+
+### Invites
+
+People get an account by being invited. They get an email with a link where they
+choose their own username and password. It works once, for 7 days, and needs the
+email settings.
+
+```json
+{"id": 3, "email": "sam@example.org", "permissions": ["machines:read"], "invited_by": "alex",
+ "sent_at": "2026-12-01T10:00:00+00:00", "expires_at": "2026-12-08T10:00:00+00:00"}
+```
+
+- `GET /users/invites/` — `users:read` or `users:create` — `{"invites": [ … ]}`,
+  those that weren't accepted yet
+- `POST /users/invites/` — `users:create` — `email` and optionally
+  `permissions`. `201`. `409` if there is a user or an invite with that address,
+  or email isn't set up; `502` if the email couldn't be sent.
+- `POST /users/invites/{id}/resend/` — `users:create` — sends it again with a new
+  link. The earlier link stops working, and you become its sender.
+- `DELETE /users/invites/{id}/` — `users:create` — withdraws it. `204`
+
+The link is only in the email, never in an answer. It stops working if its
+sender is deactivated, can't invite people anymore, or revokes the API key that
+sent it.
 
 ## Audit log
 
 Read-only. Needs `audit_log:read`. There is no endpoint
 that creates, changes or deletes entries; any other method returns `405` and
-is itself logged. (The audit log is also read-only in the Django admin and is
-not shown in the console.) Reading the audit log is recorded as
+is itself logged. Superusers can also read and filter it in the console, under
+Admin → Audit log. Reading the audit log is recorded as
 `audit_log.viewed`.
 
 ### `GET /audit-log/`
@@ -1083,9 +1107,11 @@ Event names are `<area>.<what happened>`. Common ones:
 | `settings` | `viewed`, `<kubernetes\|cloudflare\|email>.viewed`, `.updated`, `.tested`, `registries.viewed`, `registry.viewed`, `registry.created`, `registry.updated`, `registry.deleted`, `registry.tested` |
 | `api_key` | `list_viewed`, `viewed`, `created`, `updated`, `revoked` |
 | `oauth` (connected apps) | `consent_viewed`, `authorized`, `connected`, `connections_viewed`, `connection_viewed`, `permissions_updated`, `disconnected`, `client_registered`, `token_requested`, `token_revoked` |
-| `user` | `list_viewed`, `viewed`, `created`, `updated`, `deactivated`, `activated`, `deleted` |
+| `user` | `list_viewed`, `viewed`, `updated`, `deactivated`, `activated`, `deleted`, `signed_out` (`created` before there were invites) |
+| `invite` | `list_viewed`, `sent`, `resent`, `withdrawn`, `opened`, `accepted` |
 | `audit_log` | `viewed`, `entry_viewed` |
-| other | `api.identity_viewed`, `admin.used`, `page.not_found`, `request.method_not_allowed`, `legacy.request` (entries from before events existed) |
+| `database` (the admin pages) | `viewed`, `table_viewed`, `record_viewed`, `record_added`, `record_changed`, `delete_viewed`, `records_deleted` |
+| other | `api.identity_viewed`, `admin.viewed`, `admin.used` (the former Django admin), `page.not_found`, `request.method_not_allowed`, `legacy.request` (entries from before events existed) |
 
 The full list is in `console/audit_events.py`.
 
@@ -1144,7 +1170,10 @@ The full list is in `console/audit_events.py`.
 | GET, PATCH, DELETE | `/api-keys/{id}/` | `api_keys:read`, `api_keys:update`, `api_keys:delete` |
 | GET | `/apps/` | `apps:read` |
 | GET, PATCH, DELETE | `/apps/{id}/` | `apps:read`, `apps:update`, `apps:delete` |
-| GET, POST | `/users/` | `users:read`, `users:create` |
+| GET | `/users/` | `users:read` |
+| GET, POST | `/users/invites/` | `users:read` or `users:create`, `users:create` |
+| DELETE | `/users/invites/{id}/` | `users:create` |
+| POST | `/users/invites/{id}/resend/` | `users:create` |
 | GET, PATCH, DELETE | `/users/{id}/` | `users:read`, `users:update`, `users:delete` |
 | POST | `/users/{id}/deactivate/`, `activate/` | `users:deactivate` |
 | GET | `/audit-log/`, `/audit-log/{id}/` | `audit_log:read` |

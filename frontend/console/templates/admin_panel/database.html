@@ -1,0 +1,17 @@
+{% extends "admin_panel/base.html" %}
+{% block title %}Database{% endblock %}
+{% block content %}
+<section class="panel">
+  <h2>Tables</h2>
+  <div class="admin-table">
+    <table>
+      <thead><tr><th scope="col">Table</th><th scope="col">Name</th><th scope="col">Records</th><th scope="col"></th></tr></thead>
+      <tbody>
+        {% for table in tables %}
+        <tr><td><a href="{% url 'admin_table' table.name %}">{{ table.title }}</a></td><td><code>{{ table.name }}</code></td><td>{{ table.count }}</td><td class="list-row-meta">{{ table.access }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

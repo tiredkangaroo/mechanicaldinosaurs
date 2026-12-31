@@ -158,7 +158,10 @@ call fails, the result has `isError: true` and the text says why, for example
 | `disconnect_app` | DELETE `/apps/{key_id}/` | `apps:delete` |
 | `list_users` | GET `/users/` | `users:read` |
 | `get_user` | GET `/users/{user_id}/` | `users:read` |
-| `create_user` | POST `/users/` | `users:create` |
+| `list_invites` | GET `/users/invites/` | `users:read` or `users:create` |
+| `invite_user` | POST `/users/invites/` | `users:create` |
+| `resend_invite` | POST `/users/invites/{invite_id}/resend/` | `users:create` |
+| `withdraw_invite` | DELETE `/users/invites/{invite_id}/` | `users:create` |
 | `update_user` | PATCH `/users/{user_id}/` | `users:update` |
 | `deactivate_user` | POST `/users/{user_id}/deactivate/` | `users:deactivate` |
 | `activate_user` | POST `/users/{user_id}/activate/` | `users:deactivate` |
@@ -194,8 +197,8 @@ The MCP endpoint also records its own events:
 | `oauth.connected` | The app exchanged its code for tokens; the connection is created or updated |
 | `oauth.token_refreshed` | The app refreshed its access token |
 | `oauth.token_revoked` | The app revoked a token |
-| `oauth.disconnected` | Someone disconnected the app in Settings, or an admin disconnected connections |
-| `oauth.app_deleted` / `oauth.connection_deleted` | An admin deleted apps or connections in the Django admin |
+| `oauth.disconnected` | Someone disconnected the app in Settings |
+| `database.records_deleted` | A superuser deleted apps or connections on the admin pages |
 
 Pings, notifications and the two public discovery documents aren't logged;
 they aren't activity. Codes, tokens, PKCE verifiers and client secrets are
@@ -245,21 +248,13 @@ limit, `POST /oauth/register` returns `403`
 `{"error": "registration_limit_reached", …}` and the attempt is logged as a
 denied `oauth.client_registered`. Already-registered apps keep working.
 
-To make room, delete apps in the Django admin under **Console → OAuth
-clients**. The list shows each app's active connections, so unused ones are
-easy to spot. Deleting an app also deletes everyone's connections to it and
-their tokens.
+To make room, a superuser can delete apps under **Admin → Database → OAuth
+clients**. Deleting an app also deletes everyone's connections to it and their
+tokens; the page says how many before it does. Audit entries they made keep the
+names of the person and the app.
 
-People's connections are under **Console → OAuth connections**:
-
-- **Disconnect selected connections** (an admin action) revokes them and keeps
-  the record, like Disconnect in Settings.
-- **Delete** removes the connection and its tokens. Audit entries it made
-  keep the person but lose their link to the connection, so prefer Disconnect
-  unless you want it gone.
-
-Apps and connections can't be added or edited in the admin. Deletions are
-logged as `oauth.app_deleted` and `oauth.connection_deleted`.
+To disconnect one person's app and keep its record, use **Admin → Users**, open
+the person and choose **Disconnect**.
 
 Each connection appears in the API's `/apps/` listing, and in the audit log
 under the app's name.

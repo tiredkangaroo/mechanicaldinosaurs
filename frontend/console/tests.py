@@ -23,7 +23,6 @@ from .models import (
     KubernetesClusterSettings,
     Machine,
     OAuthClient,
-    OAuthToken,
 )
 from .deployment_sync import deployment_status, sync_deployment_records
 from .deployment_sync import check_http_health, validate_health_check_url
@@ -1637,8 +1636,6 @@ class AuditEventRegistryTests(TestCase):
         def names(patterns):
             for pattern in patterns:
                 if isinstance(pattern, URLResolver):
-                    if pattern.app_name == "admin":
-                        continue
                     yield from names(pattern.url_patterns)
                 elif isinstance(pattern, URLPattern) and pattern.name:
                     yield pattern.name
@@ -1715,16 +1712,6 @@ class UIAuditLogTests(APITestCase):
                 response = self.client.get(reverse(name, kwargs=kwargs))
                 self.assertEqual(response.status_code, 302)
                 self.assertTrue(response["Location"].startswith("/login/"))
-
-    def test_audit_log_is_read_only_in_django_admin(self):
-        self.client.force_login(self.admin)
-        entry = AuditLog.objects.create(action="x", description="x", ipaddr="1.1.1.1")
-        change_url = reverse("admin:console_auditlog_change", args=[entry.id])
-        self.assertEqual(self.client.get(reverse("admin:console_auditlog_add")).status_code, 403)
-        self.assertEqual(self.client.get(reverse("admin:console_auditlog_delete", args=[entry.id])).status_code, 403)
-        self.client.post(change_url, {"action": "edited", "description": "edited", "ipaddr": "2.2.2.2"})
-        entry.refresh_from_db()
-        self.assertEqual(entry.action, "x")
 
 
 class APIAuthTests(APITestCase):
@@ -2424,49 +2411,16 @@ class OAuthLimitAndAdminTests(OAuthTestCase):
             OAuthClient.objects.first().delete()
             self.assertEqual(self.register().status_code, 201)
 
-    def test_admin_can_delete_apps_and_connections(self):
+    def test_superusers_can_delete_apps_with_their_connections(self):
         client_id, tokens = self.connect()
         app = OAuthClient.objects.get(client_id=client_id)
-        connection = APIKey.objects.get(oauth_client=app)
         self.client.force_login(self.admin)
-
-        self.assertContains(self.client.get(reverse("admin:console_oauthclient_changelist")), "Test App")
-        self.assertContains(self.client.get(reverse("admin:console_oauthconnection_changelist")), "Test App")
-        self.assertEqual(self.client.get(reverse("admin:console_oauthclient_add")).status_code, 403)
-        page = self.client.get(reverse("admin:console_oauthclient_change", args=[app.pk]))
-        self.assertNotContains(page, app.client_secret_hash or "never-present")
-
-        # Disconnect keeps the record; delete removes it and its tokens.
-        self.client.post(reverse("admin:console_oauthconnection_changelist"), {
-            "action": "disconnect", "_selected_action": [connection.pk],
-        })
-        connection.refresh_from_db()
-        self.assertIsNotNone(connection.revoked_at)
-        self.assertEqual(self.last_event().action, "oauth.disconnected")
-
-        response = self.client.post(
-            reverse("admin:console_oauthconnection_delete", args=[connection.pk]), {"post": "yes"},
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertFalse(APIKey.objects.filter(pk=connection.pk).exists())
-        self.assertFalse(OAuthToken.objects.filter(api_key_id=connection.pk).exists())
-        entry = self.last_event()
-        self.assertEqual(entry.action, "oauth.connection_deleted")
-        self.assertIn("Test App for api-user", entry.description)
-
-        # Deleting an app removes everyone's connections to it.
-        _client_id, tokens = self.connect()
-        app = OAuthClient.objects.get(client_id=_client_id)
-        self.client.force_login(self.admin)
-        response = self.client.post(reverse("admin:console_oauthclient_changelist"), {
-            "action": "delete_selected", "_selected_action": [app.pk], "post": "yes",
-        })
-        self.assertEqual(response.status_code, 302)
+        url = reverse("admin_delete", args=["console.oauthclient"])
+        self.assertContains(self.client.get(url, {"pk": app.pk}), "API keys: 1")
+        self.client.post(url, {"pk": app.pk})
         self.assertFalse(OAuthClient.objects.filter(pk=app.pk).exists())
         self.assertFalse(APIKey.objects.filter(oauth_client_id=app.pk).exists())
-        entry = self.last_event()
-        self.assertEqual(entry.action, "oauth.app_deleted")
-        self.assertEqual(entry.description, "Deleted 1 OAuth app (Test App) and 1 connection")
+        self.assertEqual(self.last_event().action, "database.records_deleted")
         self.assertEqual(self.rpc("ping", key=tokens["access_token"]).status_code, 401)
 
 
@@ -2490,66 +2444,6 @@ class OAuthConsentCSRFTests(OAuthTestCase):
 
         refused = browser.post("/oauth/authorize", data, HTTP_ORIGIN="null")
         self.assertEqual(refused.status_code, 403)  # what the old page triggered
-
-
-class AdminTimezoneTests(TestCase):
-    def setUp(self):
-        from datetime import datetime, timezone as dt_timezone
-        from .models import AuditLog
-
-        self.admin = User.objects.create_superuser(username="tz-admin", password="pw")
-        self.client.force_login(self.admin)
-        entry = AuditLog.objects.create(actor="someone", description="Did a thing")
-        AuditLog.objects.filter(pk=entry.pk).update(
-            timestamp=datetime(2026, 1, 15, 12, 0, tzinfo=dt_timezone.utc),
-        )
-        self.entry = entry
-
-    def test_audit_log_uses_the_browser_time_zone(self):
-        self.client.cookies["admin_tz"] = "America/New_York"
-        page = self.client.get(reverse("admin:console_auditlog_changelist"))
-        self.assertContains(page, "Jan. 15, 2026, 7 a.m. EST")
-        detail = self.client.get(reverse("admin:console_auditlog_change", args=[self.entry.pk]))
-        self.assertContains(detail, "Jan. 15, 2026, 7 a.m. EST")
-        self.assertContains(detail, "[2026-01-15 07:00:00 EST] someone")
-
-    def test_without_the_cookie_times_are_utc_and_labelled(self):
-        page = self.client.get(reverse("admin:console_auditlog_changelist"))
-        self.assertContains(page, "Jan. 15, 2026, noon UTC")
-
-    def test_an_unknown_zone_falls_back_to_utc(self):
-        self.client.cookies["admin_tz"] = "Not/AZone"
-        page = self.client.get(reverse("admin:console_auditlog_changelist"))
-        self.assertContains(page, "Jan. 15, 2026, noon UTC")
-
-    def test_editable_date_and_time_fields_name_the_zone(self):
-        from django.contrib.sessions.models import Session
-        from django.utils import timezone as dj_timezone
-        from datetime import timedelta
-
-        session = Session.objects.create(
-            session_key="k" * 32, session_data="", expire_date=dj_timezone.now() + timedelta(days=1),
-        )
-        self.client.cookies["admin_tz"] = "Asia/Tokyo"
-        page = self.client.get(reverse("admin:sessions_session_change", args=[session.pk]))
-        self.assertContains(page, '<span class="timezonewarning">JST</span>', html=True)
-
-    def test_the_rest_of_the_console_stays_in_utc(self):
-        from django.http import HttpResponse
-        from django.test import RequestFactory
-        from django.utils import timezone as dj_timezone
-        from .admin_timezone import AdminTimezoneMiddleware
-
-        seen = []
-        middleware = AdminTimezoneMiddleware(
-            lambda request: seen.append(dj_timezone.get_current_timezone_name()) or HttpResponse()
-        )
-        factory = RequestFactory()
-        factory.cookies["admin_tz"] = "Asia/Tokyo"
-        middleware(factory.get("/"))
-        middleware(factory.get(reverse("admin:index")))
-        self.assertEqual(seen, ["UTC", "Asia/Tokyo"])
-        self.assertEqual(dj_timezone.get_current_timezone_name(), "UTC")
 
 
 from datetime import timedelta as _timedelta  # noqa: E402

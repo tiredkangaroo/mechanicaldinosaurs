@@ -1,0 +1,31 @@
+{% extends "admin_panel/base.html" %}
+{% load static %}
+{% block title %}Users{% endblock %}
+{% block scripts %}<script src="{% static 'permissions.js' %}?v=20261231-2" defer></script>{% endblock %}
+{% block content %}
+<section class="panel">
+  <h2>Users</h2>
+  <div class="admin-table">
+    <table>
+      <thead><tr><th scope="col">User</th><th scope="col">Can do</th><th scope="col">Last signed in</th><th scope="col">Sessions</th><th scope="col">Keys and apps</th><th scope="col">Status</th></tr></thead>
+      <tbody>
+        {% for person in people %}
+        <tr>
+          <td><a href="{% url 'admin_user' person.pk %}">{{ person.username }}</a>{% if person.pk == request.user.pk %} <span class="list-row-meta">(you)</span>{% endif %}{% if person.email %}<small>{{ person.email }}</small>{% endif %}</td>
+          <td>{% if person.is_superuser %}Everything (superuser){% else %}{% include "partials/permission_summary.html" with summary=person.summary %}{% endif %}</td>
+          <td class="admin-nowrap">{% if person.last_login %}<time datetime="{{ person.last_login|date:'c' }}" data-local>{{ person.last_login|date:"Y-m-d H:i" }} UTC</time>{% else %}Never{% endif %}</td>
+          <td>{{ person.session_count }}</td>
+          <td>{{ person.key_count }}</td>
+          <td>{% if person.is_active %}<span class="status-pill status-running">Active</span>{% else %}<span class="status-pill">Deactivated</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section class="panel admin-invites">
+  {% url 'admin_users' as invite_url %}
+  {% include "partials/invite_form.html" with action_url=invite_url action_name="invite" %}
+  {% include "partials/pending_invites.html" %}
+</section>
+{% endblock %}

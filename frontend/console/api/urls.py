@@ -83,6 +83,9 @@ urlpatterns = [
     path("apps/<int:key_id>/", views.api_app, name="api_app"),
 
     path("users/", views.api_users, name="api_users"),
+    path("users/invites/", views.api_user_invites, name="api_user_invites"),
+    path("users/invites/<int:invite_id>/", views.api_user_invite, name="api_user_invite"),
+    path("users/invites/<int:invite_id>/resend/", views.api_user_invite_resend, name="api_user_invite_resend"),
     path("users/<int:user_id>/", views.api_user, name="api_user"),
     path("users/<int:user_id>/deactivate/", views.api_user_deactivate, name="api_user_deactivate"),
     path("users/<int:user_id>/activate/", views.api_user_activate, name="api_user_activate"),

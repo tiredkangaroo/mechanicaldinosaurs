@@ -1,0 +1,27 @@
+{% extends "admin_panel/base.html" %}
+{% block title %}{{ name }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'admin_table' table %}">← {{ title }}</a>
+<section class="panel">
+  <div class="admin-heading"><h2>{{ name }}</h2>{% if delete_url %}<a class="button button-dangerous" href="{{ delete_url }}">Delete</a>{% endif %}</div>
+  {% if note %}<p class="list-row-meta">{{ note }}</p>{% endif %}
+  {% if values %}
+  <dl class="detail-list admin-values">{% for field, cell in values %}<dt>{{ field }}</dt><dd>{% if cell.json %}<pre>{{ cell.json }}</pre>{% else %}{% include "admin_panel/cell.html" %}{% endif %}</dd>{% endfor %}</dl>
+  {% endif %}
+  {% if form %}
+  <p class="notice-error">This changes the database directly. Nothing else is told about it: a running automation or deployment, for example, isn't updated.</p>
+  <form class="admin-form" method="post">
+    {% csrf_token %}
+    {% for error in form.non_field_errors %}<div class="error-flash" role="alert">{{ error }}</div>{% endfor %}
+    {% for field in form %}
+    <div class="form-group">
+      <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.help_text %} <small>{{ field.help_text }}</small>{% endif %}</label>
+      {{ field }}
+      {% for error in field.errors %}<small class="admin-field-error" role="alert">{{ error }}</small>{% endfor %}
+    </div>
+    {% endfor %}
+    <div class="form-actions"><button type="submit">{% if values %}Save{% else %}Add{% endif %}</button></div>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

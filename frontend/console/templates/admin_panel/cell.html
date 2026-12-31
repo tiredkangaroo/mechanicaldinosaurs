@@ -1,0 +1,1 @@
+<span class="admin-value{% if cell.muted %} list-row-meta{% endif %}">{% if cell.url %}<a href="{{ cell.url }}">{{ cell.text }}</a>{% elif cell.time %}<time datetime="{{ cell.time }}" data-local>{{ cell.text }}</time>{% else %}{{ cell.text }}{% endif %}</span>

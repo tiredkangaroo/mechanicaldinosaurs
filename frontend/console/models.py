@@ -179,6 +179,25 @@ class UserAccess(models.Model):
         return f"Access of {self.user}"
 
 
+class UserInvite(models.Model):
+    """Someone who was invited by email and has no account yet (see invites.py)."""
+
+    email = models.EmailField(max_length=254, unique=True)
+    permissions = models.JSONField(default=list)
+    token_hash = models.CharField(max_length=64, unique=True)  # of what is in the emailed link
+    # It gives no more than these hold when it is accepted, and goes when they go.
+    invited_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="invites")
+    api_key = models.ForeignKey("APIKey", on_delete=models.CASCADE, null=True, blank=True)
+    sent_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["-sent_at"]
+
+    def __str__(self):
+        return self.email
+
+
 class APIKey(models.Model):
     """A user-owned API credential. The raw key is only shown at creation."""
 
@@ -211,14 +230,6 @@ class APIKey(models.Model):
 
     def __str__(self):
         return f"{self.name} ({'app' if self.is_oauth_connection else f'{self.key_prefix}…'})"
-
-
-class OAuthConnection(APIKey):
-    """Admin view of the API keys that are people's OAuth connections."""
-
-    class Meta:
-        proxy = True
-        verbose_name = "OAuth connection"
 
 
 class OAuthAuthorizationCode(models.Model):

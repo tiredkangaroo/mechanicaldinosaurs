@@ -1,0 +1,35 @@
+{% extends "admin_panel/base.html" %}
+{% load static %}
+{% block title %}Audit log{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'network-log.css' %}?v=20261231-1" />{% endblock %}
+{% block scripts %}
+<script src="{% static 'filter-builder.js' %}?v=20261231-1" defer></script>
+<script src="{% static 'log-table.js' %}?v=20261231-1" defer></script>
+<script src="{% static 'audit-log.js' %}?v=20261231-1" defer></script>
+{% endblock %}
+{% block content %}
+<form class="netlog-toolbar" id="audit-filters" role="search">
+  <div class="filter-root" id="audit-builder">
+    <button class="button-secondary filter-button" type="button" aria-expanded="false" aria-controls="filter-panel">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" /></svg><span>Filter</span>
+    </button>
+    <div class="filter-panel" id="filter-panel" role="dialog" aria-label="Filters" hidden></div>
+  </div>
+  <input class="netlog-search" name="q" type="text" placeholder="Search the audit log" aria-label="Search the audit log" autocomplete="off" spellcheck="false" />
+</form>
+{{ fields|json_script:"audit-fields" }}
+<div id="audit-notices" role="status"></div>
+<div id="audit-error" class="error-flash admin-message" role="alert" hidden></div>
+<div class="netlog-table audit-table" id="audit" data-endpoint="{% url 'admin_audit_log_data' %}" aria-busy="true">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Time</th><th scope="col">User</th><th scope="col">Event</th>
+        <th scope="col">Source</th><th scope="col">Outcome</th><th scope="col"><span class="visually-hidden">Details</span></th>
+      </tr>
+    </thead>
+    <tbody id="audit-rows"><tr><td colspan="6" class="empty-row">Loading…</td></tr></tbody>
+  </table>
+</div>
+<button class="button-secondary netlog-more" id="audit-more" type="button" hidden>Show older</button>
+{% endblock %}

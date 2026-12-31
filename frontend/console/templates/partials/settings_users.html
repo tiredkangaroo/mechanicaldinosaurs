@@ -6,7 +6,7 @@
     </div>
   </div>
   {% if users_error %}<div class="error-flash" role="alert">{{ users_error }}</div>{% endif %}
-  {% if notice == "created" or notice == "saved" or notice == "deactivated" or notice == "activated" or notice == "deleted" %}<div class="notice-success" role="status">{% if notice == "activated" %}Reactivated{% else %}{{ notice|capfirst }}{% endif %}.</div>{% endif %}
+  {% if notice == "invited" or notice == "withdrawn" or notice == "saved" or notice == "deactivated" or notice == "activated" or notice == "deleted" %}<div class="notice-success" role="status">{% if notice == "activated" %}Reactivated{% elif notice == "invited" %}Invite sent{% elif notice == "withdrawn" %}Invite withdrawn{% else %}{{ notice|capfirst }}{% endif %}.</div>{% endif %}
   <div class="{% if can.users.create and can.users.read %}settings-api-key-grid{% endif %}">
     {% if can.users.read %}
     <div class="settings-key-list">
@@ -18,7 +18,7 @@
           {% if person.is_active %}<span class="status-pill status-running"><i></i>Active</span>
           {% else %}<span class="status-pill status-stopped"><i></i>Deactivated</span>{% endif %}
         </div>
-        <p>Last signed in: {{ person.last_login|default:"Never" }}</p>
+        <p>{% if person.email %}{{ person.email }} · {% endif %}Last signed in: {{ person.last_login|default:"Never" }}</p>
         {% if person.is_superuser %}<ul class="permission-summary"><li><strong>Superuser</strong> can do everything</li></ul>
         {% else %}{% include "partials/permission_summary.html" with summary=person.summary %}{% endif %}
         {% if person.locked %}
@@ -58,18 +58,16 @@
         {% endif %}
       </article>
       {% endfor %}
+      {% include "partials/pending_invites.html" %}
     </div>
     {% endif %}
 
     {% if can.users.create %}
-    <form class="form-card settings-key-create" method="post" action="{% url 'create_user' %}">
-      {% csrf_token %}
-      <h3>Create a user</h3>
-      <label class="form-group">Username<input name="username" type="text" maxlength="150" required autocomplete="off" value="{{ new_username|default:'' }}" /></label>
-      <label class="form-group">Password<input name="password" type="password" required autocomplete="new-password" /></label>
-      {% include "partials/permission_grid.html" with grid=new_user_grid %}
-      <div class="form-actions"><button type="submit">Create user</button></div>
-    </form>
+    <div>
+      {% url 'invite_user' as invite_url %}
+      {% include "partials/invite_form.html" with action_url=invite_url %}
+      {% if not can.users.read %}{% include "partials/pending_invites.html" %}{% endif %}
+    </div>
     {% endif %}
   </div>
 </section>

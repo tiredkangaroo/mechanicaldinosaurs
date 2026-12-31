@@ -71,6 +71,18 @@ def _users(request):
     return users
 
 
+def _inviting(request):
+    from .email_views import email_settings_summary
+    from .grants import Actor
+    from .invites import pending_invites
+
+    can = permission_map(request_permissions(request))["users"]
+    return {
+        "invites": pending_invites(Actor.of(request)) if can["read"] or can["create"] else [],
+        "invites_ready": email_settings_summary()["credentials_configured"],
+    }
+
+
 def linked_api_context(active_tab, request, **overrides):
     held = request_permissions(request)
     context = {
@@ -81,7 +93,8 @@ def linked_api_context(active_tab, request, **overrides):
         "connected_apps": _keys(request, app=True) if active_tab == "connected_apps" else [],
         "users": _users(request) if active_tab == "users" else [],
         "new_key_grid": permission_grid(KEY_PERMISSIONS & held, overrides.pop("new_key_permissions", ())),
-        "new_user_grid": permission_grid(held),
+        **(_inviting(request) if active_tab == "users" else {}),
+        "new_user_grid": permission_grid(held, overrides.pop("new_user_permissions", ())),
         "notice": request.GET.get("notice", ""),
         "api_server": os.environ.get("KUBERNETES_API_URL", ""),
         "kube_credentials_configured": False,

@@ -143,13 +143,6 @@ def _event_for(match, request):
             "Requested a page that does not exist",
             fields=(),
         )
-    if match.app_name == "admin" or (match.namespace or "").startswith("admin"):
-        verb = "Viewed" if request.method in ("GET", "HEAD") else "Submitted"
-        return Event(
-            "admin.used",
-            f"{verb} Django admin page {{path}}",
-            target_type="admin",
-        )
 
     spec = EVENTS.get(match.url_name)
     if spec is None:
