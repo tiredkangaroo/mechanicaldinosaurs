@@ -1646,6 +1646,28 @@ class AuditEventRegistryTests(TestCase):
 
 
 class UIAuditLogTests(APITestCase):
+    def recorded_address(self, **headers):
+        self.client.get("/no-such-page", **headers)
+        return self.last_event().ipaddr
+
+    def test_records_the_address_cloudflare_reports(self):
+        for address in ("203.0.113.7", "2001:db8::7"):
+            self.assertEqual(self.recorded_address(
+                REMOTE_ADDR="127.0.0.1", HTTP_CF_CONNECTING_IP=address,
+                HTTP_X_FORWARDED_FOR=f"127.0.0.1, {address}",
+            ), address)
+
+    def test_visitors_cannot_choose_their_address(self):
+        self.assertEqual(self.recorded_address(
+            REMOTE_ADDR="192.168.1.20", HTTP_CF_CONNECTING_IP="127.0.0.1", HTTP_X_FORWARDED_FOR="127.0.0.1",
+        ), "192.168.1.20")
+        self.assertEqual(self.recorded_address(
+            REMOTE_ADDR="127.0.0.1", HTTP_X_FORWARDED_FOR="203.0.113.7",
+        ), "127.0.0.1")
+        self.assertEqual(self.recorded_address(
+            REMOTE_ADDR="127.0.0.1", HTTP_CF_CONNECTING_IP="not an address",
+        ), "127.0.0.1")
+
     def test_viewing_a_deployment_is_a_semantic_event(self):
         self.client.force_login(self.user)
         self.client.get(reverse("deployment_detail", kwargs={"namespace": "prod", "deployment_name": "web"}))

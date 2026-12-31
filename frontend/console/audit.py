@@ -12,6 +12,7 @@ event explicitly lists, and that aren't secret, are copied into ``metadata``.
 
 import logging
 from collections import defaultdict
+from ipaddress import ip_address
 
 from django.contrib.auth.models import User
 from django.urls import Resolver404, resolve
@@ -90,9 +91,28 @@ def _clip(value):
     return value if len(value) <= MAX_VALUE_LENGTH else value[: MAX_VALUE_LENGTH - 1] + "…"
 
 
+def _parse_ip(value):
+    try:
+        address = ip_address(value.strip())
+    except ValueError:
+        return None
+    return getattr(address, "ipv4_mapped", None) or address
+
+
 def _client_ip(request):
-    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[0].strip()
-    return forwarded or request.META.get("REMOTE_ADDR") or ""
+    """The visitor's address, from the one header that visitors can't set themselves.
+
+    Cloudflare overwrites CF-Connecting-IP, and its tunnel connects from this machine. Anyone
+    who connects from elsewhere could have made the header up. X-Forwarded-For is never used:
+    Cloudflare only adds to what the visitor sent.
+    """
+    peer = request.META.get("REMOTE_ADDR") or ""
+    peer_ip = _parse_ip(peer)
+    if peer_ip is not None and peer_ip.is_loopback:
+        visitor = _parse_ip(request.META.get("HTTP_CF_CONNECTING_IP", ""))
+        if visitor is not None:
+            return str(visitor)
+    return peer
 
 
 def _request_data(request):
