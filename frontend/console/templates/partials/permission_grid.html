@@ -1,0 +1,22 @@
+{# grid: from permissions.permission_grid. The checkboxes are named "permissions". #}
+<fieldset class="permission-grid" data-permission-grid>
+  <legend>Permissions</legend>
+  <div class="permission-presets" data-permission-presets hidden>
+    <button class="link-button" type="button" data-preset="all">All</button>
+    <button class="link-button" type="button" data-preset="read">Read only</button>
+    <button class="link-button" type="button" data-preset="none">None</button>
+  </div>
+  <table>
+    <thead><tr><td></td>{% for column in grid.columns %}<th scope="col">{{ column|capfirst }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in grid.rows %}
+      <tr>
+        <th scope="row">{{ row.label }}{% if row.hint %}<small>{{ row.hint }}</small>{% endif %}</th>
+        {% for cell in row.cells %}
+        <td>{% if cell %}<label{% if cell.named %} class="is-named"{% endif %}><input type="checkbox" name="permissions" value="{{ cell.value }}" aria-label="{{ row.label }}: {{ cell.action }}"{% if cell.checked %} checked{% endif %} />{% if cell.named %}<span>{{ cell.action|capfirst }}</span>{% endif %}</label>{% endif %}</td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</fieldset>

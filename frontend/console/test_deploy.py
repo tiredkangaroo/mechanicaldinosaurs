@@ -17,6 +17,7 @@ from . import image_inspect, k3_views
 from .image_inspect import ImageUnavailable, compatibility, inspect_image, parse_reference
 from .models import AuditLog, Deployment
 from .ops import OperationError
+from .testing import full_user
 
 AMD_CONFIG = {
     "architecture": "amd64",
@@ -222,7 +223,7 @@ class DeployFormTests(TestCase):
     ROUTE = {"machine_name": "pi", "tunnel_id": "t1", "zone_id": "z1", "subdomain": "web", "protocol": "http", "path": ""}
 
     def setUp(self):
-        self.client.force_login(User.objects.create_user(username="aj", password="test-password"))
+        self.client.force_login(full_user(username="aj", password="test-password"))
 
     def deploy(self, accept="application/json", **fields):
         return self.client.post(
@@ -321,7 +322,7 @@ class DeployLookupTests(TestCase):
     ADDRESS = {"machine_name": "pi", "tunnel_id": "t1", "zone_id": "z1", "subdomain": "web", "protocol": "http"}
 
     def setUp(self):
-        self.client.force_login(User.objects.create_user(username="aj", password="test-password"))
+        self.client.force_login(full_user(username="aj", password="test-password"))
 
     @patch("console.tunnels_views._machine_with_tunnel")
     @patch("console.tunnels_views._cloudflare_tunnels_and_zones", return_value=(
@@ -374,7 +375,7 @@ class DeploymentPageTests(TestCase):
     def setUp(self):
         cache.clear()
         self.addCleanup(cache.clear)
-        self.client.force_login(User.objects.create_user(username="aj", password="test-password"))
+        self.client.force_login(full_user(username="aj", password="test-password"))
 
     @patch("console.k3_views.deployment_details")
     def test_shows_the_warning_command_and_health_check(self, details):

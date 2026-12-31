@@ -16,6 +16,7 @@ from . import email_views
 from . import linked_apis_views
 from . import api_key_views
 from . import usage_history
+from . import user_views
 from . import network_log_views
 from . import process_views
 from . import services_views
@@ -40,6 +41,15 @@ urlpatterns = [
     path('settings/api-keys/', api_key_views.api_keys, name='api_keys'),
     path('settings/api-keys/create/', api_key_views.create_api_key, name='create_api_key'),
     path('settings/api-keys/<int:key_id>/revoke/', api_key_views.revoke_api_key, name='revoke_api_key'),
+    path('settings/api-keys/<int:key_id>/update/', api_key_views.update_api_key, name='update_api_key'),
+    path('settings/connected-apps/<int:key_id>/update/', api_key_views.update_app, name='update_app'),
+    path('settings/connected-apps/<int:key_id>/disconnect/', api_key_views.disconnect_app, name='disconnect_app'),
+    path('settings/users/', user_views.users, name='users'),
+    path('settings/users/create/', user_views.create_user, name='create_user'),
+    path('settings/users/<int:user_id>/update/', user_views.update_user, name='update_user'),
+    path('settings/users/<int:user_id>/deactivate/', user_views.deactivate_user, name='deactivate_user'),
+    path('settings/users/<int:user_id>/activate/', user_views.activate_user, name='activate_user'),
+    path('settings/users/<int:user_id>/delete/', user_views.delete_user, name='delete_user'),
     path('api/v1/', include('console.api.urls')),
     # MCP server (Streamable HTTP). Both spellings, since APPEND_SLASH can't redirect a POST.
     re_path(r'^mcp/?$', mcp_views.mcp_endpoint, name='mcp'),
@@ -58,7 +68,6 @@ urlpatterns = [
     path('oauth/authorize', oauth.authorize, name='oauth_authorize'),
     path('oauth/token', oauth.token, name='oauth_token'),
     path('oauth/revoke', oauth.revoke, name='oauth_revoke'),
-    path('settings/connected-apps/<int:key_id>/disconnect/', oauth.disconnect_app, name='disconnect_app'),
 
     path('machines/', machine_views.machines, name='machines'),
     path('machine/add/', machine_views.add_machine, name='add_machine'),

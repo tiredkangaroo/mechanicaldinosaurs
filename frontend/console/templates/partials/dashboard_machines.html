@@ -8,5 +8,5 @@
   <span class="status-pill status-{{ machine.status|lower }}"><i></i>{{ machine.status|default:"Unknown" }}</span>
 </a>
 {% empty %}
-<div class="empty-row">No machines yet. <a href="{% url 'add_machine' %}">Add a machine</a></div>
+<div class="empty-row">No machines yet.{% if can.machines.create %} <a href="{% url 'add_machine' %}">Add a machine</a>{% endif %}</div>
 {% endfor %}

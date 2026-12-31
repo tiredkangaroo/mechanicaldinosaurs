@@ -144,7 +144,7 @@
         <dt>Created</dt><dd>{{ pod.created_at }} UTC</dd>
         <dt>Restarts</dt><dd>{{ pod.restarts }}</dd>
         <dt>IP</dt><dd>{{ pod.ip }}</dd>
-        <dt>Node</dt><dd>{% if pod.node_machine_name %}<a href="{% url 'machine_detail' pod.node_machine_name %}">{{ pod.node }}</a>{% else %}{{ pod.node }}{% endif %}</dd>
+        <dt>Node</dt><dd>{% if pod.node_machine_name and can.machines.read %}<a href="{% url 'machine_detail' pod.node_machine_name %}">{{ pod.node }}</a>{% else %}{{ pod.node }}{% endif %}</dd>
       </dl>
       {% if pod.volumes %}<h4>Volumes</h4><ul>{% for volume in pod.volumes %}<li><strong>{{ volume.name }}</strong>{% if volume.persistent_volume_claim %} · PVC {{ volume.persistent_volume_claim.claim_name }}{% endif %}</li>{% endfor %}</ul>{% endif %}
     </article>

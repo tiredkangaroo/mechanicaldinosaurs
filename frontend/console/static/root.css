@@ -218,6 +218,27 @@ html:not([data-color-mode="dark"]) :is(.brand-logo, .resource-icon img, .detail-
 .settings-key-item h4 { margin: 0 0 4px; font-size: 14px; }
 .settings-key-item p { margin: 7px 0; color: var(--app-muted); font-size: 12px; overflow-wrap: anywhere; }
 .settings-key-item form { margin-top: 10px; }
+.settings-item-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.settings-key-item .settings-item-actions form { margin: 0; }
+.settings-item-actions summary { width: max-content; border-radius: 6px; padding: 7px 14px; background: var(--app-fill); font-size: 13px; font-weight: 500; cursor: pointer; list-style: none; }
+.settings-item-actions summary::-webkit-details-marker { display: none; }
+.settings-item-actions details[open] { flex: 1 0 100%; }
+.settings-item-actions details form { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 14px 0 6px; }
+.settings-item-actions details form > .form-group, .settings-item-actions details form > fieldset { width: 100%; }
+.permission-grid { position: relative; margin: 0; padding: 10px 14px; }
+.permission-presets { display: flex; justify-content: flex-end; gap: 14px; margin-bottom: 4px; font-size: 12px; }
+.permission-presets[hidden] { display: none; }
+.permission-grid table { width: 100%; border-collapse: collapse; table-layout: auto; background: none; }
+.permission-grid th, .permission-grid td { border: 0; padding: 0; background: none; text-align: center; font-size: 13px; vertical-align: middle; }
+.permission-grid thead th { padding: 4px 2px; color: var(--app-muted); font-size: 12px; font-weight: 400; }
+.permission-grid tbody tr { border-top: 1px solid var(--app-line); }
+.permission-grid tbody th { padding: 7px 8px 7px 0; color: var(--app-ink); font-weight: 500; text-align: left; }
+.permission-grid tbody th small { display: block; color: var(--app-muted); font-size: 11px; font-weight: 400; line-height: 1.35; }
+.permission-grid label { display: grid; place-items: center; gap: 1px; min-height: 36px; margin: 0; cursor: pointer; }
+.permission-grid label.is-named { padding: 4px 0; color: var(--app-muted); font-size: 11px; font-weight: 400; }
+.permission-grid input { width: 16px; height: 16px; margin: 0; }
+.permission-summary { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 7px 0 0; padding: 0; color: var(--app-muted); font-size: 12px; list-style: none; }
+.permission-summary strong { color: var(--app-ink); }
 .settings-empty-keys { margin: 0; color: var(--app-muted); font-size: 13px; }
 .settings-new-key { margin-bottom: 18px; overflow-wrap: anywhere; }
 .settings-new-key p { margin: 7px 0; }

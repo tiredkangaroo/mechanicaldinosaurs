@@ -64,6 +64,7 @@ urlpatterns = [
         name="api_network_public_route_options",
     ),
     path("network/public-routes/", views.api_network_public_routes, name="api_network_public_routes"),
+    path("network-log/", views.api_network_log, name="api_network_log"),
 
     path("settings/", views.api_settings, name="api_settings"),
     path("settings/kubernetes/", views.api_settings_kubernetes, name="api_settings_kubernetes"),
@@ -75,6 +76,13 @@ urlpatterns = [
 
     path("api-keys/", views.api_api_keys, name="api_api_keys"),
     path("api-keys/<int:key_id>/", views.api_api_key, name="api_api_key"),
+    path("apps/", views.api_apps, name="api_apps"),
+    path("apps/<int:key_id>/", views.api_app, name="api_app"),
+
+    path("users/", views.api_users, name="api_users"),
+    path("users/<int:user_id>/", views.api_user, name="api_user"),
+    path("users/<int:user_id>/deactivate/", views.api_user_deactivate, name="api_user_deactivate"),
+    path("users/<int:user_id>/activate/", views.api_user_activate, name="api_user_activate"),
 
     path("audit-log/", views.api_audit_log, name="api_audit_log"),
     path("audit-log/<int:entry_id>/", views.api_audit_log_entry, name="api_audit_log_entry"),

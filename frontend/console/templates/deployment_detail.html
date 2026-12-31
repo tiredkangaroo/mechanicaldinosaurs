@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ deployment.name }} · {{ deployment.namespace }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <link rel="stylesheet" href="{% static 'deploy.css' %}?v=20261231-1" />
     <link rel="stylesheet" href="{% static 'usage-charts.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
@@ -201,6 +201,7 @@
       </div>
       {% include "partials/automations_panel.html" %}
     </main>
+    {% if can.networks.create %}
     <dialog class="theme-dialog" id="public-route-dialog" aria-labelledby="public-route-title">
       <form method="dialog" class="dialog-close-form">
         <button class="icon-button" aria-label="Close">×</button>
@@ -257,6 +258,7 @@
         </div>
       </form>
     </dialog>
+    {% endif %}
     <script>
       function toggleDeploymentEditor() {
         const editButton = document.getElementById("deployment-edit-button");

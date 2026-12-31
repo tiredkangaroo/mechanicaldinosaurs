@@ -1,5 +1,4 @@
-{# The network log is only for superusers; without it there is nothing to switch between. #}
-{% if request.user.is_superuser %}
+{% if can.networks.read and can.network_logs.read %}
 {% with route=request.resolver_match.url_name %}
 <div class="settings-sidebar">
   <nav aria-label="Network sections">

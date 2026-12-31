@@ -5,11 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ vm.config.name }} · {{ machine.name }}</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
-    <script src="{% static 'vm-files.js' %}?v=20261222-1" defer></script>
+    <script src="{% static 'vm-files.js' %}?v=20261231-1" defer></script>
     {% if vm.launched %}<script src="{% static 'vm-launch.js' %}?v=20261222-1" defer></script>{% endif %}
-    {% if proxy_enabled and vm.status == 'running' %}<script type="module" src="{% static 'vm-display.js' %}?v=20261222-2"></script>{% endif %}
+    {% if can.vms.update and proxy_enabled and vm.status == 'running' %}<script type="module" src="{% static 'vm-display.js' %}?v=20261222-2"></script>{% endif %}
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -18,11 +18,11 @@
       <header class="detail-hero">
         <div class="detail-identity">
           <img src="{% static 'vm-box.png' %}" alt="" />
-          <div><h1>{{ vm.config.name }}</h1><p>On <a href="{% url 'machine_detail' machine.name %}">{{ machine.name }}</a></p></div>
+          <div><h1>{{ vm.config.name }}</h1><p>On {% if can.machines.read %}<a href="{% url 'machine_detail' machine.name %}">{{ machine.name }}</a>{% else %}{{ machine.name }}{% endif %}</p></div>
         </div>
         <div class="action-row">
           <span class="status-line"><i class="status-indicator status-{{ vm.status|lower }}"></i>{{ vm.status }}</span>
-          {% if vm.status == 'running' %}
+          {% if not can.vms.update %}{% elif vm.status == 'running' %}
           <form method="post" action="{% url 'vm_stop' machine.name vm.config.name %}">
             {% csrf_token %}<input type="hidden" name="force" value="false" /><button type="submit">Stop</button>
           </form>
@@ -37,9 +37,11 @@
             {% csrf_token %}<button type="submit">Start</button>
           </form>
           {% endif %}
+          {% if can.vms.delete %}
           <form method="post" action="{% url 'vm_delete' machine.name vm.config.name %}">
             {% csrf_token %}<button type="submit" class="button-dangerous">Delete</button>
           </form>
+          {% endif %}
         </div>
       </header>
 
@@ -54,7 +56,7 @@
       </section>
       {% endif %}
 
-      {% if proxy_enabled and vm.status == 'running' %}
+      {% if can.vms.update and proxy_enabled and vm.status == 'running' %}
       <section class="panel" id="vm-display" data-display-url="{% url 'vm_display' machine.name vm.config.name %}">
         <div class="page-section-heading">
           <h2>Display</h2>
@@ -75,7 +77,7 @@
       </section>
       {% endif %}
 
-      <section class="panel" id="vm-shared-folder"
+      <section class="panel" id="vm-shared-folder"{% if not can.vms.update %} data-read-only{% endif %}
         data-folder-url="{% url 'vm_shared_folder' machine.name vm.config.name %}"
         data-files-url="{% url 'vm_shared_files' machine.name vm.config.name %}"
         data-content-url="{% url 'vm_shared_content' machine.name vm.config.name %}">
@@ -89,6 +91,7 @@
         <div class="error-flash" role="alert" data-error hidden></div>
         <p class="list-row-meta" data-loading>Loading…</p>
 
+        <p class="list-row-meta" data-none hidden>This VM has no shared folder.</p>
         <form data-setup hidden>
           <p class="help-text">Files you add here show up in the VM as a network drive, and files the VM saves show up here. They are stored by Mechanical Dinosaurs and never run on {{ machine.name }}. Deleting the VM deletes its shared folder.</p>
           <div class="action-row">
@@ -103,9 +106,9 @@
             <nav class="file-path" aria-label="Folder" data-path></nav>
             <div class="action-row">
               <button type="button" class="button-secondary" data-refresh>Refresh</button>
-              <button type="button" class="button-secondary" data-new-folder>New folder</button>
-              <button type="button" class="button-secondary" data-upload-folder>Upload folder</button>
-              <button type="button" data-upload-files>Upload files</button>
+              <button type="button" class="button-secondary" data-new-folder{% if not can.vms.update %} hidden{% endif %}>New folder</button>
+              <button type="button" class="button-secondary" data-upload-folder{% if not can.vms.update %} hidden{% endif %}>Upload folder</button>
+              <button type="button" data-upload-files{% if not can.vms.update %} hidden{% endif %}>Upload files</button>
               <input type="file" multiple hidden data-file-input />
               <input type="file" webkitdirectory hidden data-folder-input />
             </div>
@@ -113,7 +116,7 @@
           <div class="file-progress" role="status" data-progress hidden>
             <span data-progress-text></span><progress max="1" value="0" data-progress-bar></progress>
           </div>
-          <p class="file-empty" data-empty hidden>This folder is empty. Drop files here to upload them.</p>
+          <p class="file-empty" data-empty hidden>This folder is empty.{% if can.vms.update %} Drop files here to upload them.{% endif %}</p>
           <div class="file-table" data-table hidden>
             <table>
               <thead><tr><th>Name</th><th>Size</th><th>Changed</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -122,7 +125,7 @@
           </div>
           <div class="file-usage"><progress max="1" value="0" data-meter aria-label="Space used"></progress><span data-usage></span></div>
 
-          <details class="file-connect">
+          <details class="file-connect" data-connect hidden>
             <summary>Connect the VM to this folder</summary>
             <p class="error-flash" data-mount-error hidden></p>
             <div data-commands>
@@ -151,7 +154,7 @@
         <section class="panel">
           <div class="page-section-heading">
             <h2>{% if vm.status == 'running' %}Usage{% else %}Configuration{% endif %}</h2>
-            {% if vm.status == 'stopped' %}<a class="button button-secondary" href="{% url 'vm_edit' machine.name vm.config.name %}">Edit</a>{% endif %}
+            {% if can.vms.update and vm.status == 'stopped' %}<a class="button button-secondary" href="{% url 'vm_edit' machine.name vm.config.name %}">Edit</a>{% endif %}
           </div>
           <dl class="detail-list">
             <dt>vCPUs</dt><dd>{{ vm.config.vcpus }}</dd>
@@ -166,7 +169,7 @@
           </dl>
         </section>
 
-        {% if proxy_enabled %}
+        {% if proxy_enabled and can.vms.update %}
         <section class="panel">
           <div class="page-section-heading">
             <h2>Remote sessions</h2>
@@ -204,7 +207,7 @@
         </div>
       </form>
     </dialog>
-    {% if proxy_enabled and vm.status == 'running' %}
+    {% if can.vms.update and proxy_enabled and vm.status == 'running' %}
     <dialog class="theme-dialog" id="type-text-dialog" aria-labelledby="type-text-title">
       <form data-type-form>
         <h2 id="type-text-title">Type text into the VM</h2>

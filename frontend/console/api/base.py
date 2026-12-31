@@ -14,6 +14,7 @@ from kubernetes import client
 from .. import audit
 from ..models import APIKey
 from ..ops import OperationError
+from ..permissions import key_permissions
 
 logger = logging.getLogger(__name__)
 
@@ -85,11 +86,6 @@ def error_response(message, status, headers=None):
     return JsonResponse({"error": message}, status=status, headers=headers)
 
 
-def require_superuser(request):
-    if not request.api_user.is_superuser:
-        raise APIError("Only superusers can do this.", status=403)
-
-
 def body_fields(data, allowed, required=()):
     """Reject unknown keys (typos would otherwise be ignored silently)."""
     unknown = set(data) - set(allowed)
@@ -146,7 +142,8 @@ def ui_endpoint(**methods):
     """Build a JSON view for the console's own pages from ``METHOD=handler`` pairs.
 
     Handlers are the same as :func:`endpoint`'s, but the caller is the signed-in
-    user, and Django's CSRF check applies.
+    user, and Django's CSRF check applies. What they may do is checked by
+    ``access.AccessMiddleware``.
     """
     allowed = sorted(methods)
 
@@ -158,6 +155,7 @@ def ui_endpoint(**methods):
             return _method_not_allowed(request, allowed)
         return _read_json_body(request, handler) or _run(request, handler, kwargs)
 
+    view.answers_json = True
     return view
 
 
@@ -165,9 +163,10 @@ def endpoint(**methods):
     """Build an API view from ``METHOD=(permissions, handler)`` pairs.
 
     ``permissions`` is a permission name or a tuple of alternatives (any one is
-    enough). Handlers receive ``(request, **url_kwargs)`` and return a
+    enough, and an empty tuple allows every key). Handlers receive ``(request, **url_kwargs)`` and return a
     response; ``request.api_data`` holds the parsed JSON body (``{}`` when
-    empty), ``request.api_key`` and ``request.api_user`` the caller.
+    empty), ``request.api_key`` and ``request.api_user`` the caller, and
+    ``request.permissions`` what the caller can do.
     Every call is written to the audit log by ``AuditLoggerMiddleware``.
     """
     allowed = sorted(set(methods) | ({"HEAD"} if "GET" in methods else set()))
@@ -197,7 +196,8 @@ def endpoint(**methods):
         permissions, handler = methods[method]
         if isinstance(permissions, str):
             permissions = (permissions,)
-        if not set(permissions) & set(api_key.permissions):
+        request.permissions = key_permissions(api_key)
+        if permissions and not set(permissions) & request.permissions:
             audit.annotate(request, metadata={"required_permission": " or ".join(permissions)})
             return error_response(
                 f"This API key lacks the required permission: {' or '.join(permissions)}.", 403,

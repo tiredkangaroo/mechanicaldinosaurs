@@ -98,8 +98,8 @@ AUTOMATION_FORMAT = (
     "{{ event.<field> }} templates."
 )
 AUTOMATION_ACTION_PERMISSIONS = (
-    "This key also needs the permissions of the automation's actions: deployments:write for deployment.* "
-    "(or restart_deployment for deployment.restart alone), vms:write for vm.power, and those of any "
+    "This key also needs the permissions of the automation's actions: deployments:update for deployment.*, "
+    "vms:update for vm.power, and those of any "
     "automation an automation.toggle action enables; otherwise the call fails with 403."
 )
 AUTOMATION_PARAMS = {
@@ -216,10 +216,12 @@ EMAIL_SETTINGS = {
     "api_key": string("Resend API key. Blank keeps the saved one."),
     "clear_saved_credentials": CLEAR_CREDENTIALS,
 }
+APP_ID = integer("Connected app ID, as listed by list_apps.")
+USER_ID = integer("User ID, as listed by list_users.")
 PERMISSIONS = {
     "type": "array",
     "items": {"type": "string"},
-    "description": "Permissions such as deployments:read or restart_deployment. "
+    "description": "Permissions such as deployments:read: a sector and create, read, update or delete. "
                    "Only permissions the calling key has can be granted.",
 }
 
@@ -364,7 +366,7 @@ TOOLS = [
 
     # Shared folders
     Tool("get_vm_shared_folder", "Get VM shared folder",
-         "A VM's shared folder: whether it has one, its size limit and use, and (with vms:write) the "
+         "A VM's shared folder: whether it has one, its size limit and use, and (with vms:update) the "
          "commands that connect the VM to it.",
          "GET", VM_PATH + "shared-folder/", params=VM_ARGS),
     Tool("set_vm_shared_folder", "Set up VM shared folder",
@@ -546,6 +548,20 @@ TOOLS = [
          destructive=True),
 
     # Settings
+    Tool("list_network_log", "Read network log",
+         "Which hosts the machines' services and deployments talked to, newest first, 100 at a time.",
+         "GET", "/api/v1/network-log/",
+         params={
+             "q": string("Part of a host or IP address, or a port."),
+             "filters": string(
+                 'JSON list of up to 20 filters, such as [{"field": "machine", "op": "any", "values": ["pi"]}]. '
+                 "Fields: machine, source (deployment/<namespace>/<name> or service//<name>), direction (in or out), "
+                 "protocol, domain, ip, port. Ops: any, none; for domain and ip also contains, excludes."
+             ),
+             "match": string("Whether all filters must match, or any.", enum=["all", "any"]),
+             "internal": string("1 to include traffic within private networks.", enum=["0", "1"]),
+             "before": string("`next` from the previous page."),
+         }),
     Tool("get_settings", "Get settings",
          "Kubernetes, Cloudflare and email settings. Secrets are never returned, only whether they're set.",
          "GET", "/api/v1/settings/"),
@@ -580,11 +596,50 @@ TOOLS = [
          "Create an API key for your account. The raw key is returned only once.",
          "POST", "/api/v1/api-keys/", params={"name": string("What the key is for."), "permissions": PERMISSIONS},
          required=("name", "permissions"), idempotent=False),
+    Tool("update_api_key", "Update API key",
+         "Rename one of your API keys, or replace its permissions. What it loses, keys it created lose too.",
+         "PATCH", "/api/v1/api-keys/{key_id}/",
+         params={"key_id": integer("API key ID."), "name": string("New name."), "permissions": PERMISSIONS},
+         destructive=True, idempotent=True),
     Tool("revoke_api_key", "Revoke API key",
-         "Revoke one of your API keys immediately. Revoking the key this connection uses ends its access.",
+         "Revoke one of your API keys, and the keys it created, immediately. Revoking the key this connection uses ends its access.",
          "DELETE", "/api/v1/api-keys/{key_id}/", params={"key_id": integer("API key ID.")}, destructive=True),
 
-    # Audit log (read-only; superusers with audit_log:read)
+    # Connected apps
+    Tool("list_apps", "List connected apps", "List the apps you connected by signing in, which can include this one.",
+         "GET", "/api/v1/apps/"),
+    Tool("get_app", "Get connected app", "Get one of your connected apps.",
+         "GET", "/api/v1/apps/{key_id}/", params={"key_id": APP_ID}),
+    Tool("update_app", "Update connected app", "Replace what one of your connected apps can do.",
+         "PATCH", "/api/v1/apps/{key_id}/", params={"key_id": APP_ID, "permissions": PERMISSIONS},
+         required=("permissions",), destructive=True, idempotent=True),
+    Tool("disconnect_app", "Disconnect app",
+         "Disconnect one of your connected apps, and revoke the API keys it created.",
+         "DELETE", "/api/v1/apps/{key_id}/", params={"key_id": APP_ID}, destructive=True),
+
+    # Users
+    Tool("list_users", "List users", "List the console's users and what they can do.", "GET", "/api/v1/users/"),
+    Tool("get_user", "Get user", "Get one user.", "GET", "/api/v1/users/{user_id}/", params={"user_id": USER_ID}),
+    Tool("create_user", "Create user", "Create a user. Without permissions they can sign in but do nothing.",
+         "POST", "/api/v1/users/",
+         params={"username": string("Name to sign in with."), "password": string("Their password."),
+                 "permissions": PERMISSIONS},
+         required=("username", "password"), idempotent=False),
+    Tool("update_user", "Update user",
+         "Change a user's name, password or permissions; only what is sent changes. Permissions they lose are "
+         "taken from their API keys and apps too. Works for users who can do nothing that this key can't.",
+         "PATCH", "/api/v1/users/{user_id}/",
+         params={"user_id": USER_ID, "username": string("New name to sign in with."),
+                 "password": string("New password."), "permissions": PERMISSIONS},
+         destructive=True, idempotent=True),
+    Tool("deactivate_user", "Deactivate user", "Stop a user from signing in, and delete their API keys and apps.",
+         "POST", "/api/v1/users/{user_id}/deactivate/", params={"user_id": USER_ID}, destructive=True, idempotent=True),
+    Tool("activate_user", "Reactivate user", "Let a deactivated user sign in again. Their API keys don't come back.",
+         "POST", "/api/v1/users/{user_id}/activate/", params={"user_id": USER_ID}, idempotent=True),
+    Tool("delete_user", "Delete user", "Delete a user with their API keys and apps. The audit log stays.",
+         "DELETE", "/api/v1/users/{user_id}/", params={"user_id": USER_ID}, destructive=True),
+
+    # Audit log (read-only)
     Tool("list_audit_log", "Read audit log",
          "Read the audit log, newest first. Pass next_before from a result as before to get older entries.",
          "GET", "/api/v1/audit-log/", params={
@@ -606,4 +661,3 @@ TOOLS = [
 ]
 
 TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
-AUDIT_LOG_TOOLS = {"list_audit_log", "get_audit_log_entry"}

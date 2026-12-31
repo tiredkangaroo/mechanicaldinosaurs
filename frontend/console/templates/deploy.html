@@ -5,11 +5,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>New deployment</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <link rel="stylesheet" href="{% static 'deploy.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'env-editor.js' %}?v=20261205-1" defer></script>
-    <script src="{% static 'deploy.js' %}?v=20261231-1" defer></script>
+    <script src="{% static 'deploy.js' %}?v=20261231-2" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -18,7 +18,7 @@
       <header class="page-heading"><div><h1>New deployment</h1></div></header>
 
       <form class="deploy-form" id="deploy-form" method="POST"
-        data-image-url="{% url 'deploy_image' %}" data-routes-url="{% url 'deploy_routes' %}" data-address-url="{% url 'deploy_address' %}">
+        data-image-url="{% url 'deploy_image' %}" data-routes-url="{% if can.networks.create %}{% url 'deploy_routes' %}{% endif %}" data-address-url="{% url 'deploy_address' %}">
         {% csrf_token %}
 
         <section class="form-card">
@@ -67,8 +67,9 @@
               <div role="tabpanel" id="panel-public" aria-labelledby="tab-public" class="network-panel" hidden>
                 <p class="help-text">Addresses on your domains, through a Cloudflare tunnel. Web addresses always get HTTPS.</p>
                 <p class="deploy-status" data-routes-status role="status" hidden></p>
+                {% if not can.networks.create %}<p class="deploy-status" role="status">You don't have permission to create public addresses.</p>{% endif %}
                 <div data-address-list></div>
-                <button type="button" class="button-secondary accordion-add" data-add-address disabled>+ Add address</button>
+                <button type="button" class="button-secondary accordion-add" data-add-address disabled{% if not can.networks.create %} hidden{% endif %}>+ Add address</button>
               </div>
             </div>
           </details>

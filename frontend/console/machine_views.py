@@ -20,7 +20,9 @@ import re
 from urllib.parse import urlencode
 from django.views.decorators.http import require_POST
 from . import audit
+from .access import redirect_if_allowed
 from .ops import NotFound, OperationError
+from .permissions import permission_map, permissions_tag, request_permissions
 
 MACHINE_NAME_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62})")
 RESERVED_MACHINE_NAMES = {"add"}
@@ -167,7 +169,7 @@ def add_machine(request):
         except OperationError as error:
             audit.annotate(request, error=error.message)
             return HttpResponse(error.message, status=error.status)
-        return redirect('machine_detail', machine_name=machine.name)
+        return redirect_if_allowed(request, 'machine_detail', machine_name=machine.name)
     return render(request, 'add_machine.html')
 
 @login_required
@@ -179,14 +181,15 @@ def machine_detail(request, machine_name):
     machine.tunnels = machine.cf_tunnels if machine.cf_tunnels else []
     from .automation_views import automations_for  # here: automation_views imports this module
 
+    can = permission_map(request_permissions(request))
     proxy_enabled = settings.PROXY_HOSTPORT is not None and len(settings.PROXY_HOSTPORT) > 0
     return render(request, 'machine_detail.html', {
         'machine': machine,
         'proxy_enabled': proxy_enabled,
         'data_url': reverse("machine_detail_data", kwargs={"machine_name": machine.name}),
         'metrics_history_url': reverse("machine_metrics_history", kwargs={"machine_name": machine.name}),
-        'cache_key': f"machine:{request.user.pk}:{machine.pk}",
-        'related_automations': automations_for(machine=machine.name),
+        'cache_key': f"machine:{request.user.pk}:{permissions_tag(request)}:{machine.pk}",
+        'related_automations': automations_for(machine=machine.name) if can["automations"]["read"] else [],
         'automation_target_query': urlencode({"machine": machine.name}),
     })
 
@@ -230,18 +233,20 @@ def machine_detail_data(request, machine_name):
         "sessions": shell_sessions(machine),
         "account_tunnels": state["account_tunnels"],
     }
+    can = permission_map(request_permissions(request))
+    parts = {
+        "status": ("machine_status", True),
+        "daemon_version": ("machine_daemon_version", True),
+        "info": ("machine_info", True),
+        "vms": ("machine_vms", can["vms"]["read"]),
+        "sessions": ("machine_sessions", can["machines"]["update"]),
+        "account_tunnels": ("machine_account_tunnels", can["networks"]["update"]),
+    }
     return JsonResponse({
-        "status": render_to_string("partials/machine_status.html", context, request=request),
-        "daemon_version": render_to_string(
-            "partials/machine_daemon_version.html", context, request=request
-        ),
-        "info": render_to_string("partials/machine_info.html", context, request=request),
-        "vms": render_to_string("partials/machine_vms.html", context, request=request),
-        "sessions": render_to_string("partials/machine_sessions.html", context, request=request),
-        "account_tunnels": render_to_string(
-            "partials/machine_account_tunnels.html", context, request=request
-        ),
+        name: render_to_string(f"partials/{template}.html", context, request=request)
+        for name, (template, visible) in parts.items() if visible
     })
+
 
 @login_required
 @require_POST

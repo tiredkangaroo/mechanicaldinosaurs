@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mechanical Dinosaurs</title>
     {% load static %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <link rel="icon" type="image/x-icon" href="{% static 'favicon.png' %}">
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
@@ -13,11 +13,13 @@
   <body class="dashboard-page">
     {% include "_console_topbar.html" %}
     <main class="page-wrap dashboard-content" data-async-page data-endpoint="{{ index_data_url }}" data-cache-key="{{ cache_key }}">
+      {% if can.machines.read or can.machines.create %}
       <section class="section-panel" id="machines" aria-labelledby="machines-heading">
         <div class="section-heading">
           <h1 id="machines-heading">Machines</h1>
-          <a class="button button-primary" href="{% url 'add_machine' %}">Add machine</a>
+          {% if can.machines.create %}<a class="button button-primary" href="{% url 'add_machine' %}">Add machine</a>{% endif %}
         </div>
+        {% if can.machines.read %}
         <div class="resource-list" data-fragment="machines" aria-live="polite">
           {% for machine in machines %}
           <a class="resource-row machine-row" href="{% url 'machine_detail' machine.name %}">
@@ -26,45 +28,59 @@
             <span class="skeleton skeleton-pill" aria-label="Loading machine status"></span>
           </a>
           {% empty %}
-          <div class="empty-row">No machines yet. <a href="{% url 'add_machine' %}">Add a machine</a></div>
+          <div class="empty-row">No machines yet.{% if can.machines.create %} <a href="{% url 'add_machine' %}">Add a machine</a>{% endif %}</div>
           {% endfor %}
         </div>
+        {% endif %}
       </section>
+      {% endif %}
 
+      {% if can.vms.read or can.vms.create %}
       <section class="section-panel" id="vms" aria-labelledby="vms-heading">
         <div class="section-heading">
           <h2 id="vms-heading">Virtual machines</h2>
+          {% if can.vms.create %}
           <div class="action-row">
-            <button class="button button-secondary" type="button" popovertarget="add-vm-dialog">Create VM</button>
+            {% if can.machines.read %}<button class="button button-secondary" type="button" popovertarget="add-vm-dialog">Create VM</button>{% endif %}
             <a class="button button-primary" href="{% url 'launch' %}">Quick launch</a>
           </div>
+          {% endif %}
         </div>
+        {% if can.vms.read %}
         <div class="resource-list" data-fragment="vms" aria-live="polite">
-          {% if machines %}
+          {% if machines or not can.machines.read %}
           <div class="skeleton-row" aria-label="Loading virtual machines"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
           <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
           {% else %}
           <div class="empty-row">No virtual machines found.</div>
           {% endif %}
         </div>
+        {% endif %}
       </section>
+      {% endif %}
 
+      {% if can.deployments.read or can.deployments.create %}
       <section class="section-panel" id="deployments" aria-labelledby="deployments-heading">
         <div class="section-heading">
           <h2 id="deployments-heading">Deployments</h2>
-          <a class="button button-primary" href="{% url 'deploy' %}">New deployment</a>
+          {% if can.deployments.create %}<a class="button button-primary" href="{% url 'deploy' %}">New deployment</a>{% endif %}
         </div>
+        {% if can.deployments.read %}
         <div data-fragment="deployments" aria-live="polite">
           <div class="skeleton-row" aria-label="Loading deployments"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
           <div class="skeleton-row" aria-hidden="true"><span class="skeleton skeleton-icon"></span><span class="skeleton skeleton-lines"></span><span class="skeleton skeleton-detail"></span></div>
         </div>
+        {% endif %}
       </section>
+      {% endif %}
 
+      {% if can.automations.read or can.automations.create %}
       <section class="section-panel" id="automations" aria-labelledby="automations-heading">
         <div class="section-heading">
           <h2 id="automations-heading">Automations</h2>
-          <a class="button button-primary" href="{% url 'create_automation' %}">Create automation</a>
+          {% if can.automations.create %}<a class="button button-primary" href="{% url 'create_automation' %}">Create automation</a>{% endif %}
         </div>
+        {% if can.automations.read %}
         <div class="resource-list">
           {% for automation in automations %}
           <a class="resource-row automation-row" href="{% url 'automation_detail' automation.id %}">
@@ -77,12 +93,18 @@
             <span class="status-pill {% if automation.enabled %}status-running{% else %}status-stopped{% endif %}"><i></i>{{ automation.enabled|yesno:"Enabled,Disabled" }}</span>
           </a>
           {% empty %}
-          <div class="empty-row">No automations yet. <a href="{% url 'create_automation' %}">Create an automation</a></div>
+          <div class="empty-row">No automations yet.{% if can.automations.create %} <a href="{% url 'create_automation' %}">Create an automation</a>{% endif %}</div>
           {% endfor %}
         </div>
+        {% endif %}
       </section>
+      {% endif %}
+      {% if not has_sections %}
+      <section class="panel"><h1>Nothing to show here</h1><p class="list-row-meta">Your account can't see machines, deployments or automations. Ask someone who manages users to change that.</p></section>
+      {% endif %}
     </main>
 
+    {% if can.vms.create and can.machines.read %}
     <div id="add-vm-dialog" class="vm-popover" popover>
       <div class="popover-heading">
         <div><h2>Choose a machine to run the VM</h2></div>
@@ -98,9 +120,10 @@
       </select>
       {% else %}
       <p class="popover-note">Add a machine before creating a VM.</p>
-      <a class="button button-primary" href="{% url 'add_machine' %}">Add machine</a>
+      {% if can.machines.create %}<a class="button button-primary" href="{% url 'add_machine' %}">Add machine</a>{% endif %}
       {% endif %}
     </div>
+    {% endif %}
 
     <dialog class="theme-dialog" id="theme-dialog" aria-labelledby="theme-dialog-title">
       <form method="dialog" class="dialog-close-form"><button class="icon-button" aria-label="Close">×</button></form>

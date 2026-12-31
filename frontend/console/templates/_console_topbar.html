@@ -8,32 +8,44 @@
   </a>
   <nav class="console-nav" aria-label="Main navigation">
     <div class="nav-group">
+      {% if can.machines.read %}
       <a class="nav-link" {% if route == 'index' %}data-section-link{% endif %} href="{% url 'index' %}#machines">
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.5" /><rect x="3" y="13" width="18" height="7" rx="1.5" /><path d="M7 7.5h.01M7 16.5h.01" /></svg>
         Machines
       </a>
+      {% endif %}
+      {% if can.vms.read %}
       <a class="nav-link" {% if route == 'index' %}data-section-link{% endif %} href="{% url 'index' %}#vms">
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5" /><path d="M12 16v4M8 20h8" /></svg>
         Virtual machines
       </a>
+      {% endif %}
+      {% if can.deployments.read %}
       <a class="nav-link" {% if route == 'index' %}data-section-link{% endif %} href="{% url 'index' %}#deployments">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9" /></svg>
         Deployments
       </a>
+      {% endif %}
+      {% if can.automations.read %}
       <a class="nav-link" {% if route == 'index' %}data-section-link{% endif %} href="{% url 'index' %}#automations">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L10 21l9-11h-6.5z" /></svg>
         Automations
       </a>
+      {% endif %}
     </div>
     <div class="nav-group">
-      <a class="nav-link {% if route == 'tunnels' or route == 'network_log' %}is-active{% endif %}" href="{% url 'tunnels' %}">
+      {% if can.networks.read or can.network_logs.read %}
+      <a class="nav-link {% if route == 'tunnels' or route == 'network_log' %}is-active{% endif %}" href="{% if can.networks.read %}{% url 'tunnels' %}{% else %}{% url 'network_log' %}{% endif %}">
         <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c5 5.5 5 12.5 0 18-5-5.5-5-12.5 0-18" /></svg>
         Network
       </a>
-      <a class="nav-link {% if route == 'console_settings' or route == 'api_keys' or route == 'create_api_key' or route == 'revoke_api_key' or route == 'linked_apis' or route == 'kubernetes_settings' or route == 'cloudflare_settings' %}is-active{% endif %}" href="{% url 'console_settings' %}">
+      {% endif %}
+      {% if can.credentials.any or can.api_keys.any or can.apps.any or can.users.any %}
+      <a class="nav-link {% if '/settings/' in request.path %}is-active{% endif %}" href="{% url 'console_settings' %}">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></svg>
         Settings
       </a>
+      {% endif %}
     </div>
   </nav>
   <div class="topbar-actions">

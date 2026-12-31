@@ -4,32 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Settings</title>
-    {% load static dict_filters %}
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'email-test-dialog.js' %}?v=20261127-1" defer></script>
+    <script src="{% static 'permissions.js' %}?v=20261231-1" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
     <main class="page-wrap settings-page">
       <a class="back-link" href="{% url 'index' %}">← Overview</a>
       <header class="page-heading">
-        <div><h1>Settings</h1><p>Manage integrations and API access for your account.</p></div>
+        <div><h1>Settings</h1><p>Manage integrations, API access and users.</p></div>
       </header>
 
       <div class="settings-layout">
         <aside class="settings-sidebar" aria-label="Settings sections">
           <nav aria-label="Settings sections">
-            <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=kubernetes"
-              {% if active_tab == 'kubernetes' %}aria-current="page"{% endif %}>Kubernetes</a>
-            <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=cloudflare"
-              {% if active_tab == 'cloudflare' %}aria-current="page"{% endif %}>Cloudflare</a>
-            <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=email"
-              {% if active_tab == 'email' %}aria-current="page"{% endif %}>Email</a>
-            <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=api_keys"
-              {% if active_tab == 'api_keys' %}aria-current="page"{% endif %}>API keys</a>
-            <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab=connected_apps"
-              {% if active_tab == 'connected_apps' %}aria-current="page"{% endif %}>Connected apps</a>
+            {% for tab, label in tabs %}
+            <a class="settings-sidebar-tab" href="{% url 'console_settings' %}?tab={{ tab }}"
+              {% if active_tab == tab %}aria-current="page"{% endif %}>{{ label }}</a>
+            {% endfor %}
           </nav>
         </aside>
 
@@ -169,120 +164,9 @@
         </form>
       </section>
 
-      {% elif active_tab == 'connected_apps' %}
-      <section class="panel settings-section" id="connected-apps">
-        <div class="settings-section-heading">
-          <div>
-            <h2>Connected apps</h2>
-            <p>Apps you connected to the console's MCP server by signing in with OAuth.
-              They act as you, with only the permissions you approved.</p>
-          </div>
-        </div>
-        <div class="settings-key-list">
-          {% for app in connected_apps %}
-          <article class="settings-key-item">
-            <div class="settings-key-item-heading">
-              <div>
-                <h4>{{ app.name }}</h4>
-                {% if app.oauth_client.redirect_uris %}<code>{{ app.oauth_client.redirect_uris.0 }}</code>{% endif %}
-              </div>
-              <span class="status-pill status-running"><i></i>Connected</span>
-            </div>
-            <p>Connected {{ app.created_at }} · Last used:
-              {% if app.last_used_at %}{{ app.last_used_at }}{% else %}Never{% endif %}
-            </p>
-            <p>Permissions:
-              {% for permission in app.permissions %}
-                {{ permission_labels|get_item:permission|default:permission }}{% if not forloop.last %}, {% endif %}
-              {% endfor %}
-            </p>
-            <form method="post" action="{% url 'disconnect_app' app.id %}">
-              {% csrf_token %}
-              <button class="button-dangerous" type="submit">Disconnect</button>
-            </form>
-          </article>
-          {% empty %}
-          <p class="settings-empty-keys">No connected apps. To connect one, add this console's MCP server
-            ({{ request.scheme }}://{{ request.get_host }}/mcp) to an app such as Claude and sign in when asked.</p>
-          {% endfor %}
-        </div>
-      </section>
-
-      {% else %}
-      <section class="panel settings-section" id="api-keys">
-        <div class="settings-section-heading">
-          <div>
-            <h2>API keys</h2>
-            <p>Create credentials for automation workflows and manage existing keys.</p>
-          </div>
-        </div>
-        {% if error %}<div class="error-flash" role="alert">{{ error }}</div>{% endif %}
-        {% if created_key %}
-        <div class="notice-success settings-new-key" aria-live="polite">
-          <strong>Copy your new API key now</strong>
-          <p>This key is shown only once. Store it somewhere safe.</p>
-          <code>{{ created_key }}</code>
-          <p>Key: {{ created_key_name }}</p>
-        </div>
-        {% endif %}
-        <div class="settings-api-key-grid">
-          <div class="settings-key-list">
-            <h3>Your API keys</h3>
-            {% for key in api_keys %}
-            <article class="settings-key-item">
-              <div class="settings-key-item-heading">
-                <div>
-                  <h4>{{ key.name }}</h4>
-                  <code>{{ key.key_prefix }}…</code>
-                </div>
-                {% if key.revoked_at %}
-                <span class="status-pill status-stopped"><i></i>Revoked</span>
-                {% else %}
-                <span class="status-pill status-running"><i></i>Active</span>
-                {% endif %}
-              </div>
-              <p>Created {{ key.created_at }} · Last used:
-                {% if key.last_used_at %}{{ key.last_used_at }}{% else %}Never{% endif %}
-              </p>
-              <p>Permissions:
-                {% for permission in key.permissions %}
-                  {{ permission_labels|get_item:permission|default:permission }}{% if not forloop.last %}, {% endif %}
-                {% empty %}
-                  None
-                {% endfor %}
-              </p>
-              {% if not key.revoked_at %}
-              <form method="post" action="{% url 'revoke_api_key' key.id %}">
-                {% csrf_token %}
-                <button class="button-dangerous" type="submit">Revoke key</button>
-              </form>
-              {% endif %}
-            </article>
-            {% empty %}
-              <p class="settings-empty-keys">No API keys yet. Create one to use it with an automation workflow.</p>
-            {% endfor %}
-          </div>
-
-          <form class="form-card settings-key-create" method="post" action="{% url 'create_api_key' %}">
-            {% csrf_token %}
-            <h3>Create an API key</h3>
-            <label class="form-group" for="api-key-name">Name
-              <input id="api-key-name" name="name" type="text" maxlength="100" required
-                placeholder="Image build workflow" />
-            </label>
-            <fieldset class="form-group">
-              <legend>Permissions</legend>
-              {% for value, label in available_permissions %}
-              <label class="checkbox-group">
-                <input type="checkbox" name="permissions" value="{{ value }}" />
-                {{ label }}
-              </label>
-              {% endfor %}
-            </fieldset>
-            <div class="form-actions"><button type="submit">Create API key</button></div>
-          </form>
-        </div>
-      </section>
+      {% elif active_tab == 'connected_apps' %}{% include "partials/settings_apps.html" %}
+      {% elif active_tab == 'users' %}{% include "partials/settings_users.html" %}
+      {% else %}{% include "partials/settings_api_keys.html" %}
       {% endif %}
         </div>
       </div>

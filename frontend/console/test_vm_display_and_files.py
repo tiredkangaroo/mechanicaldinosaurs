@@ -102,7 +102,7 @@ class VMDisplayTests(APITestCase):
         self.assertFalse(ProxySession.objects.exists())
 
     def test_api_creates_browser_and_raw_sessions(self):
-        key = _make_key(self.user, ["vms:read", "vms:write"])
+        key = _make_key(self.user, ["vms:read", "vms:create", "vms:update", "vms:delete"])
         url = reverse("api_vm_sessions", kwargs=VM)
         with patch("console.vm_views.daemon_request", return_value=FakeResponse(data=RUNNING)):
             browser = self.call("POST", url, key, {"browser": True}).json()
@@ -185,7 +185,7 @@ class VMEditTests(APITestCase):
     def test_api_changes_only_what_it_is_given(self):
         url = reverse("api_vm", kwargs=VM)
         self.assertEqual(self.call("PATCH", url, _make_key(self.user, ["vms:read"]), {"vcpus": 3}).status_code, 403)
-        key = _make_key(self.user, ["vms:write"])
+        key = _make_key(self.user, ["vms:create", "vms:update", "vms:delete"])
         self.assertEqual(self.call("PATCH", url, key, {}).status_code, 400)
         self.assertEqual(self.call("PATCH", url, key, {"name": "other"}).status_code, 400)
         self.assertEqual(self.sent, [])
@@ -198,7 +198,7 @@ class SharedFolderTests(APITestCase):
     def setUp(self):
         super().setUp()
         self.machine = Machine.objects.create(name="box", hostport="10.0.0.2:6337", secret_key="daemon-secret")
-        self.key = _make_key(self.user, ["vms:read", "vms:write"])
+        self.key = _make_key(self.user, ["vms:read", "vms:create", "vms:update", "vms:delete"])
 
     def url(self, name, prefix="api_vm_", query=""):
         return reverse(prefix + name, kwargs=VM) + query

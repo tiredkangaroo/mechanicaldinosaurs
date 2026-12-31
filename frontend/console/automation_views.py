@@ -13,7 +13,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from . import audit
-from .api_key_permissions import RESTART_DEPLOYMENT_PERMISSION
+from .access import redirect_if_allowed
 from .automation_actions import run_action
 from .automation_schema import (
     ACTIONS,
@@ -38,6 +38,7 @@ from .automation_state import deployments_state, network_workloads
 from .automation_variables import variable_schema
 from .models import Automation, Deployment, Machine
 from .ops import NotFound, OperationError
+from .permissions import request_permissions
 from .tunnels_views import tunnel_routes
 
 logger = logging.getLogger(__name__)
@@ -69,22 +70,19 @@ def get_automation(automation_id):
     return public_automation(_stored_automation(automation_id))
 
 
-# --- API key permissions for actions -------------------------------------------
+# --- permissions for actions ---------------------------------------------------
 #
-# The automation engine runs deployment and VM actions with its own secret, so an
-# API key (or OAuth connection) that creates, changes, enables or runs an automation
-# must itself hold the permissions those actions need. People signed in to the web
-# console are not limited by key permissions.
+# The automation engine runs deployment and VM actions with its own secret, so whoever
+# creates, changes, enables or runs an automation must themselves hold the permissions
+# those actions need, whether they are signed in or use an API key.
 
-def _action_requirements(action):
-    """Alternatives (any one is enough) a key needs for one action, or None."""
-    kind = str((action or {}).get("type") or "")
-    if kind == "deployment.restart":
-        return ("deployments:write", RESTART_DEPLOYMENT_PERMISSION)
+def _action_requirement(action_type):
+    """The permission that one type of action needs, or None."""
+    kind = str(action_type or "")
     if kind.startswith("deployment."):
-        return ("deployments:write",)
+        return "deployments:update"
     if kind.startswith("vm."):
-        return ("vms:write",)
+        return "vms:update"
     return None
 
 
@@ -96,7 +94,7 @@ def _automation_actions(record):
 
 
 def missing_action_permissions(automation, permissions):
-    """What a key with ``permissions`` lacks to run this automation's actions,
+    """What someone with ``permissions`` lacks to run this automation's actions,
     including those of automations it enables, as readable strings."""
     held = set(permissions or ())
     missing = {}
@@ -106,12 +104,12 @@ def missing_action_permissions(automation, permissions):
         for action in _automation_actions(record):
             if not isinstance(action, dict):
                 continue
-            needed = _action_requirements(action)
-            if needed and not held & set(needed):
+            needed = _action_requirement(action.get("type"))
+            if needed and needed not in held:
                 label = str(action.get("type"))
                 if via:
                     label = f"{label} in automation {via}"
-                missing.setdefault(" or ".join(needed), []).append(label)
+                missing.setdefault(needed, []).append(label)
             if action.get("type") == "automation.toggle" and action.get("operation") == "enable":
                 other_id = str(action.get("automation_id") or "")
                 if other_id and other_id not in seen:
@@ -126,11 +124,11 @@ def missing_action_permissions(automation, permissions):
 
 
 def require_action_permissions(automation, permissions):
-    """Raise a 403 OperationError if the key cannot run this automation's actions."""
+    """Raise a 403 OperationError if the caller cannot run this automation's actions."""
     missing = missing_action_permissions(automation, permissions)
     if missing:
         raise OperationError(
-            "This API key lacks permissions this automation's actions need: " + "; ".join(missing) + ".",
+            "You don't have the permissions that this automation's actions need: " + "; ".join(missing) + ".",
             status=403,
         )
 
@@ -195,19 +193,18 @@ def _with_new_token(automation, token):
     return automation
 
 
-def create_automation_record(definition, enabled=False, permissions=None):
+def create_automation_record(definition, permissions, enabled=False):
     """Validate and create an automation; returns it as the engine stored it.
 
-    ``permissions`` are the caller's API key permissions (None for a signed-in
-    person). A new webhook token is returned in trigger.token, once.
+    ``permissions`` are the caller's. A new webhook token is returned in
+    trigger.token, once.
     """
     automation_id = str(uuid.uuid4())
     cleaned = clean_definition(
         definition_from_legacy(definition), automation_id=automation_id, known_ids=set(automation_names()),
     )
     token = split_webhook_token(cleaned)
-    if permissions is not None:
-        require_action_permissions(cleaned, permissions)
+    require_action_permissions(cleaned, permissions)
     created = _engine("POST", "/api/automations", "creating",
                       json_body={**cleaned, "enabled": bool(enabled), "runs": []}, ok_statuses=(201,))
     return _with_new_token(
@@ -215,7 +212,7 @@ def create_automation_record(definition, enabled=False, permissions=None):
     )
 
 
-def update_automation_record(automation_id, definition, permissions=None):
+def update_automation_record(automation_id, definition, permissions):
     """Validate and replace a definition. A new webhook token (the trigger became a
     webhook, or trigger.regenerate_token was set) is returned in trigger.token, once."""
     existing = _stored_automation(automation_id)
@@ -224,24 +221,23 @@ def update_automation_record(automation_id, definition, permissions=None):
         known_ids=set(automation_names()) - {automation_id},
     )
     token = split_webhook_token(cleaned)
-    if permissions is not None:
-        require_action_permissions(cleaned, permissions)
+    require_action_permissions(cleaned, permissions)
     updated = _engine("PUT", f"/api/automations/{automation_id}", "updating", json_body=cleaned)
     return _with_new_token({**existing, **cleaned, **(updated or {})}, token)
 
 
-def regenerate_webhook_token(automation_id):
+def regenerate_webhook_token(automation_id, permissions):
     """Give a webhook automation a new URL token (the old URL stops working); returns it."""
     existing = _stored_automation(automation_id)
     if (existing.get("trigger") or {}).get("type") != "webhook":
         raise OperationError("only automations with a webhook trigger have a webhook URL")
     definition = {k: existing.get(k) for k in ("name", "description", "trigger", "conditions", "actions", "cooldown_seconds")}
     definition["trigger"] = {**existing["trigger"], "regenerate_token": True}
-    return update_automation_record(automation_id, definition)["trigger"]["token"]
+    return update_automation_record(automation_id, definition, permissions)["trigger"]["token"]
 
 
-def set_automation_enabled(automation_id, enabled, permissions=None):
-    if enabled and permissions is not None:
+def set_automation_enabled(automation_id, enabled, permissions):
+    if enabled:
         require_action_permissions(_stored_automation(automation_id), permissions)
     verb = "enable" if enabled else "disable"
     _engine("POST", f"/api/automations/{automation_id}/{verb}", f"{verb[:-1]}ing")
@@ -255,11 +251,10 @@ def delete_automation_record(automation_id):
     _engine("DELETE", f"/api/automations/{automation_id}", "deleting")
 
 
-def run_automation(automation_id, dry_run=False, permissions=None):
+def run_automation(automation_id, permissions, dry_run=False):
     """Run now (in the background) or dry-run (answers with the run)."""
     automation = _stored_automation(automation_id)
-    if permissions is not None:
-        require_action_permissions(automation, permissions)
+    require_action_permissions(automation, permissions)
     return _engine("POST", f"/api/automations/{automation_id}/run", "running",
                    json_body={"dry_run": bool(dry_run)}, ok_statuses=(200, 202))
 
@@ -300,8 +295,9 @@ def _error_response(request, error):
     return HttpResponse(error.message, status=error.status)
 
 
-def form_options():
-    """Everything the automation builder offers in its menus."""
+def form_options(permissions, in_use=()):
+    """Everything the automation builder offers in its menus: only the actions that the
+    person may use, and those that the automation already has."""
     def grouped(items):
         groups = {}
         for key, (group, label) in items.items():
@@ -313,7 +309,10 @@ def form_options():
     )
     return {
         "triggers": grouped(TRIGGERS),
-        "actions": grouped(ACTIONS),
+        "actions": grouped({
+            kind: item for kind, item in ACTIONS.items()
+            if _action_requirement(kind) in (None, *permissions) or kind in in_use
+        }),
         "trigger_events": TRIGGER_EVENTS,
         "deployment_statuses": DEPLOYMENT_STATUSES,
         "vm_statuses": VM_STATUSES,
@@ -350,7 +349,9 @@ def _render_form(request, *, automation=None, definition=None, error=None, statu
             definition["actions"] = [{"type": "slack", "conversation_id": "", "message": "{{ event.machine }} is offline"}]
     if error:
         audit.annotate(request, error=error)
-    options = form_options()
+    actions = definition.get("actions")
+    in_use = {a.get("type") for a in actions if isinstance(a, dict)} if isinstance(actions, list) else ()
+    options = form_options(request_permissions(request), in_use)
     if automation:
         options["automations"] = [a for a in options["automations"] if a["id"] != automation["id"]]
     return render(request, "automation_form.html", {
@@ -388,13 +389,15 @@ def create_automation(request):
         definition = None
         try:
             definition = _posted_definition(request)
-            automation = create_automation_record(definition, enabled=request.POST.get("enable") == "on")
+            automation = create_automation_record(
+                definition, request_permissions(request), enabled=request.POST.get("enable") == "on",
+            )
         except OperationError as error:
             return _render_form(request, definition=definition, error=error.message, status=error.status)
         automation_id = automation["id"]
         _remember_new_token(request, automation)
         audit.annotate(request, context={"automation_id": automation_id, "name": definition.get("name", "")})
-        return redirect(reverse("automation_detail", args=[automation_id]))
+        return redirect_if_allowed(request, "automation_detail", automation_id=automation_id)
     return _render_form(request)
 
 
@@ -408,10 +411,12 @@ def edit_automation(request, automation_id):
         definition = None
         try:
             definition = _posted_definition(request)
-            _remember_new_token(request, update_automation_record(automation_id, definition))
+            _remember_new_token(request, update_automation_record(
+                automation_id, definition, request_permissions(request),
+            ))
         except OperationError as error:
             return _render_form(request, automation=automation, definition=definition, error=error.message, status=error.status)
-        return redirect(reverse("automation_detail", args=[automation_id]))
+        return redirect_if_allowed(request, "automation_detail", automation_id=automation_id)
     return _render_form(request, automation=automation)
 
 
@@ -443,30 +448,34 @@ def _state_view(operation, notice=None):
     @require_POST
     def view(request, automation_id):
         try:
-            operation(automation_id)
+            operation(automation_id, request_permissions(request))
         except OperationError as error:
             return _error_response(request, error)
-        url = reverse("automation_detail", args=[automation_id])
-        return redirect(f"{url}?notice={notice}" if notice else url)
+        response = redirect_if_allowed(request, "automation_detail", automation_id=automation_id)
+        if notice:
+            response["Location"] += f"?notice={notice}"
+        return response
     return view
 
 
-enable_automation = _state_view(lambda automation_id: set_automation_enabled(automation_id, True))
-disable_automation = _state_view(lambda automation_id: set_automation_enabled(automation_id, False))
-clear_automation_error_logs = _state_view(clear_automation_logs)
-run_automation_now = _state_view(lambda automation_id: run_automation(automation_id), notice="started")
-dry_run_automation = _state_view(lambda automation_id: run_automation(automation_id, dry_run=True), notice="dry-run")
+enable_automation = _state_view(lambda automation_id, held: set_automation_enabled(automation_id, True, held))
+disable_automation = _state_view(lambda automation_id, held: set_automation_enabled(automation_id, False, held))
+clear_automation_error_logs = _state_view(lambda automation_id, held: clear_automation_logs(automation_id))
+run_automation_now = _state_view(run_automation, notice="started")
+dry_run_automation = _state_view(
+    lambda automation_id, held: run_automation(automation_id, held, dry_run=True), notice="dry-run",
+)
 
 
 @login_required
 @require_POST
 def regenerate_automation_webhook(request, automation_id):
     try:
-        token = regenerate_webhook_token(automation_id)
+        token = regenerate_webhook_token(automation_id, request_permissions(request))
     except OperationError as error:
         return _error_response(request, error)
     request.session[NEW_WEBHOOK_TOKEN_SESSION_KEY.format(automation_id)] = token
-    return redirect(reverse("automation_detail", args=[automation_id]))
+    return redirect_if_allowed(request, "automation_detail", automation_id=automation_id)
 
 
 @login_required

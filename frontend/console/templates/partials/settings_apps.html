@@ -1,0 +1,45 @@
+<section class="panel settings-section" id="connected-apps">
+  <div class="settings-section-heading">
+    <div>
+      <h2>Connected apps</h2>
+      <p>Apps that use the console as you, through its MCP server.</p>
+    </div>
+  </div>
+  {% if error %}<div class="error-flash" role="alert">{{ error }}</div>{% endif %}
+  {% if notice == "saved" %}<div class="notice-success" role="status">Saved.</div>{% elif notice == "revoked" %}<div class="notice-success" role="status">Disconnected, with the API keys it created.</div>{% endif %}
+  <div class="settings-key-list">
+    {% for app in connected_apps %}
+    <article class="settings-key-item">
+      <div class="settings-key-item-heading">
+        <div>
+          <h4>{{ app.name }}</h4>
+          {% if app.oauth_client.redirect_uris %}<code>{{ app.oauth_client.redirect_uris.0 }}</code>{% endif %}
+        </div>
+        <span class="status-pill status-running"><i></i>Connected</span>
+      </div>
+      <p>Connected {{ app.created_at }} · Last used: {{ app.last_used_at|default:"Never" }}</p>
+      {% include "partials/permission_summary.html" with summary=app.summary %}
+      <div class="settings-item-actions">
+        {% if can.apps.update %}
+        <details{% if open_key == app.id %} open{% endif %}>
+          <summary>Edit</summary>
+          <form method="post" action="{% url 'update_app' app.id %}">
+            {% csrf_token %}
+            {% include "partials/permission_grid.html" with grid=app.grid %}
+            <button type="submit">Save</button>
+          </form>
+        </details>
+        {% endif %}
+        {% if can.apps.delete %}
+        <form method="post" action="{% url 'disconnect_app' app.id %}">
+          {% csrf_token %}<button class="button-dangerous" type="submit">Disconnect</button>
+        </form>
+        {% endif %}
+      </div>
+    </article>
+    {% empty %}
+    <p class="settings-empty-keys">{% if not can.apps.read %}You don't have permission to see connected apps.{% else %}No connected apps.{% endif %}
+      {% if can.apps.create %}To connect one, add {{ request.scheme }}://{{ request.get_host }}/mcp to an app such as Claude and sign in when asked.{% endif %}</p>
+    {% endfor %}
+  </div>
+</section>

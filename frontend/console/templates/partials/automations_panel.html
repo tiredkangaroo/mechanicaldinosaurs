@@ -1,7 +1,8 @@
+{% if can.automations.read %}
 <section class="panel page-section">
   <div class="page-section-heading">
     <h2>Automations</h2>
-    <a class="button button-secondary" href="{% url 'create_automation' %}?{{ automation_target_query }}">Create automation</a>
+    {% if can.automations.create %}<a class="button button-secondary" href="{% url 'create_automation' %}?{{ automation_target_query }}">Create automation</a>{% endif %}
   </div>
   {% for automation in related_automations %}
   <div class="list-row">
@@ -13,3 +14,4 @@
   <p class="list-row-meta">No automation watches or changes this yet.</p>
   {% endfor %}
 </section>
+{% endif %}

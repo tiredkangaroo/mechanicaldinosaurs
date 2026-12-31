@@ -18,6 +18,7 @@ from kubernetes import client
 from kubernetes.client.rest import ApiException
 
 from . import audit, k3
+from .access import allowed, redirect_if_allowed
 from .deployment_observability import deployment_resource_snapshot
 from .deployment_sync import (
     check_http_health,
@@ -28,6 +29,7 @@ from .deployment_sync import (
 from .image_inspect import architectures_of, image_problems, inspect_image
 from .models import Deployment, Machine
 from .ops import NotFound, OperationError
+from .permissions import request_permissions
 from .tunnels_views import (
     add_deployment_public_route,
     check_public_routes,
@@ -916,6 +918,8 @@ def _deploy_from_form(request):
         health_check=_health_check_from_form(post),
     )
     if routes:
+        if "networks:create" not in request_permissions(request):
+            raise OperationError("You don't have permission to create public addresses.", status=403)
         check_public_routes(routes)  # before anything is created
         # for the same hostname, the one without a path has to be there first
         routes.sort(key=lambda route: bool(route.get("path")))
@@ -937,6 +941,8 @@ def _deploy_from_form(request):
             {"public_hostnames": hostnames, "public_address_errors": failures}.items() if value
         },
     )
+    if not allowed(request, 'deployment_detail'):
+        return reverse('index')
     return reverse('deployment_detail', kwargs={"namespace": namespace, "deployment_name": deployment_name})
 
 
@@ -999,7 +1005,10 @@ def deployment_detail(request, namespace, deployment_name):
         "public_route_create_url": reverse("create_deployment_public_route", kwargs=url_kwargs),
         "deployment_metrics_url": reverse("deployment_metrics", kwargs=url_kwargs),
         "deployment_metrics_history_url": reverse("deployment_metrics_history", kwargs=url_kwargs),
-        "related_automations": automations_for(namespace=namespace, deployment=deployment_name),
+        "related_automations": (
+            automations_for(namespace=namespace, deployment=deployment_name)
+            if "automations:read" in request_permissions(request) else []
+        ),
         "automation_target_query": urlencode({"deployment": f"{namespace}/{deployment_name}"}),
     })
 
@@ -1102,7 +1111,7 @@ def update_deployment_health_check(request, namespace, deployment_name):
         set_health_check(namespace, deployment_name, request.POST.get("health_check_url", ""))
     except OperationError as error:
         return _error_response(request, error)
-    return redirect("deployment_detail", namespace=namespace, deployment_name=deployment_name)
+    return redirect_if_allowed(request, "deployment_detail", namespace=namespace, deployment_name=deployment_name)
 
 
 @login_required
@@ -1118,7 +1127,7 @@ def stop_deployment(request, namespace, deployment_name):
         stop_deployment_replicas(namespace, deployment_name)
     except OperationError as error:
         return _error_response(request, error)
-    return redirect('deployment_detail', namespace=namespace, deployment_name=deployment_name)
+    return redirect_if_allowed(request, 'deployment_detail', namespace=namespace, deployment_name=deployment_name)
 
 
 @login_required
@@ -1128,7 +1137,7 @@ def start_deployment(request, namespace, deployment_name):
         start_deployment_replicas(namespace, deployment_name)
     except OperationError as error:
         return _error_response(request, error)
-    return redirect('deployment_detail', namespace=namespace, deployment_name=deployment_name)
+    return redirect_if_allowed(request, 'deployment_detail', namespace=namespace, deployment_name=deployment_name)
 
 
 @login_required

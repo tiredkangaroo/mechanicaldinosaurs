@@ -27,20 +27,20 @@ from datetime import timedelta
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 from django.conf import settings
-from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.db import transaction
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
 
 from . import audit
-from .api_key_permissions import VALID_PERMISSIONS, permissions_for_user
+from .grants import connect_app, revoke_key
 from .models import APIKey, AuditLog, OAuthAuthorizationCode, OAuthClient, OAuthToken
+from .ops import NotFound
+from .permissions import KEY_PERMISSIONS, ordered, permission_grid, user_permissions
 
 ACCESS_TOKEN_LIFETIME = timedelta(hours=1)
 REFRESH_TOKEN_LIFETIME = timedelta(days=30)
@@ -49,10 +49,12 @@ CODE_LIFETIME = timedelta(minutes=10)
 ACCESS_TOKEN_PREFIX = "mdo_"
 REFRESH_TOKEN_PREFIX = "mdr_"
 CODE_PREFIX = "mdc_"
-OAUTH_KEY_PREFIX = "oauth"
 
 # Pre-selected on the consent screen when the app doesn't ask for anything.
-DEFAULT_PERMISSIONS = frozenset(p for p in VALID_PERMISSIONS if p.endswith(":read")) - {"audit_log:read"}
+DEFAULT_PERMISSIONS = (
+    frozenset(p for p in KEY_PERMISSIONS if p.endswith(":read"))
+    - {"audit_log:read", "network_logs:read", "users:read"}
+)
 
 MAX_REDIRECT_URIS = 10
 MAX_URI_LENGTH = 2000
@@ -114,7 +116,7 @@ def protected_resource_metadata(request):
         "resource": mcp_resource(request),
         "resource_name": "Mechanical Dinosaurs console",
         "authorization_servers": [issuer(request)],
-        "scopes_supported": sorted(VALID_PERMISSIONS),
+        "scopes_supported": ordered(KEY_PERMISSIONS),
         "bearer_methods_supported": ["header"],
     }))
 
@@ -130,7 +132,7 @@ def authorization_server_metadata(request):
         "token_endpoint": base + reverse("oauth_token"),
         "registration_endpoint": base + reverse("oauth_register"),
         "revocation_endpoint": base + reverse("oauth_revoke"),
-        "scopes_supported": sorted(VALID_PERMISSIONS),
+        "scopes_supported": ordered(KEY_PERMISSIONS),
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -295,7 +297,7 @@ def _redirect_with(redirect_uri, **params):
 
 
 def _requested_permissions(scope):
-    return [p for p in (scope or "").split() if p in VALID_PERMISSIONS]
+    return [p for p in (scope or "").split() if p in KEY_PERMISSIONS]
 
 
 def _validate_authorization(request, params):
@@ -340,6 +342,16 @@ def _error_page(request, message, status=400):
     return render(request, "oauth_authorize.html", {"fatal_error": message}, status=status)
 
 
+def _connection(user, client):
+    return APIKey.objects.filter(user=user, oauth_client=client, revoked_at__isnull=True).first()
+
+
+def _can_connect(user, client):
+    """Connecting an app creates it; connecting it again may only change what it can do."""
+    held = user_permissions(user)
+    return "apps:create" in held or ("apps:update" in held and _connection(user, client) is not None)
+
+
 @never_cache
 def authorize(request):
     source = request.POST if request.method == "POST" else request.GET
@@ -353,20 +365,18 @@ def authorize(request):
         audit.annotate(request, description=f"Was asked to sign in to connect {client.name}"[:200])
         return redirect_to_login(request.get_full_path())
 
-    grantable = dict(permissions_for_user(request.user))
-    redirect_host = urlsplit(params["redirect_uri"]).netloc
+    if not _can_connect(request.user, client):
+        return _error_page(request, "You don't have permission to connect apps. It needs apps:create.", status=403)
+
+    grantable = KEY_PERMISSIONS & user_permissions(request.user)
+    page = {"client": client, "params": params, "redirect_host": urlsplit(params["redirect_uri"]).netloc}
 
     if request.method == "GET":
         requested = set(_requested_permissions(params.get("scope"))) or DEFAULT_PERMISSIONS
-        existing = APIKey.objects.filter(
-            user=request.user, oauth_client=client, revoked_at__isnull=True,
-        ).first()
         return render(request, "oauth_authorize.html", {
-            "client": client,
-            "params": params,
-            "redirect_host": redirect_host,
-            "permissions": [(value, label, value in requested) for value, label in grantable.items()],
-            "already_connected": existing is not None,
+            **page,
+            "grid": permission_grid(grantable, requested),
+            "already_connected": _connection(request.user, client) is not None,
         })
 
     if request.method != "POST":
@@ -380,14 +390,12 @@ def authorize(request):
             iss=issuer(request),
         )
 
-    chosen = sorted(set(request.POST.getlist("permissions")) & set(grantable))
+    chosen = ordered(grantable.intersection(request.POST.getlist("permissions")))
     if not chosen:
         audit.annotate(request, action="oauth.consent_viewed", error="No permissions were selected.")
         return render(request, "oauth_authorize.html", {
-            "client": client,
-            "params": params,
-            "redirect_host": redirect_host,
-            "permissions": [(value, label, False) for value, label in grantable.items()],
+            **page,
+            "grid": permission_grid(grantable),
             "error": "Choose at least one permission, or cancel.",
         }, status=400)
 
@@ -462,24 +470,6 @@ def _issue_tokens(api_key, resource):
     return token, body
 
 
-def _connection_for(user, client, permissions):
-    """The person's connection to this app (reused if they connect again)."""
-    api_key = APIKey.objects.filter(user=user, oauth_client=client, revoked_at__isnull=True).first()
-    if api_key is None:
-        return APIKey.objects.create(
-            user=user,
-            name=client.name,
-            key_prefix=OAUTH_KEY_PREFIX,
-            key_hash=_hash(secrets.token_urlsafe(32)),  # never handed out
-            permissions=permissions,
-            oauth_client=client,
-        )
-    if api_key.permissions != permissions:
-        api_key.permissions = permissions
-        api_key.save(update_fields=["permissions"])
-    return api_key
-
-
 def _revoke_tokens(api_key, now=None):
     OAuthToken.objects.filter(api_key=api_key, revoked_at__isnull=True).update(revoked_at=now or timezone.now())
 
@@ -514,7 +504,13 @@ def _exchange_code(request, client):
     if resource and resource.rstrip("/") != code.resource:
         return _oauth_error("invalid_target", "resource doesn't match the authorization request.")
 
-    api_key = _connection_for(code.user, client, code.permissions)
+    # What the person can do may have changed since they approved this.
+    api_key = None
+    if _can_connect(code.user, client):
+        # the key's own secret is never handed out
+        api_key = connect_app(code.user, client, code.permissions, _hash(secrets.token_urlsafe(32)))
+    if api_key is None:
+        return _oauth_error("invalid_grant", "The person no longer has the permissions they approved.")
     token, body = _issue_tokens(api_key, code.resource)
     code.token = token
     code.save(update_fields=["token"])
@@ -659,25 +655,7 @@ def authenticate_access_token(request, raw_token):
 
 def revoke_connection(user, key_id):
     """Disconnect one of ``user``'s apps; returns the connection or None."""
-    api_key = APIKey.objects.filter(
-        id=key_id, user=user, oauth_client__isnull=False, revoked_at__isnull=True,
-    ).first()
-    if api_key is None:
+    try:
+        return revoke_key(user, key_id, app=True)
+    except NotFound:
         return None
-    now = timezone.now()
-    api_key.revoked_at = now
-    api_key.save(update_fields=["revoked_at"])
-    _revoke_tokens(api_key, now)
-    return api_key
-
-
-@login_required
-@require_POST
-def disconnect_app(request, key_id):
-    api_key = revoke_connection(request.user, key_id)
-    if api_key is None:
-        audit.annotate(request, error="Connected app not found.")
-        return HttpResponse("Connected app not found.", status=404, content_type="text/plain")
-    audit.annotate(request, context={"app_name": api_key.name})
-    return redirect(reverse("console_settings") + "?tab=connected_apps")
-

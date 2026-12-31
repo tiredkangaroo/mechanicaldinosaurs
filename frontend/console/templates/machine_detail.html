@@ -5,12 +5,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ machine.name }} · Machine</title>
-    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'root.css' %}?v=20261231-1" />
     <link rel="stylesheet" href="{% static 'usage-charts.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'usage-charts.js' %}?v=20261231-1"></script>
     <script src="{% static 'async-pages.js' %}?v=20261127-1" defer></script>
-    {% if user.is_superuser %}
+    {% if can.machines.update %}
     <link rel="stylesheet" href="{% static 'services.css' %}?v=20261227-2" />
     <link rel="stylesheet" href="{% static 'machine-detail.css' %}?v=20261229-1" />
     <script src="{% static 'services-common.js' %}?v=20261229-1" defer></script>
@@ -29,9 +29,11 @@
         </div>
         <div class="action-row">
           <span data-fragment="status" class="status-placeholder"><span class="skeleton skeleton-pill" aria-label="Loading machine status"></span></span>
+          {% if can.machines.delete %}
           <form method="POST" action="{% url 'machine_delete' machine.name %}">
             {% csrf_token %}<button class="button-dangerous" type="submit">Delete machine</button>
           </form>
+          {% endif %}
         </div>
       </header>
 
@@ -84,7 +86,7 @@
         </div>
       </section>
 
-      {% if user.is_superuser %}
+      {% if can.machines.update %}
       <section class="panel page-section" id="processes" data-url="{% url 'processes_data' machine_name=machine.name %}" aria-labelledby="processes-heading">
         <div class="page-section-heading">
           <h2 id="processes-heading">Processes</h2>
@@ -120,17 +122,21 @@
       </section>
       {% endif %}
 
+      {% if can.vms.read or can.vms.create %}
       <section class="panel page-section">
         <div class="page-section-heading">
           <h2>Virtual machines</h2>
-          <a class="button button-primary" href="{% url 'create_vm' machine_name=machine.name %}">Create VM</a>
+          {% if can.vms.create %}<a class="button button-primary" href="{% url 'create_vm' machine_name=machine.name %}">Create VM</a>{% endif %}
         </div>
+        {% if can.vms.read %}
         <div data-fragment="vms" aria-live="polite">
           <div class="skeleton-block"><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line"></span></div>
         </div>
+        {% endif %}
       </section>
+      {% endif %}
 
-      {% if user.is_superuser %}
+      {% if can.machines.update %}
       <section class="panel page-section" id="services-preview" data-url="{% url 'services_data' machine_name=machine.name %}" data-service-url="{% url 'service_detail' machine.name '__service__' %}" aria-labelledby="services-heading">
         <div class="page-section-heading">
           <div><h2 id="services-heading">Services</h2><p class="services-summary" id="services-summary"></p></div>
@@ -143,7 +149,7 @@
       </section>
       {% endif %}
 
-      {% if proxy_enabled %}
+      {% if proxy_enabled and can.machines.update %}
       <section class="panel page-section">
         <div class="page-section-heading">
           <h2>Shell sessions</h2>
@@ -161,17 +167,21 @@
           {% for tunnel in machine.tunnels %}
           <div class="list-row">
             <div><strong>{{ tunnel.name }}</strong><p class="list-row-meta">{{ tunnel.id }}</p></div>
+            {% if can.networks.update %}
             <form method="POST" action="{% url 'remove_tunnel' machine_name=machine.name tunnel_id=tunnel.id %}">
               {% csrf_token %}<button class="button-dangerous" type="submit">Remove</button>
             </form>
+            {% endif %}
           </div>
           {% empty %}
           <p class="list-row-meta">No tunnels associated with this machine.</p>
           {% endfor %}
         </div>
+        {% if can.networks.update %}
         <div data-fragment="account_tunnels" aria-live="polite">
           <div class="skeleton-block"><span class="skeleton skeleton-line"></span></div>
         </div>
+        {% endif %}
       </section>
       {% include "partials/automations_panel.html" %}
     </main>

@@ -33,6 +33,7 @@ from .deployment_observability import deployment_resource_snapshot
 from .ops import OperationError
 from .views import _dashboard_deployments
 from . import k3
+from .testing import full_user
 
 
 class DeploymentStatusTests(TestCase):
@@ -110,7 +111,7 @@ class DeploymentStatusTests(TestCase):
 class DeploymentHealthCheckViewTests(TestCase):
     def setUp(self):
         self.client.force_login(
-            User.objects.create_user(username="health-admin", password="test-password")
+            full_user(username="health-admin", password="test-password")
         )
 
     def test_saves_and_clears_a_deployment_health_check(self):
@@ -291,7 +292,7 @@ class DeploymentPublicRouteTests(TestCase):
 
     def setUp(self):
         self.client.force_login(
-            User.objects.create_user(username="route-admin", password="test-password")
+            full_user(username="route-admin", password="test-password")
         )
         self.machine = Machine.objects.create(
             name="k3s",
@@ -738,7 +739,7 @@ class DeleteDeploymentTests(TestCase):
             ),
         )
 
-        self.client.force_login(User.objects.create_user(username="deleter"))
+        self.client.force_login(full_user(username="deleter"))
         self.assertEqual(self.client.get(
             reverse(
                 "delete_deployment",
@@ -762,7 +763,7 @@ class DeleteDeploymentTests(TestCase):
 class UpdateDeploymentTests(TestCase):
     def setUp(self):
         self.client.force_login(
-            User.objects.create_user(username="deployment-editor", password="test-password")
+            full_user(username="deployment-editor", password="test-password")
         )
         self.url = reverse(
             "update_deployment",
@@ -982,7 +983,7 @@ class DeploymentObservabilityTests(TestCase):
 
 class AsyncConsolePageTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(
+        self.user = full_user(
             username="async-console-user",
             password="test-password",
         )
@@ -1183,7 +1184,7 @@ class AsyncConsolePageTests(TestCase):
 
 class KubernetesSettingsTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(
+        self.user = full_user(
             username="cluster-admin",
             password="test-password",
             is_staff=True,
@@ -1250,7 +1251,7 @@ class KubernetesSettingsTests(TestCase):
 
 class CloudflareSettingsTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(
+        self.user = full_user(
             username="cloudflare-admin",
             password="test-password",
             is_staff=True,
@@ -1303,7 +1304,7 @@ class CloudflareSettingsTests(TestCase):
 
 class EmailSettingsTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(
+        self.user = full_user(
             username="email-admin",
             password="test-password",
         )
@@ -1387,7 +1388,7 @@ class EmailSettingsTests(TestCase):
 
 class LinkedAPIsPageTests(TestCase):
     def test_settings_sidebar_renders_only_the_selected_section(self):
-        user = User.objects.create_user(
+        user = full_user(
             username="integrations-admin",
             password="test-password",
             is_staff=True,
@@ -1415,7 +1416,7 @@ class LinkedAPIsPageTests(TestCase):
 class DownloadISOPresetTests(TestCase):
     def setUp(self):
         self.client.force_login(
-            User.objects.create_user(username="vm-user", password="test-password")
+            full_user(username="vm-user", password="test-password")
         )
         Machine.objects.create(
             name="test-machine",
@@ -1445,7 +1446,7 @@ class DownloadISOPresetTests(TestCase):
 
 class APIKeyTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(
+        self.user = full_user(
             username="api-key-user",
             password="test-password",
         )
@@ -1489,7 +1490,7 @@ class APIKeyTests(TestCase):
             reverse("create_api_key"),
             {
                 "name": "Image build workflow",
-                "permissions": ["restart_deployment"],
+                "permissions": ["deployments:update"],
             },
         )
 
@@ -1497,7 +1498,7 @@ class APIKeyTests(TestCase):
         api_key = APIKey.objects.get(user=self.user)
         self.assertContains(response, "mdk_")
         self.assertEqual(api_key.name, "Image build workflow")
-        self.assertEqual(api_key.permissions, ["restart_deployment"])
+        self.assertEqual(api_key.permissions, ["deployments:update"])
         self.assertNotIn("mdk_", api_key.key_hash)
         self.assertEqual(len(api_key.key_hash), 64)
 
@@ -1516,9 +1517,9 @@ class APIKeyTests(TestCase):
             name="Workflow",
             key_prefix="mdk_testkey",
             key_hash=hashlib.sha256(b"secret").hexdigest(),
-            permissions=["restart_deployment"],
+            permissions=["deployments:update"],
         )
-        other_user = User.objects.create_user(username="other-api-user")
+        other_user = full_user(username="other-api-user")
 
         self.client.force_login(other_user)
         response = self.client.post(reverse("revoke_api_key", args=[api_key.id]))
@@ -1569,7 +1570,7 @@ class APIKeyTests(TestCase):
             name="Image workflow",
             key_prefix=raw_key[:12],
             key_hash=hashlib.sha256(raw_key.encode()).hexdigest(),
-            permissions=["restart_deployment"],
+            permissions=["deployments:update"],
         )
         url = reverse(
             "api_restart_deployment",
@@ -1597,7 +1598,7 @@ class APIKeyTests(TestCase):
 from django.http import HttpResponse  # noqa: E402
 from django.urls import get_resolver, URLPattern, URLResolver  # noqa: E402
 
-from .api_key_permissions import VALID_PERMISSIONS  # noqa: E402
+from .permissions import VALID_PERMISSIONS  # noqa: E402
 from .audit_events import EVENTS  # noqa: E402
 from .models import AuditLog  # noqa: E402
 
@@ -1616,7 +1617,7 @@ def _make_key(user, permissions, raw_key=None):
 
 class APITestCase(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="api-user", password="pw")
+        self.user = full_user(username="api-user", password="pw")
         self.admin = User.objects.create_superuser(username="api-admin", password="pw")
 
     def call(self, method, url, key=None, data=None, **extra):
@@ -1753,12 +1754,12 @@ class APIAuthTests(APITestCase):
         key = _make_key(self.user, ["machines:read"])
         response = self.call("POST", reverse("api_machines"), key, {"name": "a", "hostport": "h:1", "secret_key": "s"})
         self.assertEqual(response.status_code, 403)
-        self.assertIn("machines:write", response.json()["error"])
+        self.assertIn("machines:create", response.json()["error"])
         self.assertFalse(Machine.objects.exists())
         self.assertEqual(self.last_event().outcome, "denied")
 
     def test_unsupported_methods_and_bad_json(self):
-        key = _make_key(self.user, ["machines:write", "machines:read"])
+        key = _make_key(self.user, ["machines:create", "machines:delete", "machines:read"])
         response = self.call("PUT", reverse("api_machines"), key, {})
         self.assertEqual(response.status_code, 405)
         self.assertIn("POST", response["Allow"])
@@ -1769,7 +1770,7 @@ class APIAuthTests(APITestCase):
         self.assertEqual(response.status_code, 400)
 
     def test_unknown_body_fields_are_rejected(self):
-        key = _make_key(self.user, ["machines:write"])
+        key = _make_key(self.user, ["machines:create", "machines:delete"])
         response = self.call("POST", reverse("api_machines"), key, {"name": "a", "hostport": "h:1", "secret_key": "s", "typo": 1})
         self.assertEqual(response.status_code, 400)
         self.assertIn("typo", response.json()["error"])
@@ -1784,7 +1785,7 @@ class APIAuthTests(APITestCase):
 
 class APIEndpointTests(APITestCase):
     def test_machine_lifecycle_is_audited_and_never_returns_secrets(self):
-        key = _make_key(self.user, ["machines:read", "machines:write"])
+        key = _make_key(self.user, ["machines:read", "machines:create", "machines:delete"])
         response = self.call("POST", reverse("api_machines"), key, {
             "name": "box", "hostport": "10.0.0.2:8000", "secret_key": "daemon-secret",
         })
@@ -1795,7 +1796,7 @@ class APIEndpointTests(APITestCase):
             (created.action, created.source, created.user, created.target_id),
             ("machine.created", "api", self.user, "box"),
         )
-        self.assertEqual(created.api_key.permissions, ["machines:read", "machines:write"])
+        self.assertEqual(created.api_key.permissions, ["machines:read", "machines:create", "machines:delete"])
         self.assertNotIn("daemon-secret", str(created.metadata))
 
         response = self.call("POST", reverse("api_machines"), key, {
@@ -1806,9 +1807,10 @@ class APIEndpointTests(APITestCase):
         listing = self.call("GET", reverse("api_machines"), key).json()
         self.assertEqual(listing, {"machines": [{"name": "box", "hostport": "10.0.0.2:8000", "tunnels": []}]})
 
-        response = self.call("POST", reverse("api_machine_tunnels", kwargs={"machine_name": "box"}), key, {"tunnel_id": "t1", "name": "main"})
+        tunnels_key = _make_key(self.user, ["networks:update"])
+        response = self.call("POST", reverse("api_machine_tunnels", kwargs={"machine_name": "box"}), tunnels_key, {"tunnel_id": "t1", "name": "main"})
         self.assertEqual(response.json()["tunnels"], [{"id": "t1", "name": "main"}])
-        response = self.call("DELETE", reverse("api_machine_tunnel", kwargs={"machine_name": "box", "tunnel_id": "t1"}), key)
+        response = self.call("DELETE", reverse("api_machine_tunnel", kwargs={"machine_name": "box", "tunnel_id": "t1"}), tunnels_key)
         self.assertEqual(response.status_code, 204)
 
         response = self.call("DELETE", reverse("api_machine", kwargs={"machine_name": "box"}), key)
@@ -1820,7 +1822,7 @@ class APIEndpointTests(APITestCase):
     @patch("console.k3_views.k3.kube_core_api.create_namespaced_service")
     @patch("console.k3_views.k3.kube_app_api.create_namespaced_deployment")
     def test_create_deployment(self, create_deployment, create_service, configure):
-        key = _make_key(self.user, ["deployments:write"])
+        key = _make_key(self.user, ["deployments:create", "deployments:update", "deployments:delete"])
         response = self.call("POST", reverse("api_deployments"), key, {
             "name": "web",
             "image": "nginx:1.27",
@@ -1847,7 +1849,7 @@ class APIEndpointTests(APITestCase):
         self.assertNotIn("hunter2", str(entry.metadata))
 
     def test_create_deployment_validates_input(self):
-        key = _make_key(self.user, ["deployments:write"])
+        key = _make_key(self.user, ["deployments:create", "deployments:update", "deployments:delete"])
         for payload in (
             {"name": "Bad Name", "image": "nginx"},
             {"name": "web", "image": "nginx", "replicas": 0},
@@ -1877,7 +1879,7 @@ class APIEndpointTests(APITestCase):
                 ),
             ),
         )
-        key = _make_key(self.user, ["deployments:write"])
+        key = _make_key(self.user, ["deployments:create", "deployments:update", "deployments:delete"])
         url = reverse("api_deployment", kwargs={"namespace": "prod", "deployment_name": "web-deployment"})
         response = self.call("PATCH", url, key, {"image": "nginx:1.27", "health_check_url": "https://web.example/health"})
         self.assertEqual(response.status_code, 200, response.content)
@@ -1893,7 +1895,7 @@ class APIEndpointTests(APITestCase):
     @patch("console.k3_views.k3.kube_app_api.patch_namespaced_deployment_scale")
     def test_start_and_stop_deployment(self, scale, configure):
         Deployment.objects.create(namespace="prod", name="web", replicas_desired=3)
-        key = _make_key(self.user, ["deployments:write"])
+        key = _make_key(self.user, ["deployments:create", "deployments:update", "deployments:delete"])
         kwargs = {"namespace": "prod", "deployment_name": "web"}
         self.assertEqual(self.call("POST", reverse("api_deployment_stop", kwargs=kwargs), key).status_code, 202)
         self.assertEqual(scale.call_args.kwargs["body"].spec.replicas, 0)
@@ -1901,17 +1903,17 @@ class APIEndpointTests(APITestCase):
         self.assertEqual(response.json()["replicas"], 3)
         self.assertEqual(self.last_event().description, "Started deployment web in prod")
 
-    def test_restart_only_key_cannot_do_anything_else(self):
-        key = _make_key(self.user, ["restart_deployment"])
+    def test_a_key_can_only_do_what_it_was_given(self):
+        key = _make_key(self.user, ["deployments:update"])
         kwargs = {"namespace": "prod", "deployment_name": "web"}
-        self.assertEqual(self.call("POST", reverse("api_deployment_stop", kwargs=kwargs), key).status_code, 403)
+        self.assertEqual(self.call("DELETE", reverse("api_deployment", kwargs=kwargs), key).status_code, 403)
         self.assertEqual(self.call("GET", reverse("api_deployments"), key).status_code, 403)
 
     @patch("console.automation_views.automation_engine_url", "http://engine")
     @patch("console.automation_views.requests.request")
     def test_create_automation_sends_engine_format(self, request):
         request.return_value = SimpleNamespace(status_code=201, text="", json=lambda: {})
-        key = _make_key(self.user, ["automations:write"])
+        key = _make_key(self.user, ["automations:create", "automations:update", "automations:delete"])
         # the version 1 body is still accepted, and converted
         response = self.call("POST", reverse("api_automations"), key, {
             "trigger": {"type": "time", "time": "2027-01-01T00:00:00+00:00"},
@@ -1933,7 +1935,7 @@ class APIEndpointTests(APITestCase):
 
     def test_settings_never_return_secrets(self):
         key = Fernet.generate_key().decode("ascii")
-        api_key = _make_key(self.user, ["settings:read", "settings:write"])
+        api_key = _make_key(self.user, ["credentials:write"])
         with patch.dict(os.environ, {"CONSOLE_CREDENTIALS_ENCRYPTION_KEY": key}):
             response = self.call("PUT", reverse("api_settings_cloudflare"), api_key, {
                 "account_id": "acct", "api_token": "cf-secret-token",
@@ -1946,9 +1948,9 @@ class APIEndpointTests(APITestCase):
         self.assertEqual(self.last_event().action, "settings.viewed")
 
     def test_api_keys_cannot_escalate(self):
-        key = _make_key(self.user, ["api_keys:write", "machines:read"])
+        key = _make_key(self.user, ["api_keys:create", "api_keys:delete", "machines:read"])
         url = reverse("api_api_keys")
-        response = self.call("POST", url, key, {"name": "ci", "permissions": ["machines:write"]})
+        response = self.call("POST", url, key, {"name": "ci", "permissions": ["machines:create"]})
         self.assertEqual(response.status_code, 403)
         response = self.call("POST", url, key, {"name": "ci", "permissions": ["machines:read"]})
         self.assertEqual(response.status_code, 201)
@@ -1960,24 +1962,19 @@ class APIEndpointTests(APITestCase):
         self.assertIsNotNone(APIKey.objects.get(id=new_id).revoked_at)
 
     def test_users_cannot_see_or_revoke_other_users_keys(self):
-        other = User.objects.create_user(username="other")
+        other = full_user(username="other")
         _make_key(other, ["machines:read"])
         other_id = APIKey.objects.get(user=other).id
-        key = _make_key(self.user, ["api_keys:read", "api_keys:write"])
+        key = _make_key(self.user, ["api_keys:read", "api_keys:create", "api_keys:delete"])
         self.assertEqual(len(self.call("GET", reverse("api_api_keys"), key).json()["api_keys"]), 1)
         self.assertEqual(self.call("DELETE", reverse("api_api_key", kwargs={"key_id": other_id}), key).status_code, 404)
 
-    def test_non_superusers_cannot_grant_audit_log_access(self):
-        self.client.force_login(self.user)
-        response = self.client.post(reverse("create_api_key"), {"name": "x", "permissions": ["audit_log:read"]})
-        self.assertEqual(response.status_code, 403)
-        self.assertFalse(APIKey.objects.exists())
-        self.assertNotContains(self.client.get(reverse("api_keys")), 'value="audit_log:read"', status_code=200)
-
 
 class AuditLogAPITests(APITestCase):
-    def test_only_superusers_can_read_the_audit_log(self):
-        user_key = _make_key(self.user, ["audit_log:read"])  # e.g. granted before a demotion
+    def test_reading_the_audit_log_needs_its_permission(self):
+        self.user.access.permissions.remove("audit_log:read")
+        self.user.access.save()
+        user_key = _make_key(self.user, ["audit_log:read"])  # more than its owner has
         response = self.call("GET", reverse("api_audit_log"), user_key)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.last_event().outcome, "denied")
@@ -2092,11 +2089,10 @@ class MCPServerTests(MCPTestCase):
         self.assertIn("whoami", read_only)
 
         self.assertEqual(
-            self.tool_names(_make_key(self.user, ["restart_deployment"])),
-            {"whoami", "restart_deployment"},
+            self.tool_names(_make_key(self.user, ["deployments:update"])),
+            {"whoami", "restart_deployment", "start_deployment", "stop_deployment", "update_deployment"},
         )
-        self.assertNotIn("list_audit_log", self.tool_names(_make_key(self.user, ["audit_log:read"])))
-        self.assertIn("list_audit_log", self.tool_names(_make_key(self.admin, ["audit_log:read"])))
+        self.assertIn("list_audit_log", self.tool_names(_make_key(self.user, ["audit_log:read"])))
 
     def test_tool_definitions_are_valid(self):
         tools = self.rpc("tools/list", key=_make_key(self.admin, sorted(VALID_PERMISSIONS))).json()["result"]["tools"]
@@ -2140,9 +2136,9 @@ class MCPServerTests(MCPTestCase):
         entry = self.last_event()
         self.assertEqual((entry.action, entry.outcome, entry.source), ("deployment.deleted", "denied", "mcp"))
 
-    def test_audit_log_tool_needs_a_superuser(self):
+    def test_audit_log_tool(self):
         result = self.rpc("tools/call", {"name": "list_audit_log", "arguments": {}},
-                          key=_make_key(self.user, ["audit_log:read"])).json()["result"]
+                          key=_make_key(self.user, ["machines:read"])).json()["result"]
         self.assertTrue(result["isError"])
 
         result = self.rpc("tools/call", {"name": "list_audit_log", "arguments": {"limit": 5, "source": "mcp"}},
@@ -2152,7 +2148,7 @@ class MCPServerTests(MCPTestCase):
         self.assertEqual(self.last_event().action, "audit_log.viewed")
 
     def test_body_arguments_and_text_results(self):
-        key = _make_key(self.user, ["machines:read", "machines:write", "deployments:read"])
+        key = _make_key(self.user, ["machines:read", "machines:create", "machines:delete", "deployments:read"])
         result = self.rpc("tools/call", {"name": "add_machine", "arguments": {
             "name": "box", "hostport": "10.0.0.2:8000", "secret_key": "daemon-secret",
         }}, key=key).json()["result"]
@@ -2279,11 +2275,13 @@ class OAuthTests(OAuthTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["Location"].startswith("/login/?next="))
 
+        self.user.access.permissions.remove("audit_log:read")
+        self.user.access.save()
         self.client.force_login(self.user)
         page = self.client.get("/oauth/authorize", self.authorize_params(client_id))
         self.assertContains(page, "Connect Test App?")
         self.assertContains(page, "app.example")
-        self.assertNotContains(page, 'value="audit_log:read"')  # not a superuser
+        self.assertNotContains(page, 'value="audit_log:read"')  # they can't read it themselves
         self.assertEqual(self.last_event().action, "oauth.consent_viewed")
 
         query = self.approve(client_id, ["deployments:read", "audit_log:read"])
@@ -2589,7 +2587,7 @@ class ProxySessionClaimTokenTests(APITestCase):
         self.assertNotEqual(first, second)
 
     def test_api_returns_the_token_once_and_never_lists_it(self):
-        key = _make_key(self.user, ["shell"])
+        key = _make_key(self.user, ["machines:update"])
         url = reverse("api_machine_shell_sessions", kwargs={"machine_name": "box"})
         created = self.call("POST", url, key, {}).json()
         token = created["claim_token"]
@@ -2664,9 +2662,9 @@ class AutomationActionPermissionTests(MCPTestCase):
     def test_create_needs_the_action_permissions(self, request):
         _engine_reply(request, 201)
         url = reverse("api_automations")
-        write_only = _make_key(self.user, ["automations:write"])
-        for action, needed in ((self.SET_ENV, "deployments:write"), (self.VM_POWER, "vms:write"),
-                               (self.RESTART, "deployments:write or restart_deployment")):
+        write_only = _make_key(self.user, ["automations:create", "automations:update", "automations:delete"])
+        for action, needed in ((self.SET_ENV, "deployments:update"), (self.VM_POWER, "vms:update"),
+                               (self.RESTART, "deployments:update")):
             response = self.call("POST", url, write_only, self.body(SLACK, action))
             self.assertEqual(response.status_code, 403, response.content)
             self.assertIn(f"{needed} (for {action['type']})", response.json()["error"])
@@ -2676,28 +2674,28 @@ class AutomationActionPermissionTests(MCPTestCase):
         self.assertEqual(self.call("POST", url, write_only, self.body(SLACK)).status_code, 201)
 
         both = self.call("POST", url, write_only, self.body(self.SET_ENV, self.VM_POWER))
-        self.assertIn("deployments:write (for deployment.set_env); vms:write (for vm.power)", both.json()["error"])
+        self.assertIn("deployments:update (for deployment.set_env); vms:update (for vm.power)", both.json()["error"])
 
-        allowed = _make_key(self.user, ["automations:write", "deployments:write", "vms:write"])
+        allowed = _make_key(self.user, ["automations:create", "deployments:update", "vms:update"])
         self.assertEqual(self.call("POST", url, allowed, self.body(self.SET_ENV, self.VM_POWER)).status_code, 201)
-        restart_only = _make_key(self.user, ["automations:write", "restart_deployment"])
-        self.assertEqual(self.call("POST", url, restart_only, self.body(self.RESTART)).status_code, 201)
-        self.assertEqual(self.call("POST", url, restart_only, self.body(self.SET_ENV)).status_code, 403)
+        deployments_only = _make_key(self.user, ["automations:create", "deployments:update"])
+        self.assertEqual(self.call("POST", url, deployments_only, self.body(self.RESTART)).status_code, 201)
+        self.assertEqual(self.call("POST", url, deployments_only, self.body(self.VM_POWER)).status_code, 403)
 
     def test_update_needs_the_action_permissions(self, request):
         _engine_reply(request, 200)
         _stored_automation("a1", [SLACK])
         url = reverse("api_automation", kwargs={"automation_id": "a1"})
-        response = self.call("PUT", url, _make_key(self.user, ["automations:write"]), self.body(self.SET_ENV))
+        response = self.call("PUT", url, _make_key(self.user, ["automations:create", "automations:update", "automations:delete"]), self.body(self.SET_ENV))
         self.assertEqual(response.status_code, 403)
         request.assert_not_called()
-        allowed = _make_key(self.user, ["automations:write", "deployments:write"])
+        allowed = _make_key(self.user, ["automations:create", "automations:update", "automations:delete", "deployments:create", "deployments:update", "deployments:delete"])
         self.assertEqual(self.call("PUT", url, allowed, self.body(self.SET_ENV)).status_code, 200)
 
     def test_run_and_enable_need_the_action_permissions(self, request):
         _engine_reply(request, 202)
         _stored_automation("a1", [self.VM_POWER])
-        write_only = _make_key(self.user, ["automations:write"])
+        write_only = _make_key(self.user, ["automations:create", "automations:update", "automations:delete"])
         run = reverse("api_automation_run", kwargs={"automation_id": "a1"})
         self.assertEqual(self.call("POST", run, write_only, {}).status_code, 403)
         self.assertEqual(self.call("POST", run, write_only, {"dry_run": True}).status_code, 403)
@@ -2708,7 +2706,7 @@ class AutomationActionPermissionTests(MCPTestCase):
         _engine_reply(request, 200)
         disable = reverse("api_automation_disable", kwargs={"automation_id": "a1"})
         self.assertEqual(self.call("POST", disable, write_only).status_code, 200)
-        allowed = _make_key(self.user, ["automations:write", "vms:write"])
+        allowed = _make_key(self.user, ["automations:create", "automations:update", "automations:delete", "vms:create", "vms:update", "vms:delete"])
         _engine_reply(request, 202)
         self.assertEqual(self.call("POST", run, allowed, {}).status_code, 202)
         _engine_reply(request, 200)
@@ -2718,7 +2716,7 @@ class AutomationActionPermissionTests(MCPTestCase):
         _engine_reply(request, 201)
         _stored_automation("stopper", [{"type": "deployment.stop", "namespace": "prod", "deployment": "web"}])
         toggle = {"type": "automation.toggle", "automation_id": "stopper", "operation": "enable"}
-        write_only = _make_key(self.user, ["automations:write"])
+        write_only = _make_key(self.user, ["automations:create", "automations:update", "automations:delete"])
         response = self.call("POST", reverse("api_automations"), write_only, self.body(toggle))
         self.assertEqual(response.status_code, 403)
         self.assertIn("deployment.stop in automation stopper", response.json()["error"])
@@ -2728,7 +2726,7 @@ class AutomationActionPermissionTests(MCPTestCase):
     def test_mcp_tools_are_checked_too(self, request):
         _engine_reply(request, 201)
         _stored_automation("a1", [self.SET_ENV])
-        key = _make_key(self.user, ["automations:write"])
+        key = _make_key(self.user, ["automations:create", "automations:update", "automations:delete"])
         for name, arguments in (
             ("create_automation", self.body(self.SET_ENV)),
             ("update_automation", {"automation_id": "a1", **self.body(self.SET_ENV)}),
@@ -2737,7 +2735,7 @@ class AutomationActionPermissionTests(MCPTestCase):
         ):
             result = self.rpc("tools/call", {"name": name, "arguments": arguments}, key=key).json()["result"]
             self.assertTrue(result["isError"], name)
-            self.assertIn("deployments:write", result["content"][0]["text"])
+            self.assertIn("deployments:update", result["content"][0]["text"])
         request.assert_not_called()
 
     def test_signed_in_people_are_not_limited_by_key_permissions(self, request):
@@ -2753,7 +2751,7 @@ class AutomationWebhookTokenTests(MCPTestCase):
 
     def test_token_is_returned_once_and_never_read_back(self, request):
         _engine_reply(request, 201)
-        key = _make_key(self.user, ["automations:read", "automations:write"])
+        key = _make_key(self.user, ["automations:read", "automations:create", "automations:update", "automations:delete"])
         created = self.call("POST", reverse("api_automations"), key, {
             "name": "hook", "trigger": {"type": "webhook"}, "actions": [SLACK],
         })

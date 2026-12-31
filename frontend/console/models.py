@@ -133,6 +133,19 @@ class OAuthClient(models.Model):
         return f"{self.name} ({self.client_id})"
 
 
+class UserAccess(models.Model):
+    """What someone who isn't a superuser may do (see permissions.py). Without one: nothing."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="access")
+    permissions = models.JSONField(default=list)
+
+    class Meta:
+        verbose_name_plural = "user access"
+
+    def __str__(self):
+        return f"Access of {self.user}"
+
+
 class APIKey(models.Model):
     """A user-owned API credential. The raw key is only shown at creation."""
 
@@ -154,13 +167,17 @@ class APIKey(models.Model):
     oauth_client = models.ForeignKey(
         OAuthClient, on_delete=models.CASCADE, null=True, blank=True, related_name="grants",
     )
+    # The key (or app) that created this one, which can never do more than it.
+    created_by = models.ForeignKey(
+        "self", on_delete=models.CASCADE, null=True, blank=True, related_name="created_keys",
+    )
 
     @property
     def is_oauth_connection(self):
         return self.oauth_client_id is not None
 
     def __str__(self):
-        return f"{self.name} ({self.key_prefix}…)"
+        return f"{self.name} ({'app' if self.is_oauth_connection else f'{self.key_prefix}…'})"
 
 
 class OAuthConnection(APIKey):
@@ -397,13 +414,15 @@ class AuditLog(models.Model):
     )
 
     timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
-    user = models.ForeignKey(User, on_delete=models.PROTECT, null=True, blank=True)
+    # Entries outlive the user and the key, so they also keep what those were called.
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
     # Username at the time of the event (also set for failed sign-ins).
     actor = models.CharField(max_length=150, blank=True)
     api_key = models.ForeignKey(
         "APIKey", on_delete=models.SET_NULL, null=True, blank=True,
         related_name="audit_events",
     )
+    api_key_name = models.CharField(max_length=150, blank=True)
     source = models.CharField(max_length=8, choices=SOURCE_CHOICES, default=SOURCE_UI)
     action = models.CharField(max_length=64, db_index=True)
     description = models.CharField(max_length=512)
@@ -420,6 +439,8 @@ class AuditLog(models.Model):
 
     def __str__(self):
         who = self.actor or "anonymous"
+        if self.api_key_name:
+            who = f"API key {self.api_key_name} of {who}"
         when = f"{timezone.localtime(self.timestamp):%Y-%m-%d %H:%M:%S %Z}" if self.timestamp else "unsaved"
         return f"[{when}] {who}: {self.description} ({self.outcome})"
 

@@ -1,0 +1,74 @@
+<section class="panel settings-section" id="api-keys">
+  <div class="settings-section-heading">
+    <div>
+      <h2>API keys</h2>
+      <p>A key can never do more than you, or than the key that created it.</p>
+    </div>
+  </div>
+  {% if error %}<div class="error-flash" role="alert">{{ error }}</div>{% endif %}
+  {% if notice == "saved" %}<div class="notice-success" role="status">Saved.</div>{% elif notice == "revoked" %}<div class="notice-success" role="status">Revoked, with the API keys it created.</div>{% endif %}
+  {% if created_key %}
+  <div class="notice-success settings-new-key" aria-live="polite">
+    <strong>Copy your new API key now</strong>
+    <p>This key is shown only once. Store it somewhere safe.</p>
+    <code>{{ created_key }}</code>
+    <p>Key: {{ created_key_name }}</p>
+  </div>
+  {% endif %}
+  <div class="{% if can.api_keys.create and can.api_keys.read %}settings-api-key-grid{% endif %}">
+    {% if can.api_keys.read %}
+    <div class="settings-key-list">
+      <h3>Your API keys</h3>
+      {% for key in api_keys %}
+      <article class="settings-key-item">
+        <div class="settings-key-item-heading">
+          <div>
+            <h4>{{ key.name }}</h4>
+            <code>{{ key.key_prefix }}…</code>
+          </div>
+          {% if key.revoked_at %}<span class="status-pill status-stopped"><i></i>Revoked</span>
+          {% else %}<span class="status-pill status-running"><i></i>Active</span>{% endif %}
+        </div>
+        <p>Created {{ key.created_at }}{% if key.created_by %} by {{ key.created_by.name }}{% endif %} · Last used: {{ key.last_used_at|default:"Never" }}</p>
+        {% include "partials/permission_summary.html" with summary=key.summary %}
+        {% if not key.revoked_at %}
+        <div class="settings-item-actions">
+          {% if can.api_keys.update %}
+          <details{% if open_key == key.id %} open{% endif %}>
+            <summary>Edit</summary>
+            <form method="post" action="{% url 'update_api_key' key.id %}">
+              {% csrf_token %}
+              <label class="form-group">Name<input name="name" type="text" maxlength="100" required value="{{ key.name }}" /></label>
+              {% include "partials/permission_grid.html" with grid=key.grid %}
+              <button type="submit">Save</button>
+            </form>
+          </details>
+          {% endif %}
+          {% if can.api_keys.delete %}
+          <form method="post" action="{% url 'revoke_api_key' key.id %}">
+            {% csrf_token %}<button class="button-dangerous" type="submit">Revoke</button>
+          </form>
+          {% endif %}
+        </div>
+        {% endif %}
+      </article>
+      {% empty %}
+      <p class="settings-empty-keys">No API keys yet.</p>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if can.api_keys.create %}
+    <form class="form-card settings-key-create" method="post" action="{% url 'create_api_key' %}">
+      {% csrf_token %}
+      <h3>Create an API key</h3>
+      <label class="form-group" for="api-key-name">Name
+        <input id="api-key-name" name="name" type="text" maxlength="100" required
+          placeholder="Image build workflow" value="{{ new_key_name|default:'' }}" />
+      </label>
+      {% include "partials/permission_grid.html" with grid=new_key_grid %}
+      <div class="form-actions"><button type="submit">Create API key</button></div>
+    </form>
+    {% endif %}
+  </div>
+</section>

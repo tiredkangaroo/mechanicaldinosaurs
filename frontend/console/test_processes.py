@@ -3,7 +3,9 @@ from unittest.mock import patch
 from django.urls import reverse
 
 from .models import AuditLog, Machine
+from .permissions import PERMISSIONS
 from .test_vm_display_and_files import FakeResponse
+from .testing import user_with
 from .tests import APITestCase
 
 BOX = {"machine_name": "box"}
@@ -17,9 +19,9 @@ class ProcessesTests(APITestCase):
         Machine.objects.create(name="box", hostport="10.0.0.2:6337", secret_key="daemon-secret")
         self.url = reverse("processes_data", kwargs=BOX)
 
-    def test_only_superusers_can_see_them(self, daemon):
+    def test_they_take_permission_to_update_machines(self, daemon):
         self.assertIn(self.call("GET", self.url).status_code, (302, 401))
-        self.client.force_login(self.user)
+        self.client.force_login(user_with([p for p in PERMISSIONS if p != "machines:update"]))
         self.assertEqual(self.call("GET", self.url).status_code, 403)
         page = self.client.get(reverse("machine_detail", kwargs=BOX))
         self.assertNotContains(page, 'id="processes"')

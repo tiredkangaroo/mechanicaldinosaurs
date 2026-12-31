@@ -12,6 +12,8 @@ from django.utils import timezone
 from .automation_state import network_workloads
 from .models import AuditLog, Machine, NetworkLogCollector, NetworkLogEntry
 from .tunnels_views import _highlight_not_found, _is_highlighted, tunnel_routes
+from .permissions import PERMISSIONS
+from .testing import user_with
 
 
 def entry(at, **fields):
@@ -41,9 +43,9 @@ class NetworkLogTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return [e["host"] for e in response.json()["entries"]]
 
-    def test_only_superusers_can_see_it(self):
+    def test_it_needs_its_own_permission(self):
         entry(self.now)
-        self.client.force_login(User.objects.create_user(username="viewer", password="test-password", is_staff=True))
+        self.client.force_login(user_with([p for p in PERMISSIONS if p != "network_logs:read"], "viewer", is_staff=True))
         for name in ("network_log", "network_log_data"):
             response = self.client.get(reverse(name))
             self.assertEqual(response.status_code, 403)
