@@ -1,8 +1,9 @@
 """What a container image says about itself, read from its registry without pulling it.
 
 Used to fill in the new deployment form (ports, start command, health check) and to tell
-whether the cluster's nodes can run the image at all. Only images that anyone can pull
-can be read; for others the answer is that nothing is known, never that something is wrong.
+whether the cluster's nodes can run the image at all. Private images are read with the login
+saved for them in the settings; for images that can't be read the answer is that nothing is
+known, never that something is wrong.
 """
 
 import hashlib
@@ -10,12 +11,15 @@ import json
 import logging
 import re
 import shlex
+from base64 import b64encode
 from urllib.parse import urljoin, urlencode, urlsplit
 
 import requests
 from django.core.cache import cache
 
 from . import k3
+from .credential_crypto import CredentialEncryptionError
+from .registry_credentials import login_for, password_of, registry_name
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +48,14 @@ ALSO_RUNS = {"arm64": {"arm"}, "amd64": {"386"}}
 
 
 class ImageUnavailable(Exception):
-    """The registry didn't say anything about the image; the message says why."""
+    """The registry didn't say anything about the image; the message says why.
+
+    ``denied`` is true if a login, or another one, could help.
+    """
+
+    def __init__(self, message, denied=False):
+        super().__init__(message)
+        self.denied = denied
 
 
 def parse_reference(image):
@@ -73,22 +84,36 @@ def parse_reference(image):
 
 
 class _Registry:
-    def __init__(self, host, repository):
-        self.base = f"https://{host}/v2/{repository}/"
+    """``login`` is a (username, password), and ``repository`` is empty to only sign in."""
+
+    def __init__(self, host, repository="", login=None):
+        self.host = host
+        self.base = f"https://{host}/v2/{repository}/" if repository else f"https://{host}/v2/"
         self.repository = repository
+        self.basic = f"Basic {b64encode(':'.join(login).encode()).decode('ascii')}" if login else None
         self.session = requests.Session()
         self.session.trust_env = False  # never send credentials from a .netrc
         self.token = None
+        self.send_basic = False  # to the registry itself, if it has no tokens
 
-    def _get(self, url, headers):
-        """GET over HTTPS only, wherever the registry redirects to."""
+    def _denied(self):
+        if self.basic:
+            registry = registry_name(self.host)
+            return ImageUnavailable(
+                f"The login for {registry} was refused, can't read this image, or the image doesn't exist."
+                if self.repository else f"{registry} refused this login.", denied=True)
+        return ImageUnavailable("The image is private or doesn't exist.", denied=True)
+
+    def _get(self, url, headers, authorization=None):
+        """GET over HTTPS only, wherever the registry redirects to. Only the host that was
+        asked first gets the ``authorization``."""
         origin = urlsplit(url).netloc
         for _ in range(MAX_REDIRECTS):
             if urlsplit(url).scheme != "https":
                 raise ImageUnavailable("The registry doesn't use HTTPS.")
             sent = dict(headers)
-            if self.token and urlsplit(url).netloc == origin:
-                sent["Authorization"] = f"Bearer {self.token}"
+            if authorization and urlsplit(url).netloc == origin:
+                sent["Authorization"] = authorization
             response = self.session.get(
                 url, headers=sent, timeout=TIMEOUT, allow_redirects=False, stream=True,
             )
@@ -112,42 +137,60 @@ class _Registry:
         return body, data
 
     def _authorize(self, response):
-        """Get the token that registries give to anyone, for reading public images."""
+        """Get a token: with the login, or the one that anyone gets for public images."""
         challenge = response.headers.get("WWW-Authenticate", "")
         response.close()
+        if self.basic and challenge.lower().startswith("basic"):
+            self.send_basic = True
+            return
         if not challenge.lower().startswith("bearer "):
-            raise ImageUnavailable("The image is private or doesn't exist.")
+            raise self._denied()
         fields = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
         if not fields.get("realm"):
             raise ImageUnavailable("The registry's answer couldn't be read.")
-        query = {"scope": f"repository:{self.repository}:pull"}
+        query = {"scope": f"repository:{self.repository}:pull"} if self.repository else {}
         if fields.get("service"):
             query["service"] = fields["service"]
-        answer = self._get(f"{fields['realm']}?{urlencode(query)}", {})
+        answer = self._get(f"{fields['realm']}?{urlencode(query)}", {}, self.basic)
+        if answer.status_code in (400, 401, 403, 404):
+            answer.close()
+            raise self._denied()
         if answer.status_code != 200:
             answer.close()
-            raise ImageUnavailable("The image is private or doesn't exist.")
+            raise ImageUnavailable(f"The registry answered with HTTP {answer.status_code}.")
         _, data = self._read(answer)
         self.token = data.get("token") or data.get("access_token")
         if not self.token:
-            raise ImageUnavailable("The image is private or doesn't exist.")
+            raise self._denied()
 
-    def fetch(self, path, accept=()):
+    def _request(self, path="", accept=()):
+        def get():
+            authorization = f"Bearer {self.token}" if self.token else self.basic if self.send_basic else None
+            return self._get(self.base + path, headers, authorization)
+
         headers = {"Accept": ", ".join(accept)} if accept else {}
-        response = self._get(self.base + path, headers)
-        if response.status_code == 401 and not self.token:
+        response = get()
+        if response.status_code == 401 and not self.token and not self.send_basic:
             self._authorize(response)
-            response = self._get(self.base + path, headers)
+            response = get()
         if response.status_code == 429:
             response.close()
             raise ImageUnavailable("The registry is limiting requests right now.")
         if response.status_code in (401, 403, 404):
             response.close()
-            raise ImageUnavailable("The image is private or doesn't exist.")
+            raise self._denied()
         if response.status_code != 200:
             response.close()
             raise ImageUnavailable(f"The registry answered with HTTP {response.status_code}.")
-        return self._read(response)
+        return response
+
+    def sign_in(self):
+        """Whether the registry checked the login. Raises ImageUnavailable if it refused it."""
+        self._request().close()
+        return bool(self.token or self.send_basic)
+
+    def fetch(self, path, accept=()):
+        return self._read(self._request(path, accept))
 
     def document(self, kind, reference, accept=()):
         body, data = self.fetch(f"{kind}/{reference}", accept)
@@ -200,9 +243,20 @@ def _ports(value):
     return sorted(set(ports))
 
 
-def _read_image(image, prefer):
-    host, repository, reference = parse_reference(image)
-    registry = _Registry(host, repository)
+def check_login(host, username, password, image=""):
+    """Try a login, and whether it can read ``image`` if there is one. Raises ImageUnavailable
+    or requests.RequestException; returns whether the registry really checked it."""
+    if not image:
+        return _Registry(host, login=(username, password)).sign_in()
+    _, repository, reference = parse_reference(image)
+    registry = _Registry(host, repository, (username, password))
+    registry.document("manifests", reference, INDEX_TYPES + MANIFEST_TYPES)
+    return bool(registry.token or registry.send_basic)
+
+
+def _read_image(parsed, login, prefer):
+    host, repository, reference = parsed
+    registry = _Registry(host, repository, login and (login.username, password_of(login)))
     manifest = registry.document("manifests", reference, INDEX_TYPES + MANIFEST_TYPES)
 
     architectures = None
@@ -248,19 +302,25 @@ def read_image(image, prefer=()):
     ``prefer`` lists the architectures whose defaults are wanted, if they differ.
     """
     image = (image or "").strip()
-    key = "image:" + hashlib.sha256(json.dumps([image, list(prefer)]).encode()).hexdigest()
+    parsed = parse_reference(image)
+    login = login_for(*parsed[:2])
+    # a new or changed login is tried right away
+    used = [login.pk, login.updated_at.isoformat()] if login else []
+    key = "image:" + hashlib.sha256(json.dumps([image, list(prefer), used]).encode()).hexdigest()
     known = cache.get(key)
     if known is None:
         try:
-            known = {"image": _read_image(image, prefer)}
+            known = {"image": _read_image(parsed, login, prefer)}
         except ImageUnavailable as error:
-            known = {"error": str(error)}
+            known = {"error": str(error), "denied": error.denied}
+        except CredentialEncryptionError as error:
+            known = {"error": f"The login saved for it can't be read. {error}"}
         except (requests.RequestException, OSError, ValueError, TypeError, AttributeError, KeyError) as error:
             logger.info("could not read image %s: %s", image, error)
             known = {"error": "The registry couldn't be reached."}
         cache.set(key, known, CACHE_SECONDS if "image" in known else FAILURE_CACHE_SECONDS)
     if "error" in known:
-        raise ImageUnavailable(known["error"])
+        raise ImageUnavailable(known["error"], denied=known.get("denied", False))
     return known["image"]
 
 
@@ -333,8 +393,8 @@ def inspect_image(image):
     try:
         details = read_image(image, prefer=sorted(nodes))
     except ImageUnavailable as error:
-        return {"found": False, "error": str(error), "compatibility": compatibility(image, [], nodes)}
-    return {"found": True, "error": "", **details, "compatibility": compatibility(image, details["architectures"], nodes)}
+        return {"found": False, "error": str(error), "denied": error.denied, "compatibility": compatibility(image, [], nodes)}
+    return {"found": True, "error": "", "denied": False, **details, "compatibility": compatibility(image, details["architectures"], nodes)}
 
 
 def image_problems(images, nodes):

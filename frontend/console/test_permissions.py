@@ -61,7 +61,7 @@ class RouteTests(TestCase):
         values = {
             "machine_name": "box", "vm_name": "vm", "namespace": "prod", "deployment_name": "web", "tunnel_id": "t",
             "service_name": "a.service", "user_id": 1, "key_id": 1, "automation_id": "a", "session_id": "s",
-            "container_name": "c", "pod_name": "p", "launch_id": "l",
+            "container_name": "c", "pod_name": "p", "launch_id": "l", "registry_id": 1,
         }
         checked = 0
         for pattern in patterns():

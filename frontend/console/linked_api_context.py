@@ -12,17 +12,19 @@ from .models import (
     CloudflareAccountSettings,
     EmailSettings,
     KubernetesClusterSettings,
+    RegistryCredential,
 )
 from .permissions import (
     KEY_PERMISSIONS, granted_permissions, permission_grid, permission_map, permission_summary, request_permissions,
 )
 
 TABS = {
-    "kubernetes": "credentials", "cloudflare": "credentials", "email": "credentials",
+    "kubernetes": "credentials", "cloudflare": "credentials", "registries": "credentials",
+    "email": "credentials",
     "api_keys": "api_keys", "connected_apps": "apps", "users": "users",
 }
 TAB_LABELS = {
-    "kubernetes": "Kubernetes", "cloudflare": "Cloudflare", "email": "Email",
+    "kubernetes": "Kubernetes", "cloudflare": "Cloudflare", "registries": "Registries", "email": "Email",
     "api_keys": "API keys", "connected_apps": "Connected apps", "users": "Users",
 }
 
@@ -74,6 +76,7 @@ def linked_api_context(active_tab, request, **overrides):
     context = {
         "active_tab": active_tab,
         "tabs": [(tab, TAB_LABELS[tab]) for tab in settings_tabs(request)],
+        "registry_logins": RegistryCredential.objects.all() if active_tab == "registries" else [],
         "api_keys": _keys(request, app=False) if active_tab == "api_keys" else [],
         "connected_apps": _keys(request, app=True) if active_tab == "connected_apps" else [],
         "users": _users(request) if active_tab == "users" else [],

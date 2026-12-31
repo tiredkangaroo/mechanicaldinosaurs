@@ -1,0 +1,56 @@
+<section class="panel settings-section" id="registries">
+  <div class="settings-section-heading">
+    <div>
+      <h2>Registries</h2>
+      <p>Logins for private container images. Deployments use them by themselves, and everyone who can create deployments can use them.</p>
+    </div>
+  </div>
+  {% if registries_error %}<div class="error-flash" role="alert">{{ registries_error }}</div>{% endif %}
+  {% for message in messages %}<div class="{% if message.level_tag == 'success' %}notice-success{% else %}error-flash{% endif %}" role="status">{{ message }}</div>{% endfor %}
+  {% if not encryption_key_configured %}
+  <div class="notice-error api-warning"><code>CONSOLE_CREDENTIALS_ENCRYPTION_KEY</code> must be configured before saving a login.</div>
+  {% endif %}
+  <div class="settings-api-key-grid">
+    <div class="settings-key-list">
+      <h3>Saved logins</h3>
+      {% for login in registry_logins %}
+      <article class="settings-key-item">
+        <div class="settings-key-item-heading"><h4>{{ login.name }}</h4></div>
+        <p>{% if login.name != login.scope %}<code>{{ login.scope }}</code> as {% else %}Signs in as {% endif %}{{ login.username }}</p>
+        <div class="settings-item-actions">
+          <details{% if open_registry == login.pk %} open{% endif %}>
+            <summary>Edit</summary>
+            <form method="post" action="{% url 'update_registry' login.pk %}" data-registry-form data-registry-id="{{ login.pk }}">
+              {% csrf_token %}
+              {% include "partials/registry_fields.html" with values=login saved=True %}
+              <button type="submit">Save</button>
+            </form>
+          </details>
+          <form method="post" action="{% url 'delete_registry' login.pk %}"
+            onsubmit="return confirm('Delete this login? What runs keeps running, but its images can\'t be pulled again.')">
+            {% csrf_token %}<button class="button-dangerous" type="submit">Delete</button>
+          </form>
+        </div>
+      </article>
+      {% empty %}
+      <p class="list-row-meta">None yet. Public images don't need one.</p>
+      {% endfor %}
+    </div>
+
+    <form class="form-card settings-key-create" method="post" action="{% url 'create_registry' %}" data-registry-form>
+      {% csrf_token %}
+      <h3>Add a login</h3>
+      <label class="form-group hidden" data-registry-preset>Registry type
+        <select>
+          <option value="ghcr.io">GitHub (ghcr.io)</option>
+          <option value="docker.io">Docker Hub</option>
+          <option value="registry.gitlab.com">GitLab</option>
+          <option value="">Other</option>
+        </select>
+        <small></small>
+      </label>
+      {% include "partials/registry_fields.html" with values=new_registry saved=False %}
+      <div class="form-actions"><button type="submit">Save login</button></div>
+    </form>
+  </div>
+</section>

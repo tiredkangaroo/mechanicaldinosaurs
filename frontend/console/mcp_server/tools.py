@@ -216,6 +216,14 @@ EMAIL_SETTINGS = {
     "api_key": string("Resend API key. Blank keeps the saved one."),
     "clear_saved_credentials": CLEAR_CREDENTIALS,
 }
+REGISTRY_ID = integer("Registry login ID, as listed by get_settings.")
+REGISTRY_LOGIN = {
+    "name": string("Name for this login. Default: the registry and path."),
+    "registry": string("Registry host as in image names, e.g. ghcr.io, or docker.io for Docker Hub."),
+    "path": string("Only for images below this path, e.g. an organization. Blank for the whole registry."),
+    "username": string("Username."),
+    "password": string("Password or access token. For ghcr.io, a classic personal access token with read:packages."),
+}
 APP_ID = integer("Connected app ID, as listed by list_apps.")
 USER_ID = integer("User ID, as listed by list_users.")
 PERMISSIONS = {
@@ -408,7 +416,7 @@ TOOLS = [
          "Get a deployment's containers, environment, ports, service, pods and health.",
          "GET", _deployment_path(), params=DEPLOYMENT_ARGS),
     Tool("inspect_image", "Inspect image",
-         "Look up a public container image without pulling it: its architectures and whether the cluster's nodes "
+         "Look up a container image without pulling it (private ones with the saved registry login): its architectures and whether the cluster's nodes "
          "can run it, and its default ports, command, args and health check.",
          "GET", "/api/v1/images/inspect/", params={"image": string("Container image, e.g. nginx:1.27.")},
          required=("image",)),
@@ -563,7 +571,7 @@ TOOLS = [
              "before": string("`next` from the previous page."),
          }),
     Tool("get_settings", "Get settings",
-         "Kubernetes, Cloudflare and email settings. Secrets are never returned, only whether they're set.",
+         "Kubernetes, Cloudflare and email settings, and registry logins. Secrets are never returned, only whether they're set.",
          "GET", "/api/v1/settings/"),
     Tool("update_kubernetes_settings", "Update Kubernetes settings", "Save the Kubernetes connection.",
          "PUT", "/api/v1/settings/kubernetes/", params=KUBERNETES_SETTINGS, required=("api_server",),
@@ -586,6 +594,24 @@ TOOLS = [
          "POST", "/api/v1/settings/email/test/",
          params={**EMAIL_SETTINGS, "test_email": string("Address to send the test email to.")},
          required=("domain", "test_email"), read_only=False, idempotent=False),
+    Tool("create_registry_login", "Add registry login",
+         "Save a container registry login, so that deployments can use private images.",
+         "POST", "/api/v1/settings/registries/", params=REGISTRY_LOGIN,
+         required=("registry", "username", "password")),
+    Tool("update_registry_login", "Update registry login",
+         "Change a registry login. A new registry or username needs the password again.",
+         "PATCH", "/api/v1/settings/registries/{registry_id}/",
+         params={"registry_id": REGISTRY_ID, **REGISTRY_LOGIN}, destructive=True, idempotent=True),
+    Tool("delete_registry_login", "Delete registry login",
+         "Delete a registry login. What runs keeps running, but its images can't be pulled again.",
+         "DELETE", "/api/v1/settings/registries/{registry_id}/", params={"registry_id": REGISTRY_ID},
+         destructive=True),
+    Tool("test_registry_login", "Test registry login",
+         "Check a registry login without saving it, or a saved one by its registry_id.",
+         "POST", "/api/v1/settings/registries/test/",
+         params={"registry_id": REGISTRY_ID, **REGISTRY_LOGIN,
+                 "image": string("Also check that it can read this image, e.g. ghcr.io/me/app:1.0.")},
+         read_only=True, idempotent=True),
 
     # API keys
     Tool("list_api_keys", "List API keys", "List your API keys, revoked ones included.",

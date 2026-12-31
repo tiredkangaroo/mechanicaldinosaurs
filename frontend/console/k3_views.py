@@ -27,7 +27,8 @@ from .deployment_sync import (
     validate_health_check_url,
 )
 from .image_inspect import architectures_of, image_problems, inspect_image
-from .models import Deployment, Machine
+from .pull_secrets import image_pull_secrets
+from .models import Deployment, Machine, RegistryCredential
 from .ops import NotFound, OperationError
 from .permissions import request_permissions
 from .tunnels_views import (
@@ -311,6 +312,7 @@ def create_deployment(*, name, image, namespace="default", replicas=1, resources
         raise OperationError("persistent storage needs a size (e.g. 1Gi) and an absolute mount path.")
 
     k3.configure()
+    pull_secrets = image_pull_secrets(namespace, [image])  # before anything else is created
     container_ports = [client.V1ContainerPort(container_port=c_port) for c_port, _ in ports]
     service_ports = [
         client.V1ServicePort(name=f"port-{c_port}", port=s_port, target_port=c_port)
@@ -368,7 +370,9 @@ def create_deployment(*, name, image, namespace="default", replicas=1, resources
             selector=client.V1LabelSelector(match_labels={"app": name}),
             template=client.V1PodTemplateSpec(
                 metadata=client.V1ObjectMeta(labels={"app": name}),
-                spec=client.V1PodSpec(containers=[container], volumes=pod_volumes or None),
+                spec=client.V1PodSpec(
+                    containers=[container], volumes=pod_volumes or None, image_pull_secrets=pull_secrets,
+                ),
             ),
         ),
     )
@@ -407,6 +411,20 @@ def create_deployment(*, name, image, namespace="default", replicas=1, resources
     except Exception as e:
         print(f"error creating deployment record in db: {str(e)}")
     return namespace, deployment_name
+
+
+def _waiting(status):
+    """Why a pod's containers don't start, or None. Being started isn't a reason."""
+    for container in [
+        *(getattr(status, "init_container_statuses", None) or []), *(status.container_statuses or []),
+    ]:
+        waiting = getattr(getattr(container, "state", None), "waiting", None)
+        if waiting and waiting.reason not in (None, "ContainerCreating", "PodInitializing"):
+            return {
+                "reason": waiting.reason, "message": waiting.message or "",
+                "image_pull": waiting.reason in ("ErrImagePull", "ImagePullBackOff"),
+            }
+    return None
 
 
 def deployment_details(namespace, deployment_name, request=None):
@@ -549,6 +567,7 @@ def deployment_details(namespace, deployment_name, request=None):
                 if pod.status.container_statuses else 0,
                 "created_at": pod.metadata.creation_timestamp,
                 "volumes": pod.spec.volumes,
+                "waiting": _waiting(pod.status),
             })
 
     # An image without a version for the nodes only shows as "can't pull image" (or as a
@@ -570,6 +589,17 @@ def deployment_details(namespace, deployment_name, request=None):
         "public_routes_status": public_routes_status,
         "pods": pods,
     }
+
+
+def _pull_secrets_of(namespace, deployment, image=None, required=False):
+    """The ``imagePullSecrets`` that a deployment is missing for its images, or None.
+    ``image`` is what its first container is about to run."""
+    if not RegistryCredential.objects.exists():
+        return None
+    pod_spec = deployment.spec.template.spec
+    first, *others = pod_spec.containers
+    images = [image or first.image, *(c.image for c in [*others, *(pod_spec.init_containers or [])])]
+    return image_pull_secrets(namespace, images, pod_spec.image_pull_secrets, required=required)
 
 
 def update_deployment_spec(namespace, deployment_name, changes):
@@ -676,6 +706,14 @@ def update_deployment_spec(namespace, deployment_name, changes):
     elif getattr(current_strategy, "rolling_update", None) is not None:
         strategy_patch["rollingUpdate"] = api_client.sanitize_for_serialization(current_strategy.rolling_update)
 
+    pod_patch = {"containers": [container_patch]}
+    if changes.get("image"):
+        # only then, as changing them starts new pods
+        pull_secrets = _pull_secrets_of(
+            namespace, deployment, image, required=image != container.image)
+        if pull_secrets:
+            pod_patch["imagePullSecrets"] = pull_secrets
+
     try:
         k3.kube_app_api.patch_namespaced_deployment(
             name=deployment_name,
@@ -684,7 +722,7 @@ def update_deployment_spec(namespace, deployment_name, changes):
                 "spec": {
                     "replicas": replicas,
                     "strategy": strategy_patch,
-                    "template": {"spec": {"containers": [container_patch]}},
+                    "template": {"spec": pod_patch},
                 }
             },
             _content_type="application/merge-patch+json",
@@ -794,16 +832,21 @@ def start_deployment_replicas(namespace, deployment_name):
 
 
 def restart_deployment_pods(namespace, deployment_name):
-    """Rolling restart, the same way ``kubectl rollout restart`` does it."""
+    """Rolling restart, the same way ``kubectl rollout restart`` does it. The new pods also
+    get the registry login for their images, if one was saved since."""
     k3.configure()
     restarted_at = datetime.now(dt_timezone.utc).isoformat().replace("+00:00", "Z")
+    template = {"metadata": {"annotations": {"kubectl.kubernetes.io/restartedAt": restarted_at}}}
     try:
+        if RegistryCredential.objects.exists():
+            pull_secrets = _pull_secrets_of(namespace, k3.kube_app_api.read_namespaced_deployment(
+                name=deployment_name, namespace=namespace))
+            if pull_secrets:
+                template["spec"] = {"imagePullSecrets": pull_secrets}
         k3.kube_app_api.patch_namespaced_deployment(
             name=deployment_name,
             namespace=namespace,
-            body={"spec": {"template": {"metadata": {"annotations": {
-                "kubectl.kubernetes.io/restartedAt": restarted_at,
-            }}}}},
+            body={"spec": {"template": template}},
         )
     except ApiException as e:
         raise _api_error(e, "restarting")

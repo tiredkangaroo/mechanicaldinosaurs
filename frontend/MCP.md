@@ -143,6 +143,10 @@ call fails, the result has `isError: true` and the text says why, for example
 | `test_cloudflare_settings` | POST `/settings/cloudflare/test/` | `credentials:write` |
 | `update_email_settings` | PUT `/settings/email/` | `credentials:write` |
 | `test_email_settings` | POST `/settings/email/test/` | `credentials:write` |
+| `create_registry_login` | POST `/settings/registries/` | `credentials:write` |
+| `update_registry_login` | PATCH `/settings/registries/{registry_id}/` | `credentials:write` |
+| `delete_registry_login` | DELETE `/settings/registries/{registry_id}/` | `credentials:write` |
+| `test_registry_login` | POST `/settings/registries/test/` | `credentials:write` |
 | `list_api_keys` | GET `/api-keys/` | `api_keys:read` |
 | `get_api_key` | GET `/api-keys/{key_id}/` | `api_keys:read` |
 | `create_api_key` | POST `/api-keys/` | `api_keys:create` |
@@ -162,7 +166,7 @@ call fails, the result has `isError: true` and the text says why, for example
 | `list_audit_log` | GET `/audit-log/` | `audit_log:read` |
 | `get_audit_log_entry` | GET `/audit-log/{entry_id}/` | `audit_log:read` |
 
-The three per-section settings reads (`GET /settings/kubernetes/` and so on)
+The per-section settings reads (`GET /settings/kubernetes/` and so on)
 have no tool of their own; `get_settings` returns all of them. Pod logs can't
 be followed (`follow=true`) over MCP. `read_vm_shared_file` returns only the
 beginning of a long file, and files can only be written as text; use the
