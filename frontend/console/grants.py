@@ -159,11 +159,17 @@ def find_key(user, key_id, *, app):
     return api_key
 
 
-def update_key(actor, key_id, *, app=False, name=None, permissions=None):
-    """Rename a key, or replace what it can do. ``None`` leaves either as it is."""
+def update_key(actor, key_id, *, app=False, name=None, permissions=None, owner=None):
+    """Rename a key, or replace what it can do. ``None`` leaves either as it is.
+
+    It is one of the actor's own, or for a signed-in superuser, of ``owner``.
+    """
+    if owner is not None and not actor.is_superuser:
+        raise OperationError("Only a signed-in superuser can change someone else's keys.", status=403)
+    owner = owner or actor.user
     with transaction.atomic():
-        _lock(actor.user)
-        api_key = find_key(actor.user, key_id, app=app)
+        _lock(owner)
+        api_key = find_key(owner, key_id, app=app)
         if api_key.revoked_at:
             raise OperationError("This was revoked and can't be changed.", status=409)
         if name is not None:

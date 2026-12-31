@@ -1,0 +1,45 @@
+{% extends "admin_panel/base.html" %}
+{% block title %}{{ client.name }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'admin_keys' %}">← Keys and apps</a>
+<section class="panel">
+  <div class="admin-heading"><h2>{{ client.name }}</h2><span class="status-pill">Registered app</span></div>
+  <dl class="detail-list">
+    <dt>Client ID</dt><dd>{{ client.client_id }}</dd>
+    {% if client.client_uri %}<dt>Website</dt><dd>{{ client.client_uri }}</dd>{% endif %}
+    <dt>Signs in with</dt><dd>{{ client.get_token_endpoint_auth_method_display }}</dd>
+    <dt>Registered</dt><dd><time datetime="{{ client.created_at|date:'c' }}" data-local>{{ client.created_at|date:"Y-m-d H:i" }} UTC</time></dd>
+  </dl>
+  <form class="admin-form" method="post">
+    {% csrf_token %}<input type="hidden" name="action" value="update" />
+    <label class="form-group">Name<input name="name" type="text" maxlength="100" required autocomplete="off" value="{{ form_name }}" /></label>
+    <label class="form-group">Sends people to<textarea class="admin-json" name="redirect_uris" rows="3" required spellcheck="false">{{ form_uris }}</textarea>
+      <small>One address on each line. Whoever controls one can use the console as the people who connect this app.</small></label>
+    <div class="form-actions"><button type="submit">Save</button></div>
+  </form>
+</section>
+<section class="panel">
+  <div class="admin-heading"><h2>Connected by</h2><span class="list-row-meta">{{ connections|length }}</span></div>
+  {% if connections %}
+  <div class="admin-table">
+    <table>
+      <thead><tr><th scope="col">User</th><th scope="col">Connected</th><th scope="col">Last used</th><th scope="col"><span class="visually-hidden">Connection</span></th></tr></thead>
+      <tbody>
+        {% for key in connections %}
+        <tr>
+          <td><a href="{% url 'admin_user' key.user_id %}">{{ key.user.username }}</a></td>
+          <td class="admin-nowrap"><time datetime="{{ key.created_at|date:'c' }}" data-local>{{ key.created_at|date:"Y-m-d H:i" }} UTC</time></td>
+          <td class="admin-nowrap">{% if key.last_used_at %}<time datetime="{{ key.last_used_at|date:'c' }}" data-local>{{ key.last_used_at|date:"Y-m-d H:i" }} UTC</time>{% else %}Never{% endif %}</td>
+          <td><a href="{% url 'admin_key' key.pk %}">Manage</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="list-row-meta">Nobody.</p>{% endif %}
+  <div class="action-row admin-revoke">
+    {% if connections %}<form method="post" onsubmit="return confirm('Disconnect everyone from this app? They can connect it again.')">{% csrf_token %}<input type="hidden" name="action" value="disconnect" /><button class="button-secondary" type="submit">Disconnect everyone</button></form>{% endif %}
+    <form method="post" onsubmit="return confirm('Delete this app for good? Everyone is disconnected, and it has to register again. The audit log keeps what it did.')">{% csrf_token %}<input type="hidden" name="action" value="delete" /><button class="button-dangerous" type="submit">Delete app</button></form>
+  </div>
+</section>
+{% endblock %}

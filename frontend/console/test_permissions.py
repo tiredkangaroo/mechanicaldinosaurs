@@ -61,7 +61,7 @@ class RouteTests(TestCase):
             "machine_name": "box", "vm_name": "vm", "namespace": "prod", "deployment_name": "web", "tunnel_id": "t",
             "service_name": "a.service", "user_id": 1, "key_id": 1, "automation_id": "a", "session_id": "s",
             "container_name": "c", "pod_name": "p", "launch_id": "l", "registry_id": 1,
-            "invite_id": 1, "table": "console.machine",
+            "invite_id": 1, "client_pk": 1, "table": "console.machine",
         }
         checked = 0
         for pattern in patterns():

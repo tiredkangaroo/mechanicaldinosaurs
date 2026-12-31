@@ -6,16 +6,19 @@
   <label class="admin-check"><input name="revoked" type="checkbox" value="1"{% if with_revoked %} checked{% endif %} /><span>Include revoked</span></label>
   <button class="button-secondary" type="submit">Search</button>
 </form>
-{% for title, column, keys in groups %}
+{% for title, column, verb, keys in groups %}
 <section class="panel">
   <div class="admin-heading"><h2>{{ title }}</h2><span class="list-row-meta">{{ keys|length }}</span></div>
   {% if keys %}
+  <form method="post" data-selection onsubmit="return confirm('{{ verb }} what you selected for good, with the keys they created?')">
+  {% csrf_token %}<input type="hidden" name="action" value="revoke_selected" />
   <div class="admin-table">
     <table>
-      <thead><tr><th scope="col">{{ column }}</th><th scope="col">User</th><th scope="col">Can do</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Status</th></tr></thead>
+      <thead><tr><th class="admin-select" scope="col"><input type="checkbox" data-select-all aria-label="Select all" /></th><th scope="col">{{ column }}</th><th scope="col">User</th><th scope="col">Can do</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Status</th></tr></thead>
       <tbody>
         {% for key in keys %}
         <tr>
+          <td class="admin-select">{% if not key.revoked_at %}<input type="checkbox" name="pk" value="{{ key.pk }}" aria-label="Select {{ key.name }} of {{ key.user.username }}" />{% endif %}</td>
           <td><a href="{% url 'admin_key' key.pk %}">{{ key.name }}</a>{% if not key.is_oauth_connection %}<small><code>{{ key.key_prefix }}…</code></small>{% endif %}</td>
           <td><a href="{% url 'admin_user' key.user_id %}">{{ key.user.username }}</a></td>
           <td>{% include "partials/permission_summary.html" with summary=key.summary %}</td>
@@ -27,6 +30,8 @@
       </tbody>
     </table>
   </div>
+  <div class="admin-pages"><button class="button-dangerous" type="submit" data-delete-selected="{{ verb }}">{{ verb }} selected</button></div>
+  </form>
   {% else %}<p class="list-row-meta">None{% if search %} match{% endif %}.</p>{% endif %}
 </section>
 {% endfor %}
@@ -34,13 +39,16 @@
   <div class="admin-heading"><h2>Registered apps</h2><span class="list-row-meta">{{ clients|length }}</span></div>
   <p class="list-row-meta">Apps that can ask people to connect them. They register themselves and choose their own name, so check where they send people.</p>
   {% if clients %}
+  <form method="post" data-selection onsubmit="return confirm('Delete the registered apps you selected? Everyone who connected them is disconnected.')">
+  {% csrf_token %}<input type="hidden" name="action" value="delete_clients" />
   <div class="admin-table">
     <table>
-      <thead><tr><th scope="col">App</th><th scope="col">Sends people to</th><th scope="col">Connections</th><th scope="col">Registered</th></tr></thead>
+      <thead><tr><th class="admin-select" scope="col"><input type="checkbox" data-select-all aria-label="Select all" /></th><th scope="col">App</th><th scope="col">Sends people to</th><th scope="col">Connections</th><th scope="col">Registered</th></tr></thead>
       <tbody>
         {% for client in clients %}
         <tr>
-          <td><a href="{% url 'admin_record' 'console.oauthclient' %}?pk={{ client.pk }}">{{ client.name }}</a></td>
+          <td class="admin-select"><input type="checkbox" name="pk" value="{{ client.pk }}" aria-label="Select {{ client.name }}" /></td>
+          <td><a href="{% url 'admin_client' client.pk %}">{{ client.name }}</a></td>
           <td>{% for uri in client.redirect_uris %}<code class="admin-uri">{{ uri }}</code>{% endfor %}</td>
           <td>{{ client.connections }}</td>
           <td class="admin-nowrap"><time datetime="{{ client.created_at|date:'c' }}" data-local>{{ client.created_at|date:"Y-m-d H:i" }} UTC</time></td>
@@ -49,6 +57,8 @@
       </tbody>
     </table>
   </div>
+  <div class="admin-pages"><button class="button-dangerous" type="submit" data-delete-selected>Delete selected</button></div>
+  </form>
   {% else %}<p class="list-row-meta">None{% if search %} match{% endif %}.</p>{% endif %}
 </section>
 {% endblock %}

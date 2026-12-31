@@ -34,7 +34,7 @@
     const update = () => {
       const count = boxes.filter((box) => box.checked).length;
       button.disabled = !count;
-      button.textContent = count ? `Delete ${count} selected` : "Delete selected";
+      button.textContent = `${button.dataset.deleteSelected || "Delete"} ${count ? `${count} ` : ""}selected`;
       all.checked = count > 0 && count === boxes.length;
       all.indeterminate = count > 0 && count < boxes.length;
     };
@@ -45,6 +45,8 @@
     boxes.forEach((box) => box.addEventListener("change", update));
     update();
   }
+
+  document.querySelectorAll("[data-selection]").forEach(selection);
 
   window.adminPage = { localTimes, selection };
 })();

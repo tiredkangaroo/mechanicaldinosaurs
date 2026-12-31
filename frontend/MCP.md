@@ -248,13 +248,14 @@ limit, `POST /oauth/register` returns `403`
 `{"error": "registration_limit_reached", …}` and the attempt is logged as a
 denied `oauth.client_registered`. Already-registered apps keep working.
 
-To make room, a superuser can delete apps under **Admin → Database → OAuth
-clients**. Deleting an app also deletes everyone's connections to it and their
-tokens; the page says how many before it does. Audit entries they made keep the
+To make room, a superuser can delete apps under **Admin → Keys and
+apps**, under **Registered apps**. Deleting an app also deletes everyone's
+connections to it and their tokens. Its page shows who is connected, and can
+change its name and redirect URIs or disconnect everyone. Audit entries they made keep the
 names of the person and the app.
 
-To disconnect one person's app and keep its record, use **Admin → Users**, open
-the person and choose **Disconnect**.
+To disconnect one person's app and keep its record, open it in
+the same place and choose **Disconnect**. What it can do can be changed there too.
 
 Each connection appears in the API's `/apps/` listing, and in the audit log
 under the app's name.
