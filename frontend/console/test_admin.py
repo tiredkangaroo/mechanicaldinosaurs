@@ -30,8 +30,8 @@ class AdminTestCase(APITestCase):
 class AccessTests(AdminTestCase):
     def test_only_for_superusers(self):
         names = [name for name, needed in ROUTES.items() if needed == SUPERUSER]
-        self.assertEqual(len(names), 12)
-        arguments = {"admin_user": [self.admin.pk], "admin_key": [1], **dict.fromkeys(
+        self.assertEqual(len(names), 13)
+        arguments = {"admin_user": [self.admin.pk], "admin_key": [1], "admin_client": [1], **dict.fromkeys(
             ("admin_table", "admin_cell", "admin_record", "admin_delete"), ["console.machine"])}
         self.assertContains(self.client.get("/"), reverse("admin_overview"))
         self.client.force_login(full_user("everything", is_staff=True))
@@ -139,7 +139,7 @@ class KeyPageTests(AdminTestCase):
         self.assertNotContains(page, "secret-hash")
         self.assertNotContains(page, self.key.key_hash)
         found = self.client.get(reverse("admin_keys"), {"q": "claude"}).context["groups"]
-        self.assertEqual([keys for _, _, keys in found], [[self.app], []])
+        self.assertEqual([keys for *_, keys in found], [[self.app], []])
 
     def test_the_log_links_to_the_key(self):
         self.call("GET", reverse("api_machines"), self.raw)
@@ -175,6 +175,73 @@ class KeyPageTests(AdminTestCase):
         self.assertEqual(self.client.post(url, {"action": "revoke"}).status_code, 404)
         self.assertNotContains(self.client.get(reverse("admin_keys")), url)
         self.assertContains(self.client.get(reverse("admin_keys"), {"revoked": "1"}), url)
+
+
+    def test_editing_a_key(self):
+        child = APIKey.objects.create(
+            user=self.worker, name="child", key_prefix="mdk_child", key_hash="3", created_by=self.key,
+            permissions=["machines:read"])
+        url = reverse("admin_key", args=[self.key.pk])
+        data = {"action": "update", "name": "new name"}
+        # not more than its owner has, though the superuser does
+        self.assertEqual(self.client.post(url, {**data, "permissions": ["vms:read"]}).status_code, 403)
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self.assertRedirects(self.client.post(url, {**data, "permissions": ["api_keys:read"]}), url)
+        self.key.refresh_from_db()
+        child.refresh_from_db()
+        self.assertEqual((self.key.name, self.key.permissions, child.permissions), ("new name", ["api_keys:read"], []))
+        entry = AuditLog.objects.filter(action="api_key.updated").first()
+        self.assertEqual(
+            (entry.metadata["permissions"], entry.metadata["permissions_before"]), ("api_keys:read", ["machines:read"]))
+        app = reverse("admin_key", args=[self.app.pk])
+        self.assertRedirects(self.client.post(app, {"action": "update", "permissions": ["api_keys:read"]}), app)
+        self.app.refresh_from_db()
+        self.assertEqual((self.app.name, self.app.permissions), ("Claude", ["api_keys:read"]))
+
+    def test_deleting_a_key(self):
+        url = reverse("admin_key", args=[self.key.pk])
+        self.assertEqual(self.client.post(url, {"action": "delete"}).status_code, 409)
+        self.client.post(url, {"action": "revoke"})
+        self.assertRedirects(self.client.post(url, {"action": "delete"}), reverse("admin_keys"))
+        self.assertFalse(APIKey.objects.filter(pk=self.key.pk).exists())
+        self.assertEqual(AuditLog.objects.get(action="api_key.deleted", outcome="success").target_id, str(self.key.pk))
+
+    def test_revoking_several(self):
+        child = APIKey.objects.create(
+            user=self.worker, name="child", key_prefix="mdk_child", key_hash="3", created_by=self.key)
+        url = reverse("admin_keys")
+        for bad in ([], ["x"]):
+            self.assertEqual(self.client.post(url, {"action": "revoke_selected", "pk": bad}).status_code, 400)
+        self.assertRedirects(self.client.post(url + "?q=k", {
+            "action": "revoke_selected", "pk": [self.key.pk, child.pk, self.app.pk]}), url + "?q=k")
+        self.assertFalse(APIKey.objects.filter(revoked_at=None).exists())
+        self.assertEqual(len(AuditLog.objects.get(action="api_key.revoked", outcome="success").metadata["revoked"]), 3)
+
+    def test_registered_apps(self):
+        url = reverse("admin_client", args=[self.oauth_client.pk])
+        self.assertContains(self.client.get(url), "worker")
+        for bad in ("", "http://evil.example/x", "javascript:alert(1)"):
+            response = self.client.post(url, {"action": "update", "name": "Mine", "redirect_uris": bad})
+            self.assertEqual(response.status_code, 400, bad)
+        uris = ["https://a.example/cb", "http://localhost/cb"]
+        self.assertRedirects(self.client.post(url, {
+            "action": "update", "name": "Mine", "redirect_uris": "\r\n".join(uris)}), url)
+        self.oauth_client.refresh_from_db()
+        self.app.refresh_from_db()
+        self.assertEqual((self.oauth_client.redirect_uris, self.app.name), (uris, "Mine"))
+        self.assertRedirects(self.client.post(url, {"action": "disconnect"}), url)
+        self.app.refresh_from_db()
+        self.assertIsNotNone(self.app.revoked_at)
+        self.assertRedirects(self.client.post(url, {"action": "delete"}), reverse("admin_keys"))
+        self.assertFalse(APIKey.objects.filter(pk=self.app.pk).exists())
+        actions = AuditLog.objects.filter(target_id="c1").values_list("action", flat=True)
+        self.assertLessEqual({"oauth.client_updated", "oauth.disconnected", "oauth.client_deleted"}, set(actions))
+
+    def test_deleting_several_registered_apps(self):
+        self.assertRedirects(self.client.post(reverse("admin_keys"), {
+            "action": "delete_clients", "pk": [self.oauth_client.pk]}), reverse("admin_keys"))
+        self.assertFalse(OAuthClient.objects.exists())
+        self.assertTrue(APIKey.objects.filter(pk=self.key.pk).exists())
 
 
 class UserPageTests(AdminTestCase):

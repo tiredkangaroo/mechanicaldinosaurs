@@ -1,5 +1,7 @@
 {% extends "admin_panel/base.html" %}
+{% load static %}
 {% block title %}{{ key.name }}{% endblock %}
+{% block scripts %}<script src="{% static 'permissions.js' %}?v=20261231-2" defer></script>{% endblock %}
 {% block content %}
 <a class="back-link" href="{% url 'admin_keys' %}">← Keys and apps</a>
 <section class="panel">
@@ -8,7 +10,7 @@
     <dt>Type</dt><dd>{% if key.is_oauth_connection %}Connected app{% else %}API key{% endif %}</dd>
     <dt>User</dt><dd><a href="{% url 'admin_user' key.user_id %}">{{ key.user.username }}</a></dd>
     {% if key.is_oauth_connection %}
-    <dt>Registered as</dt><dd><a href="{% url 'admin_record' 'console.oauthclient' %}?pk={{ key.oauth_client_id }}">{{ key.oauth_client.name }}</a></dd>
+    <dt>Registered as</dt><dd><a href="{% url 'admin_client' key.oauth_client_id %}">{{ key.oauth_client.name }}</a></dd>
     <dt>Sends people to</dt><dd>{% for uri in key.oauth_client.redirect_uris %}<code class="admin-uri">{{ uri }}</code>{% endfor %}</dd>
     {% else %}
     <dt>Starts with</dt><dd><code>{{ key.key_prefix }}…</code></dd>
@@ -19,13 +21,23 @@
     {% if created_keys %}<dt>Keys it created</dt><dd>{% for created in created_keys %}<a href="{% url 'admin_key' created.pk %}">{{ created.name }}</a>{% if created.revoked_at %} (revoked){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
     <dt>Can do</dt><dd>{% include "partials/permission_summary.html" %}</dd>
   </dl>
-  {% if not key.revoked_at %}
-  <form class="admin-revoke" method="post" onsubmit="return confirm('{% if key.is_oauth_connection %}Disconnect this app{% else %}Revoke this key{% endif %} for good, with the keys it created?')">
-    {% csrf_token %}<input type="hidden" name="action" value="revoke" />
-    <button class="button-dangerous" type="submit">{% if key.is_oauth_connection %}Disconnect{% else %}Revoke{% endif %}</button>
+  <form class="admin-revoke" method="post" onsubmit="return confirm('{% if key.revoked_at %}Delete this record for good? The audit log keeps what it did.{% elif key.is_oauth_connection %}Disconnect this app for good, with the keys it created?{% else %}Revoke this key for good, with the keys it created?{% endif %}')">
+    {% csrf_token %}<input type="hidden" name="action" value="{% if key.revoked_at %}delete{% else %}revoke{% endif %}" />
+    <button class="button-dangerous" type="submit">{% if key.revoked_at %}Delete{% elif key.is_oauth_connection %}Disconnect{% else %}Revoke{% endif %}</button>
   </form>
-  {% endif %}
 </section>
+{% if not key.revoked_at %}
+<section class="panel">
+  <h2>Edit</h2>
+  <p class="list-row-meta">It can't do more than {{ key.user.username }}{% if key.created_by %} or {{ key.created_by.name }}, which created it{% endif %}. The keys it created lose what it loses.</p>
+  <form class="admin-form" method="post">
+    {% csrf_token %}<input type="hidden" name="action" value="update" />
+    {% if not key.is_oauth_connection %}<label class="form-group">Name<input name="name" type="text" maxlength="100" required autocomplete="off" value="{{ form_name }}" /></label>{% endif %}
+    {% include "partials/permission_grid.html" %}
+    <div class="form-actions"><button type="submit">Save</button></div>
+  </form>
+</section>
+{% endif %}
 <section class="panel">
   <div class="admin-heading"><h2>Latest activity</h2><a href="{{ audit_url }}">All in the audit log</a></div>
   {% if recent %}

@@ -11,7 +11,7 @@
 .admin-counts span { color: var(--app-muted); font-size: 12px; }
 .admin-counts strong { font-size: 20px; font-weight: 400; }
 
-.admin-table { overflow-x: auto; }
+.admin-table { position: relative; overflow-x: auto; }
 .admin-table table { width: 100%; border-collapse: collapse; background: none; font-size: 13px; }
 .admin-table th, .admin-table td { padding: 9px 12px 9px 0; }
 .admin-table tbody tr:last-child td { border-bottom: 0; }
@@ -22,9 +22,9 @@
 .admin-records th a { color: inherit; text-decoration: none; }
 .admin-records th a:hover, .admin-records th[aria-sort] a { color: var(--app-ink); }
 .admin-records .admin-value { max-width: 280px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.admin-records input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
-.admin-records .admin-select { width: 16px; }
-.admin-records .admin-select input { display: block; }
+:is(.admin-records, .admin-select) input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
+.admin-table .admin-select { width: 16px; }
+.admin-table .admin-select input { display: block; }
 #table-region[aria-busy] { opacity: .6; }
 .admin-key-search { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 16px; }
 .admin-key-search input[type="text"] { flex: 1 1 220px; max-width: 360px; }

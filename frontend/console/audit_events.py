@@ -504,11 +504,30 @@ EVENTS.update({
             "revoke_key": Event("api_key.revoked", "Revoked {key_name} of user {username}", *USER, fields=("key_id",)),
         }),
     },
-    "admin_keys": Event("api_key.list_viewed", "Viewed everyone's API keys and connected apps", "api_key"),
+    "admin_keys": {
+        "GET": Event("api_key.list_viewed", "Viewed everyone's API keys and connected apps", "api_key"),
+        "POST": _admin_action({
+            "revoke_selected": Event("api_key.revoked", "Revoked several API keys or connected apps", "api_key"),
+            "delete_clients": Event("oauth.client_deleted", "Deleted several registered apps", "oauth_client"),
+        }),
+    },
     "admin_key": {
         "GET": Event("api_key.viewed", "Viewed {key_name} of user {username}", "api_key", "{key_id}"),
         "POST": _admin_action({
             "revoke": Event("api_key.revoked", "Revoked {key_name} of user {username}", "api_key", "{key_id}"),
+            "update": Event(
+                "api_key.updated", "Changed {key_name} of user {username}", "api_key", "{key_id}",
+                fields=("name", "permissions"),
+            ),
+            "delete": Event("api_key.deleted", "Deleted {key_name} of user {username}", "api_key", "{key_id}"),
+        }),
+    },
+    "admin_client": {
+        "GET": Event("oauth.client_viewed", "Viewed registered app {client_name}", "oauth_client", "{client_id}"),
+        "POST": _admin_action({
+            "update": Event("oauth.client_updated", "Changed registered app {client_name}", "oauth_client", "{client_id}"),
+            "disconnect": Event("oauth.disconnected", "Disconnected everyone from {client_name}", "oauth_client", "{client_id}"),
+            "delete": Event("oauth.client_deleted", "Deleted registered app {client_name}", "oauth_client", "{client_id}"),
         }),
     },
     "admin_database": Event("database.viewed", "Viewed the database tables", "database"),

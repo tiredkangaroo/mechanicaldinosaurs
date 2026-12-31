@@ -157,6 +157,15 @@ def _valid_redirect_uri(uri):
     return parts.scheme == "http" and (parts.hostname or "") in LOOPBACK_HOSTS
 
 
+def redirect_uris_problem(uris):
+    """Why an app can't be registered with these, or None."""
+    if not isinstance(uris, list) or not uris or len(uris) > MAX_REDIRECT_URIS:
+        return f"redirect_uris must list 1 to {MAX_REDIRECT_URIS} URIs."
+    if not all(_valid_redirect_uri(uri) for uri in uris):
+        return "Redirect URIs must be https, or http to localhost, without a fragment."
+    return None
+
+
 def _is_loopback(parts):
     host = parts.hostname or ""
     if host in LOOPBACK_HOSTS:
@@ -222,13 +231,8 @@ def register(request):
         return reject("The body must be a JSON object.")
 
     redirect_uris = data.get("redirect_uris")
-    if not isinstance(redirect_uris, list) or not redirect_uris or len(redirect_uris) > MAX_REDIRECT_URIS:
-        return reject(f"redirect_uris must list 1 to {MAX_REDIRECT_URIS} URIs.", "invalid_redirect_uri")
-    bad = [uri for uri in redirect_uris if not _valid_redirect_uri(uri)]
-    if bad:
-        return reject(
-            "Redirect URIs must be https, or http to localhost, without a fragment.", "invalid_redirect_uri",
-        )
+    if problem := redirect_uris_problem(redirect_uris):
+        return reject(problem, "invalid_redirect_uri")
 
     auth_method = data.get("token_endpoint_auth_method") or OAuthClient.AUTH_SECRET_BASIC
     if auth_method not in dict(OAuthClient.AUTH_METHOD_CHOICES):
