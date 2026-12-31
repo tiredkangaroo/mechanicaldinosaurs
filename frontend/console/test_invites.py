@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils import timezone
 
+from .grants import set_user_permissions
 from .models import APIKey, AuditLog, EmailSettings, UserInvite
 from .permissions import user_permissions
 from .testing import user_with
@@ -26,11 +27,20 @@ class InviteTests(APITestCase):
         sending = patch("console.email_views.requests.post", return_value=Mock(ok=True))
         self.post_email = sending.start()
         self.addCleanup(sending.stop)
-        self.manager = user_with(["machines:read", "users:create", "users:read"], "manager")
+        self.manager = User.objects.create_superuser("manager")
         self.client.force_login(self.manager)
 
     def invite(self, email="new@example.org", permissions=("machines:read",)):
-        return self.client.post(reverse("invite_user"), {"email": email, "permissions": permissions})
+        return self.act("invite", email=email, permissions=permissions)
+
+    def act(self, action, **data):
+        return self.client.post(reverse("admin_users"), {"action": action, **data})
+
+    def demote(self, *permissions):
+        """The inviter is no superuser anymore, and only has these."""
+        self.manager.is_superuser = False
+        self.manager.save()
+        set_user_permissions(self.manager, permissions)
 
     def link(self):
         """The one in the last email."""
@@ -40,9 +50,9 @@ class InviteTests(APITestCase):
         return url
 
     def test_they_choose_their_own_username_and_password(self):
-        self.assertRedirects(self.invite(), "/settings/users/?notice=invited")
+        self.assertRedirects(self.invite(), reverse("admin_users"))
         self.assertEqual(self.post_email.call_args.kwargs["json"]["to"], ["new@example.org"])
-        self.assertContains(self.client.get(reverse("users")), "new@example.org")
+        self.assertContains(self.client.get(reverse("admin_users")), "new@example.org")
         url = self.link()
         self.client.logout()
         # mail scanners open links too
@@ -67,26 +77,18 @@ class InviteTests(APITestCase):
         self.assertEqual(User.objects.filter(email="new@example.org").count(), 0)
         self.assertEqual(self.client.get(url).status_code, 200)
 
-    def test_you_can_only_give_what_you_have(self):
-        self.assertEqual(self.invite(permissions=["vms:read"]).status_code, 403)
-        self.assertFalse(UserInvite.objects.exists())
-        self.post_email.assert_not_called()
-
     def test_what_the_inviter_lost_since_is_not_given(self):
         self.invite(permissions=["machines:read", "users:read"])
-        self.manager.access.permissions = ["users:create", "users:read"]
-        self.manager.access.save()
+        self.demote("users:create", "users:read")
         self.client.post(self.link(), ACCOUNT)
         self.assertEqual(user_permissions(User.objects.get(username="newcomer")), {"users:read"})
 
     def test_it_stops_working_when_the_inviter_cannot_invite(self):
         self.invite()
         url = self.link()
-        self.manager.access.permissions = ["machines:read"]
-        self.manager.access.save()
+        self.demote("machines:read")
         self.assertEqual(self.client.post(url, ACCOUNT).status_code, 410)
-        self.manager.access.permissions = ["machines:read", "users:create"]
-        self.manager.access.save()
+        self.demote("machines:read", "users:create")
         self.assertEqual(self.client.get(url).status_code, 200)
         self.manager.is_active = False
         self.manager.save()
@@ -99,11 +101,11 @@ class InviteTests(APITestCase):
         UserInvite.objects.update(expires_at=timezone.now() - timedelta(minutes=1))
         self.assertEqual(self.client.get(old).status_code, 410)
         invite = UserInvite.objects.get()
-        self.client.post(reverse("resend_invite", args=[invite.pk]))
+        self.act("resend", invite_id=invite.pk)
         self.assertNotEqual(self.link(), old)
         self.assertEqual(self.client.get(old).status_code, 410)
         self.assertEqual(self.client.get(self.link()).status_code, 200)
-        self.client.post(reverse("withdraw_invite", args=[invite.pk]))
+        self.act("withdraw", invite_id=invite.pk)
         self.assertEqual(self.client.get(self.link()).status_code, 410)
 
     def test_nothing_changes_when_the_email_is_not_sent(self):
@@ -123,8 +125,9 @@ class InviteTests(APITestCase):
         invite = UserInvite.objects.create(
             email="x@example.org", permissions=["vms:read"], token_hash="h", invited_by=self.admin,
             sent_at=timezone.now(), expires_at=timezone.now() + timedelta(days=1))
-        for name in ("resend_invite", "withdraw_invite"):
-            self.assertEqual(self.client.post(reverse(name, args=[invite.pk])).status_code, 403)
+        limited = _make_key(user_with(["machines:read", "users:create"], "limited"), ["machines:read", "users:create"])
+        for method, name in (("POST", "api_user_invite_resend"), ("DELETE", "api_user_invite")):
+            self.assertEqual(self.call(method, reverse(name, args=[invite.pk]), limited).status_code, 403)
         self.assertTrue(UserInvite.objects.exists())
 
     def test_tokens_stay_out_of_the_audit_log(self):
@@ -150,6 +153,8 @@ class InviteTests(APITestCase):
         # the key's owner could give this, but the key can't
         new = {"email": "new@example.org"}
         self.assertEqual(self.call("POST", url, raw, {**new, "permissions": ["users:read"]}).status_code, 403)
+        self.assertFalse(UserInvite.objects.exists())
+        self.post_email.assert_not_called()
         response = self.call("POST", url, raw, {**new, "permissions": ["machines:read"]})
         self.assertEqual(response.status_code, 201, response.content)
         self.assertNotIn(self.link().split("/")[2], response.content.decode())

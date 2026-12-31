@@ -16,10 +16,10 @@ from . import email_views
 from . import linked_apis_views
 from . import api_key_views
 from . import usage_history
-from . import user_views
 from . import invites
 from . import admin_views
 from . import admin_database
+from . import admin_keys
 from . import network_log_views
 from . import process_views
 from . import services_views
@@ -53,10 +53,6 @@ urlpatterns = [
     path('settings/api-keys/<int:key_id>/update/', api_key_views.update_api_key, name='update_api_key'),
     path('settings/connected-apps/<int:key_id>/update/', api_key_views.update_app, name='update_app'),
     path('settings/connected-apps/<int:key_id>/disconnect/', api_key_views.disconnect_app, name='disconnect_app'),
-    path('settings/users/', user_views.users, name='users'),
-    path('settings/users/invite/', invites.invite_user_view, name='invite_user'),
-    path('settings/users/invites/<int:invite_id>/resend/', invites.resend_invite_view, name='resend_invite'),
-    path('settings/users/invites/<int:invite_id>/withdraw/', invites.withdraw_invite_view, name='withdraw_invite'),
     # with or without a slash, as a link that isn't found would be in the audit log
     re_path(r'^invite/(?P<token>[\w-]+)/?$', invites.accept_invite, name='accept_invite'),
 
@@ -65,16 +61,14 @@ urlpatterns = [
     path('admin/audit-log/data/', admin_views.audit_log_data, name='admin_audit_log_data'),
     path('admin/users/', admin_views.users, name='admin_users'),
     path('admin/users/<int:user_id>/', admin_views.user, name='admin_user'),
+    path('admin/keys/', admin_keys.keys, name='admin_keys'),
+    path('admin/keys/<int:key_id>/', admin_keys.key, name='admin_key'),
     path('admin/database/', admin_database.tables, name='admin_database'),
     path('admin/database/<str:table>/', admin_database.records, name='admin_table'),
     path('admin/database/<str:table>/cell/', admin_database.cell, name='admin_cell'),
     path('admin/database/<str:table>/record/', admin_database.record, name='admin_record'),
     path('admin/database/<str:table>/delete/', admin_database.delete, name='admin_delete'),
 
-    path('settings/users/<int:user_id>/update/', user_views.update_user, name='update_user'),
-    path('settings/users/<int:user_id>/deactivate/', user_views.deactivate_user, name='deactivate_user'),
-    path('settings/users/<int:user_id>/activate/', user_views.activate_user, name='activate_user'),
-    path('settings/users/<int:user_id>/delete/', user_views.delete_user, name='delete_user'),
     path('api/v1/', include('console.api.urls')),
     # MCP server (Streamable HTTP). Both spellings, since APPEND_SLASH can't redirect a POST.
     re_path(r'^mcp/?$', mcp_views.mcp_endpoint, name='mcp'),

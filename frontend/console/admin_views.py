@@ -3,6 +3,7 @@ people's accounts. The database pages are in admin_database.py.
 """
 
 import platform
+import re
 from datetime import timedelta
 
 import django
@@ -24,9 +25,10 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
 
 from . import audit
+from .admin_keys import revoke
 from .credential_crypto import encryption_key_configured
 from .email_views import email_settings_summary
-from .grants import Actor, revoke_key
+from .grants import Actor
 from .invites import annotate_invite, invite_user, pending_invites, resend_invite, withdraw_invite
 from .log_filters import before, conditions, moment, option, position
 from .models import APIKey, AuditLog, Machine, OAuthClient, UserAccess, UserInvite
@@ -61,10 +63,10 @@ def overview(request):
         "counts": [
             ("Active users", User.objects.filter(is_active=True).count(), reverse("admin_users")),
             ("Pending invites", UserInvite.objects.count(), reverse("admin_users")),
-            ("API keys", keys.filter(oauth_client__isnull=True).count(), reverse("admin_table", args=["console.apikey"])),
-            ("Connected apps", keys.filter(oauth_client__isnull=False).count(), reverse("admin_table", args=["console.apikey"])),
+            ("API keys", keys.filter(oauth_client__isnull=True).count(), reverse("admin_keys")),
+            ("Connected apps", keys.filter(oauth_client__isnull=False).count(), reverse("admin_keys")),
             ("Registered apps", f"{OAuthClient.objects.count()} of {settings.OAUTH_MAX_REGISTERED_APPS}",
-             reverse("admin_table", args=["console.oauthclient"])),
+             reverse("admin_keys")),
             ("Machines", Machine.objects.count(), reverse("admin_table", args=["console.machine"])),
         ],
         "activity": recent.count(),
@@ -83,9 +85,30 @@ def overview(request):
 
 # --- audit log -------------------------------------------------------------------------
 
+KEY = re.compile(r"/key/([0-9]{1,18})")  # names in the log end in a bracket
+
+
+def _by_key(value):
+    """A key that exists by its ID, as names aren't unique and can change. Others by name."""
+    if found := KEY.fullmatch(value):
+        return Q(api_key_id=int(found[1]))
+    return Q(api_key_name="" if value == "/none" else value)
+
+
+def _key_options():
+    keys = APIKey.objects.select_related("user").order_by("user__username", "name", "pk")
+    deleted = AuditLog.objects.filter(api_key__isnull=True).exclude(api_key_name="")
+    return [
+        *(option(f"/key/{key.pk}", str(key), key.user.username) for key in keys),
+        *(option(name, name, "Deleted") for name in
+          deleted.order_by("api_key_name").values_list("api_key_name", flat=True).distinct()),
+        option("/none", "Without one"),
+    ]
+
+
 FIELDS = {
     "actor": {"exact": lambda value: Q(actor="" if value == "/nobody" else value)},
-    "api_key": {"exact": lambda value: Q(api_key_name="" if value == "/none" else value)},
+    "api_key": {"exact": _by_key},
     "action": {"exact": lambda value: Q(action=value)},
     "description": {
         "exact": lambda value: Q(description__iexact=value), "part": lambda value: Q(description__icontains=value),
@@ -122,9 +145,7 @@ def audit_log(request):
         {"name": "description", "label": "Description", "partial": True, "phrases": True, "placeholder": "Viewed"},
         {"name": "outcome", "label": "Outcome", "options": [option(*choice) for choice in AuditLog.OUTCOME_CHOICES]},
         {"name": "source", "label": "Source", "options": [option(*choice) for choice in AuditLog.SOURCE_CHOICES]},
-        {"name": "api_key", "label": "API key or app", "options": [
-            *(option(name, name) for name in _distinct("api_key_name")), option("/none", "Without one"),
-        ]},
+        {"name": "api_key", "label": "API key or app", "options": _key_options()},
         {"name": "target_type", "label": "Target type", "options": [
             option(name, _sentence(name)) for name in _distinct("target_type")
         ]},
@@ -151,6 +172,7 @@ def _audit_entry(entry):
         "actor": entry.actor,
         "user_url": reverse("admin_user", args=[entry.user_id]) if entry.user_id else "",
         "api_key": entry.api_key_name,
+        "api_key_url": reverse("admin_key", args=[entry.api_key_id]) if entry.api_key_id else "",
         "source": entry.get_source_display(),
         "action": entry.action,
         "description": entry.description,
@@ -206,8 +228,7 @@ def _users_page(request, status=200, **extra):
     return render(request, "admin_panel/users.html", {
         "admin_tab": "users",
         "people": people,
-        "in_admin": True,
-        "invites": pending_invites(Actor.of(request)),
+        "invites": pending_invites(),
         "invites_ready": email_settings_summary()["credentials_configured"],
         "new_user_grid": permission_grid(VALID_PERMISSIONS, extra.pop("new_user_permissions", ())),
         **extra,
@@ -293,12 +314,8 @@ def _revoke_key(request, actor, user):
     api_key = APIKey.objects.filter(user=user, pk=key_id).first() if key_id.isascii() and key_id.isdigit() else None
     if api_key is None:
         raise NotFound("API key not found.")
-    revoked = revoke_key(user, api_key.pk, app=api_key.is_oauth_connection)
-    audit.annotate(
-        request, context={"key_name": str(api_key)},
-        metadata={"also_revoked": revoked.also_revoked} if revoked.also_revoked else None,
-    )
-    return f"Revoked {api_key.name}{', and the keys it created' if revoked.also_revoked else ''}."
+    audit.annotate(request, context={"key_name": str(api_key)})
+    return revoke(request, api_key)
 
 
 USER_ACTIONS = {

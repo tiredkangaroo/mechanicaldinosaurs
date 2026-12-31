@@ -1,4 +1,3 @@
-{# In the settings each action has its own address; the admin pages have one, with an action. #}
 {% if invites %}
 <div class="settings-invites">
   <h3>Invited</h3>
@@ -10,18 +9,16 @@
     </div>
     <p>Sent by {{ invite.invited_by.username }} on {{ invite.sent_at|date:"M j, Y" }}{% if not invite.expired %}, works until {{ invite.expires_at|date:"M j" }}{% endif %}</p>
     {% include "partials/permission_summary.html" with summary=invite.summary %}
-    {% if can.users.create and not invite.locked %}
     <div class="settings-item-actions">
-      <form method="post" action="{% if in_admin %}{% url 'admin_users' %}{% else %}{% url 'resend_invite' invite.pk %}{% endif %}">
-        {% csrf_token %}{% if in_admin %}<input type="hidden" name="action" value="resend" /><input type="hidden" name="invite_id" value="{{ invite.pk }}" />{% endif %}
+      <form method="post" action="{% url 'admin_users' %}">
+        {% csrf_token %}<input type="hidden" name="action" value="resend" /><input type="hidden" name="invite_id" value="{{ invite.pk }}" />
         <button class="button-secondary" type="submit">Send again</button>
       </form>
-      <form method="post" action="{% if in_admin %}{% url 'admin_users' %}{% else %}{% url 'withdraw_invite' invite.pk %}{% endif %}">
-        {% csrf_token %}{% if in_admin %}<input type="hidden" name="action" value="withdraw" /><input type="hidden" name="invite_id" value="{{ invite.pk }}" />{% endif %}
+      <form method="post" action="{% url 'admin_users' %}">
+        {% csrf_token %}<input type="hidden" name="action" value="withdraw" /><input type="hidden" name="invite_id" value="{{ invite.pk }}" />
         <button class="button-dangerous" type="submit">Withdraw</button>
       </form>
     </div>
-    {% endif %}
   </article>
   {% endfor %}
 </div>

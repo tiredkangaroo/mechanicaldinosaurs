@@ -40,7 +40,7 @@
         Network
       </a>
       {% endif %}
-      {% if can.credentials.any or can.api_keys.any or can.apps.any or can.users.any %}
+      {% if can.credentials.any or can.api_keys.any or can.apps.any %}
       <a class="nav-link {% if '/settings/' in request.path %}is-active{% endif %}" href="{% url 'console_settings' %}">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></svg>
         Settings

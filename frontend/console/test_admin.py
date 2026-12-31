@@ -30,8 +30,8 @@ class AdminTestCase(APITestCase):
 class AccessTests(AdminTestCase):
     def test_only_for_superusers(self):
         names = [name for name, needed in ROUTES.items() if needed == SUPERUSER]
-        self.assertEqual(len(names), 10)
-        arguments = {"admin_user": [self.admin.pk], **dict.fromkeys(
+        self.assertEqual(len(names), 12)
+        arguments = {"admin_user": [self.admin.pk], "admin_key": [1], **dict.fromkeys(
             ("admin_table", "admin_cell", "admin_record", "admin_delete"), ["console.machine"])}
         self.assertContains(self.client.get("/"), reverse("admin_overview"))
         self.client.force_login(full_user("everything", is_staff=True))
@@ -115,7 +115,75 @@ class AuditLogTests(AdminTestCase):
         self.assertEqual((len(ids), len(set(ids)), second["next"]), (124, 124, None))
 
 
+class KeyPageTests(AdminTestCase):
+    def setUp(self):
+        super().setUp()
+        self.worker = user_with(["machines:read", "api_keys:read"], "worker")
+        self.raw = _make_key(self.worker, ["machines:read"])
+        self.key = APIKey.objects.get(user=self.worker)
+        self.oauth_client = OAuthClient.objects.create(
+            client_id="c1", name="Claude", redirect_uris=["https://claude.example/callback"])
+        self.app = APIKey.objects.create(
+            user=self.worker, name="Claude", key_prefix="oauth", key_hash="secret-hash",
+            permissions=["machines:read"], oauth_client=self.oauth_client)
+
+    def entries(self, *values):
+        return self.client.get(reverse("admin_audit_log_data"), {
+            "filters": json.dumps([{"field": "api_key", "op": "any", "values": list(values)}])}).json()["entries"]
+
+    def test_everyones_keys_and_apps(self):
+        page = self.client.get(reverse("admin_keys"))
+        for text in ("key for worker", "worker", self.key.key_prefix, "https://claude.example/callback",
+                     reverse("admin_key", args=[self.app.pk])):
+            self.assertContains(page, text)
+        self.assertNotContains(page, "secret-hash")
+        self.assertNotContains(page, self.key.key_hash)
+        found = self.client.get(reverse("admin_keys"), {"q": "claude"}).context["groups"]
+        self.assertEqual([keys for _, _, keys in found], [[self.app], []])
+
+    def test_the_log_links_to_the_key(self):
+        self.call("GET", reverse("api_machines"), self.raw)
+        other = APIKey.objects.create(
+            user=self.admin, name="Claude", key_prefix="oauth", key_hash="2", oauth_client=self.oauth_client)
+        for key in (self.app, other):  # by the same name
+            AuditLog.objects.create(api_key=key, api_key_name=str(key), description=str(key.pk), ipaddr="1")
+        url = reverse("admin_key", args=[self.key.pk])
+        entry, = self.entries(f"/key/{self.key.pk}")
+        self.assertEqual((entry["api_key"], entry["api_key_url"]), (str(self.key), url))
+        self.assertEqual([e["description"] for e in self.entries(f"/key/{self.app.pk}")], [str(self.app.pk)])
+        self.assertContains(self.client.get(url), entry["description"])
+        # the name stays when the key is gone, without a link
+        name = str(self.key)
+        self.key.delete()
+        entry, = self.entries(name)
+        self.assertEqual((entry["api_key"], entry["api_key_url"]), (name, ""))
+        options = {field["name"]: field for field in self.client.get(reverse("admin_audit_log")).context["fields"]}
+        self.assertIn({"value": name, "label": name, "group": "Deleted"}, options["api_key"]["options"])
+        self.assertRedirects(self.client.get(url), reverse("admin_keys"))
+
+    def test_revoking(self):
+        child = APIKey.objects.create(
+            user=self.worker, name="child", key_prefix="mdk_child", key_hash="3", created_by=self.app)
+        url = reverse("admin_key", args=[self.app.pk])
+        self.assertEqual(self.client.post(url, {"action": "x"}).status_code, 400)
+        self.assertRedirects(self.client.post(url, {"action": "revoke"}), url)
+        for key in (self.app, child):
+            key.refresh_from_db()
+            self.assertIsNotNone(key.revoked_at)
+        entry = AuditLog.objects.get(action="api_key.revoked")
+        self.assertEqual((entry.target_id, entry.metadata["also_revoked"]), (str(self.app.pk), ["child"]))
+        self.assertEqual(self.client.post(url, {"action": "revoke"}).status_code, 404)
+        self.assertNotContains(self.client.get(reverse("admin_keys")), url)
+        self.assertContains(self.client.get(reverse("admin_keys"), {"revoked": "1"}), url)
+
+
 class UserPageTests(AdminTestCase):
+    def test_users_are_not_in_the_settings(self):
+        page = self.client.get(reverse("console_settings"), {"tab": "users"})
+        self.assertNotIn("users", [tab for tab, _label in page.context["tabs"]])
+        self.assertNotEqual(page.context["active_tab"], "users")
+        self.assertEqual(self.client.get("/settings/users/").status_code, 404)
+
     def act(self, user, action, **data):
         return self.client.post(reverse("admin_user", args=[user.pk]), {"action": action, **data})
 

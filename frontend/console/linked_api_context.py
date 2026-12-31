@@ -1,7 +1,5 @@
 import os
 
-from django.contrib.auth.models import User
-
 from .credential_crypto import (
     CredentialEncryptionError,
     decrypt_credentials,
@@ -15,17 +13,17 @@ from .models import (
     RegistryCredential,
 )
 from .permissions import (
-    KEY_PERMISSIONS, granted_permissions, permission_grid, permission_map, permission_summary, request_permissions,
+    KEY_PERMISSIONS, permission_grid, permission_map, permission_summary, request_permissions,
 )
 
 TABS = {
     "kubernetes": "credentials", "cloudflare": "credentials", "registries": "credentials",
     "email": "credentials",
-    "api_keys": "api_keys", "connected_apps": "apps", "users": "users",
+    "api_keys": "api_keys", "connected_apps": "apps",
 }
 TAB_LABELS = {
     "kubernetes": "Kubernetes", "cloudflare": "Cloudflare", "registries": "Registries", "email": "Email",
-    "api_keys": "API keys", "connected_apps": "Connected apps", "users": "Users",
+    "api_keys": "API keys", "connected_apps": "Connected apps",
 }
 
 
@@ -53,36 +51,6 @@ def _keys(request, *, app):
     return keys
 
 
-def _users(request):
-    from .grants import Actor
-    from .user_views import cannot_manage
-
-    held = request_permissions(request)
-    if "users:read" not in held:
-        return []
-    actor = Actor.of(request)
-    users = list(User.objects.select_related("access").order_by("-is_active", "username"))
-    for user in users:
-        granted = granted_permissions(user)
-        user.is_self = user.pk == request.user.pk
-        user.summary = permission_summary(granted)
-        user.locked = cannot_manage(actor, user)
-        user.grid = None if user.is_self or user.is_superuser else permission_grid(held, granted)
-    return users
-
-
-def _inviting(request):
-    from .email_views import email_settings_summary
-    from .grants import Actor
-    from .invites import pending_invites
-
-    can = permission_map(request_permissions(request))["users"]
-    return {
-        "invites": pending_invites(Actor.of(request)) if can["read"] or can["create"] else [],
-        "invites_ready": email_settings_summary()["credentials_configured"],
-    }
-
-
 def linked_api_context(active_tab, request, **overrides):
     held = request_permissions(request)
     context = {
@@ -91,10 +59,7 @@ def linked_api_context(active_tab, request, **overrides):
         "registry_logins": RegistryCredential.objects.all() if active_tab == "registries" else [],
         "api_keys": _keys(request, app=False) if active_tab == "api_keys" else [],
         "connected_apps": _keys(request, app=True) if active_tab == "connected_apps" else [],
-        "users": _users(request) if active_tab == "users" else [],
         "new_key_grid": permission_grid(KEY_PERMISSIONS & held, overrides.pop("new_key_permissions", ())),
-        **(_inviting(request) if active_tab == "users" else {}),
-        "new_user_grid": permission_grid(held, overrides.pop("new_user_permissions", ())),
         "notice": request.GET.get("notice", ""),
         "api_server": os.environ.get("KUBERNETES_API_URL", ""),
         "kube_credentials_configured": False,

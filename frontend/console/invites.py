@@ -13,7 +13,6 @@ import secrets
 from datetime import timedelta
 
 from django.contrib.auth import login
-from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
@@ -24,7 +23,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.http import require_http_methods
 
 from . import audit
 from .email_views import send_email
@@ -32,12 +31,12 @@ from .grants import Actor, require_grantable, requested_permissions, set_user_pe
 from .models import APIKey, UserInvite
 from .ops import NotFound, OperationError
 from .permissions import key_permissions, ordered, permission_summary, user_permissions
-from .user_views import set_password, set_username, users_page
+from .user_views import set_password, set_username
 
 LASTS = timedelta(days=7)
 
 
-# --- shared operations (used by the UI views below, the admin pages and the JSON API) -------
+# --- shared operations (used by the admin pages and the JSON API) -------
 
 def clean_email(value, user=None):
     """An email address that no other account has."""
@@ -153,13 +152,12 @@ def accept(token, username, password):
     return user
 
 
-def pending_invites(actor):
+def pending_invites():
     invites = list(UserInvite.objects.select_related("invited_by"))
     now = timezone.now()
     for invite in invites:
         invite.expired = invite.expires_at <= now
         invite.summary = permission_summary(invite.permissions)
-        invite.locked = bool(set(invite.permissions) - actor.permissions)
     return invites
 
 
@@ -178,32 +176,7 @@ def annotate_invite(request, invite):
     audit.annotate(request, context={"invite_id": invite.pk, "email": invite.email})
 
 
-# --- UI views ---------------------------------------------------------------
-
-def _change(operation, notice):
-    @login_required
-    @require_POST
-    def view(request, **kwargs):
-        try:
-            invite = operation(request, Actor.of(request), **kwargs)
-        except OperationError as error:
-            audit.annotate(request, error=error.message)
-            return users_page(
-                request, status=error.status, users_error=error.message,
-                new_email=request.POST.get("email", ""), new_user_permissions=request.POST.getlist("permissions"),
-            )
-        annotate_invite(request, invite)
-        return redirect(reverse("users") + f"?notice={notice}")
-    return view
-
-
-invite_user_view = _change(
-    lambda request, actor: invite_user(request, actor, request.POST.get("email"), request.POST.getlist("permissions")),
-    "invited",
-)
-resend_invite_view = _change(resend_invite, "invited")
-withdraw_invite_view = _change(withdraw_invite, "withdrawn")
-
+# --- the link in the email ---------------------------------------------------------------
 
 @never_cache
 @sensitive_post_parameters("password", "password_again")

@@ -80,7 +80,7 @@ class RouteTests(TestCase):
         self.client.force_login(user_with([p for p in PERMISSIONS if p.endswith(":read")]))
         for name, kwargs in (
             ("index", {}), ("machine_detail", BOX), ("tunnels", {}), ("network_log", {}),
-            ("api_keys", {}), ("users", {}),
+            ("api_keys", {}),
         ):
             page = self.client.get(reverse(name, kwargs=kwargs))
             self.assertEqual(page.status_code, 200, name)
@@ -96,10 +96,12 @@ class RouteTests(TestCase):
         self.assertEqual(self.client.get(reverse("index_data")).json(), {})
 
     def test_settings_shows_only_permitted_tabs(self):
-        self.client.force_login(user_with(["users:read"]))
+        self.client.force_login(user_with(["apps:read", "users:read"]))
         page = self.client.get(reverse("console_settings"))
-        self.assertEqual(page.context["active_tab"], "users")
-        self.assertEqual([tab for tab, _label in page.context["tabs"]], ["users"])
+        self.assertEqual(page.context["active_tab"], "connected_apps")
+        self.assertEqual([tab for tab, _label in page.context["tabs"]], ["connected_apps"])
+        self.client.force_login(user_with(["users:read"], "other"))
+        self.assertNotContains(self.client.get(reverse("index")), reverse("console_settings"))
 
 
 class KeyEscalationTests(APITestCase):
@@ -195,43 +197,52 @@ class UserTests(APITestCase):
             ["machines:read", "users:create", "users:read", "users:update", "users:delete", "users:deactivate"],
             "manager",
         )
-        self.client.force_login(self.manager)
+        self.key = _make_key(self.manager, sorted(user_permissions(self.manager)), "mdk_manager")
 
-    def post(self, name, user=None, **data):
-        return self.client.post(reverse(name, args=[user.pk] if user else []), data)
+    def update(self, user, **data):
+        return self.call("PATCH", reverse("api_user", args=[user.pk]), self.key, data)
+
+    def delete(self, user):
+        return self.call("DELETE", reverse("api_user", args=[user.pk]), self.key)
+
+    def set_active(self, user, active):
+        name = "api_user_activate" if active else "api_user_deactivate"
+        return self.call("POST", reverse(name, args=[user.pk]), self.key)
 
     def test_changing_permissions(self):
         user = user_with([], "worker")
-        response = self.post("update_user", user, username="worker", has_permissions=1, permissions=["vms:read"])
+        response = self.update(user, permissions=["vms:read"])
         self.assertEqual(response.status_code, 403)
-        self.post("update_user", user, username="worker", has_permissions=1, permissions=["machines:read"])
+        self.update(user, permissions=["machines:read"])
         self.assertEqual(user_permissions(user), {"machines:read"})
 
     def test_accounts_with_more_permissions_are_out_of_reach(self):
         # setting their password would be a way to become them
         for user in (self.user, self.admin):
             before = User.objects.get(pk=user.pk).password
-            for name in ("update_user", "deactivate_user", "delete_user"):
-                response = self.post(name, user, username=user.username, password="another-test-pass-9")
-                self.assertEqual(response.status_code, 403, (name, user))
+            for response in (
+                self.update(user, password="another-test-pass-9"), self.set_active(user, False), self.delete(user),
+            ):
+                self.assertEqual(response.status_code, 403, user)
             user.refresh_from_db()
             self.assertEqual((user.password, user.is_active), (before, True))
 
-    def test_nobody_changes_their_own_permissions_or_removes_themselves(self):
-        response = self.post("update_user", self.manager, username="manager", has_permissions=1, permissions=["machines:read"])
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(self.post("deactivate_user", self.manager).status_code, 403)
-        self.assertEqual(self.post("delete_user", self.manager).status_code, 403)
+    def test_a_key_cannot_change_or_remove_its_owner(self):
+        for response in (
+            self.update(self.manager, permissions=["machines:read"]), self.set_active(self.manager, False),
+            self.delete(self.manager),
+        ):
+            self.assertEqual(response.status_code, 403)
 
     def test_losing_a_permission_takes_it_from_the_keys(self):
         user = user_with(["machines:read", "users:read"], "worker")
         raw = _make_key(user, ["machines:read", "users:read"], "mdk_worker")
-        self.post("update_user", user, username="worker", has_permissions=1, permissions=["users:read"])
+        self.update(user, permissions=["users:read"])
         api_key = APIKey.objects.get(user=user)
         self.assertEqual(api_key.permissions, ["users:read"])
         self.assertEqual(self.call("GET", reverse("api_machines"), raw).status_code, 403)
         # giving it back to the person doesn't give it back to the key
-        self.post("update_user", user, username="worker", has_permissions=1, permissions=["machines:read", "users:read"])
+        self.update(user, permissions=["machines:read", "users:read"])
         api_key.refresh_from_db()
         self.assertEqual(api_key.permissions, ["users:read"])
 
@@ -243,7 +254,7 @@ class UserTests(APITestCase):
             user=user, name="App", key_prefix="oauth", key_hash="h", permissions=["machines:read"], oauth_client=client)
         self.call("GET", reverse("api_machines"), raw)
 
-        self.post("deactivate_user", user)
+        self.set_active(user, False)
         self.assertFalse(APIKey.objects.filter(user=user).exists())
         self.assertFalse(OAuthToken.objects.filter(api_key_id=connection.pk).exists())
         self.assertEqual(self.call("GET", reverse("api_machines"), raw).status_code, 401)
@@ -252,7 +263,7 @@ class UserTests(APITestCase):
         self.assertIn("key for worker", entry.api_key_name)
         self.assertIn("API key key for worker", str(entry))
 
-        self.post("activate_user", user)
+        self.set_active(user, True)
         user.refresh_from_db()
         self.assertTrue(user.is_active)
         self.assertEqual(user_permissions(user), {"machines:read"})
@@ -267,7 +278,7 @@ class UserTests(APITestCase):
     def test_deleting_keeps_the_audit_log(self):
         user = user_with(["machines:read"], "worker")
         self.call("GET", reverse("api_machines"), _make_key(user, ["machines:read"], "mdk_worker"))
-        self.post("delete_user", user)
+        self.delete(user)
         self.assertFalse(User.objects.filter(username="worker").exists())
         entry = AuditLog.objects.get(action="machine.list_viewed", outcome="success")
         self.assertEqual((entry.actor, entry.user, entry.api_key), ("worker", None, None))
@@ -283,9 +294,8 @@ class UserTests(APITestCase):
         self.user.save()
         self.assertFalse(APIKey.objects.filter(user=self.user).exists())
 
-    def test_the_api(self):
-        self.client.logout()
-        key = _make_key(self.manager, ["machines:read", "users:create", "users:update", "users:deactivate"], "mdk_manager")
+    def test_keys_need_the_permission(self):
+        key = _make_key(self.manager, ["machines:read", "users:create", "users:update", "users:deactivate"], "mdk_limited")
         user = user_with(["machines:read"], "worker")
         self.assertEqual(self.call("GET", reverse("api_users"), key).status_code, 403)
         # not its owner either, whose password would give it everything they have

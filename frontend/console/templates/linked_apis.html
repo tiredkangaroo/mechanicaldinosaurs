@@ -16,7 +16,7 @@
     <main class="page-wrap settings-page">
       <a class="back-link" href="{% url 'index' %}">← Overview</a>
       <header class="page-heading">
-        <div><h1>Settings</h1><p>Manage integrations, API access and users.</p></div>
+        <div><h1>Settings</h1><p>Manage integrations and API access.</p></div>
       </header>
 
       <div class="settings-layout">
@@ -167,7 +167,6 @@
 
       {% elif active_tab == 'registries' %}{% include "partials/settings_registries.html" %}
       {% elif active_tab == 'connected_apps' %}{% include "partials/settings_apps.html" %}
-      {% elif active_tab == 'users' %}{% include "partials/settings_users.html" %}
       {% else %}{% include "partials/settings_api_keys.html" %}
       {% endif %}
         </div>
