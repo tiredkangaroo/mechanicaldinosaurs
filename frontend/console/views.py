@@ -66,14 +66,22 @@ def _dashboard_deployments():
     deployment_sync_error = None
     try:
         k3.configure()
+        # Records that exist before the snapshot is taken are the only ones a
+        # snapshot can prove gone; anything created after this point is kept.
+        prunable_ids = list(Deployment.objects.values_list("pk", flat=True))
         deployments_list = k3.kube_app_api.list_deployment_for_all_namespaces(
             watch=False, _request_timeout=1
         )
+        if getattr(getattr(deployments_list, "metadata", None), "_continue", None):
+            # A paginated (partial) listing cannot show that a record is gone.
+            prunable_ids = []
         try:
             services_list = k3.kube_core_api.list_service_for_all_namespaces(
                 watch=False, _request_timeout=1
             )
-            sync_deployment_records(deployments_list.items, services_list.items)
+            sync_deployment_records(
+                deployments_list.items, services_list.items, prunable_ids
+            )
         except Exception as error:
             print(f"error fetching services from cluster: {str(error)}")
             deployment_sync_error = (
