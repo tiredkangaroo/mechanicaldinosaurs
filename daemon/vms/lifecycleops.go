@@ -3,7 +3,6 @@ package vms
 import (
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 
 	"github.com/tiredkangaroo/mechanicaldinosaurs/daemon/vms/vmspec"
@@ -194,11 +193,15 @@ func DeleteVM(name string) error {
 
 	slog.Info("deleting vm", "name", name)
 	_ = domain.Destroy() // best-effort stop; ignore error if already off
-	diskPath := filepath.Join(dataDir, "disks", name+".qcow2")
-	if err := domain.UndefineFlags(libvirt.DOMAIN_UNDEFINE_NVRAM); err != nil {
-		domain.Undefine() // try again without the NVRAM flag in case the domain doesn't have NVRAM defined
+	// libvirt refuses to undefine a VM that has NVRAM or a saved state unless told to
+	// remove those too
+	if err := domain.UndefineFlags(libvirt.DOMAIN_UNDEFINE_NVRAM | libvirt.DOMAIN_UNDEFINE_MANAGED_SAVE); err != nil {
+		// try again without the flags, in case this VM doesn't support them
+		if domain.Undefine() != nil {
+			return fmt.Errorf("undefine domain: %w", err) // still listed, so it keeps its disk
+		}
 	}
-	return os.Remove(diskPath) // kaboom kablow goes my disk
+	return removeVMFiles(dataDir, name)
 }
 
 func GetVMStatus(name string) (string, error) {
