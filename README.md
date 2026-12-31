@@ -269,15 +269,3 @@ use systemctl to enable the service
 if the console is on https, browsers only allow encrypted connections from it. give the proxy a wss:// address: for example, add a public hostname to your cloudflare tunnel with the type **HTTP** (not TCP) and the URL `localhost:3831`, then set `PROXY_WEBSOCKET_URL=wss://<that hostname>` for the console. the TCP hostname for VNC/SPICE clients is separate and keeps working.
 
 vms with SPICE graphics get a second display for the browser the next time they start. if one is running already, stop it and start it again.
-
-# ai declaration
-
-here's the specific things i used ai for:
-
-- [this function](https://github.com/tiredkangaroo/mechanicaldinosaurs/blob/44c93dbfbb2b4cec2b226f7a7be1e4d5780d08e6/daemon/server.go#L36)
-- [most of this file](https://github.com/tiredkangaroo/mechanicaldinosaurs/blob/44c93dbfbb2b4cec2b226f7a7be1e4d5780d08e6/frontend/console/templates/automation_detail.html) (mainly structure)
-- [color styling](https://github.com/tiredkangaroo/mechanicaldinosaurs/blob/44c93dbfbb2b4cec2b226f7a7be1e4d5780d08e6/frontend/console/templates/index.html#L280)
-- [a lot of this file](https://github.com/tiredkangaroo/mechanicaldinosaurs/blob/44c93dbfbb2b4cec2b226f7a7be1e4d5780d08e6/frontend/console/templates/tunnels.html)
-- [nearly the entirety of the runner](https://github.com/tiredkangaroo/mechanicaldinosaurs/blob/b6c788a78060de4a603eb4769cfe2d4b38803244/runner.go)
-
-i also used it for fixing perm issues on my machines, however, that's not part of my code. all ai usage in the code was marked with a comment. everything else was made by me :p
