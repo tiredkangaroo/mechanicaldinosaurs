@@ -472,7 +472,10 @@ Returns `503` when Kubernetes is unreachable.
 | `ports` | list | `[{"container_port": 8080, "service_port": 80}]` (or `[[8080, 80]]`). Creates a Service. |
 | `expose_externally` | boolean | Make that Service a `LoadBalancer` instead of `ClusterIP` |
 | `persistent_storage` | object | `{"size": "1Gi", "mount_path": "/data"}` creates (or reuses) a `ReadWriteOnce` claim |
-| `health_check_url` | string | Optional `http(s)` URL that must return 2xx while the deployment is up |
+| `command` | list or string | Replaces the image's `ENTRYPOINT`, e.g. `["/bin/sh", "-c"]`. A string is split like in a shell. The image's `CMD` isn't used then, so also set `args`. |
+| `args` | list or string | Replaces the image's `CMD` |
+| `health_check` | object | What Kubernetes checks on every pod, see [below](#health-checks) |
+| `health_check_url` | string | Optional `http(s)` URL that must return 2xx while the deployment is up. The console requests it, from outside the cluster. |
 
 ```sh
 curl -X POST "$MD/deployments/" -H "Authorization: Bearer $KEY" \
@@ -483,6 +486,42 @@ curl -X POST "$MD/deployments/" -H "Authorization: Bearer $KEY" \
 ```
 
 Returns `201 {"namespace": "prod", "name": "web-deployment"}`.
+
+#### Health checks
+
+`health_check` is one of these:
+
+```json
+{"type": "http", "path": "/health", "port": 8080}
+{"type": "tcp", "port": 5432}
+{"type": "command", "command": ["pg_isready", "-U", "postgres"]}
+```
+
+A pod that fails gets no traffic. With `"restart": true`, its container is also
+restarted. Optional: `interval_seconds` (default 10), `timeout_seconds` (5),
+`retries` (3, failures in a row) and `start_period_seconds` (0, how long to wait
+after a start before a failure can restart it). An image's own `HEALTHCHECK` is
+ignored by Kubernetes; [inspect the image](#get-imagesinspect--deploymentsread)
+to get it in this format.
+
+### `GET /images/inspect/` — `deployments:read`
+
+What the image `?image=nginx:1.27` says about itself, read from its registry
+without pulling it, and whether the cluster can run it. Only works for public
+images; for others `found` is `false` and `error` says why.
+
+```json
+{"found": true, "error": "", "architectures": ["amd64"], "ports": [80],
+ "command": ["/docker-entrypoint.sh"], "command_text": "/docker-entrypoint.sh",
+ "args": ["nginx", "-g", "daemon off;"], "args_text": "nginx -g 'daemon off;'",
+ "health_check": null,
+ "compatibility": {"status": "incompatible", "image": "nginx:1.27", "architectures": ["amd64"],
+                   "node_architectures": ["arm64"], "message": "nginx:1.27 is only built for amd64, but …"}}
+```
+
+`compatibility.status` is `compatible`, `partial` (only some nodes can run it),
+`incompatible` or `unknown`. `health_check` also has a `command_text`, which has
+to be left out when you use it to create a deployment.
 
 ### `GET /deployments/{namespace}/{name}/` — `deployments:read`
 
@@ -504,6 +543,12 @@ Returns `201 {"namespace": "prod", "name": "web-deployment"}`.
 }
 ```
 
+`image_problems` lists images that some or all nodes can't run because of their
+architecture, like `compatibility` in [Inspect](#get-imagesinspect--deploymentsread).
+It's only checked while fewer replicas are ready than there should be. Containers also have
+`args` and `health_check` (its type is `custom` if it was made elsewhere and
+doesn't fit the format above).
+
 Environment values are shown as they are in the console; values that come from
 a Secret or ConfigMap show as `[Value From Source]`.
 
@@ -520,6 +565,8 @@ Changes only the fields you send. Updates the first container.
 | `resources` | Same shape as create; an empty string or `null` value removes that entry |
 | `ports` | Replaces all port mappings; `[]` removes the Service |
 | `env` | Replaces all literal variables; ones from Secrets/ConfigMaps are kept unless you set the same name |
+| `command`, `args` | New ones, or `null` to use the image's own |
+| `health_check` | Replaces the [health check](#health-checks); `null` removes it |
 | `health_check_url` | New URL, or `""` to turn the check off |
 
 ```sh
@@ -563,8 +610,12 @@ Recorded usage over time, with the same `range` and response as
 `pod_count`, `cpu_millicores`, `cpu_millicores_max`, `memory_bytes`,
 `memory_bytes_max`, and the requests and limits at the time
 (`cpu_request_millicores`, `cpu_limit_millicores`, `memory_request_bytes`,
-`memory_limit_bytes`; `0` if not set). Nothing is recorded while a deployment
-has no pods. A deleted deployment's history can still be read. A deployment that
+`memory_limit_bytes`; `0` if not set), and the network traffic
+(`network_received_bytes_per_second`, `network_sent_bytes_per_second` and their
+`…_max`, the busiest minute). The traffic is what the machines' daemons see their
+pods send and receive, also inside the cluster, and is about a minute behind.
+Usage and traffic are recorded separately, so the fields of one can be `null`
+in a point. Nothing is recorded while a deployment has no pods. A deleted deployment's history can still be read. A deployment that
 never existed has no points, instead of a `404`.
 
 ### `GET /pods/{namespace}/{pod}/logs/` — `deployments:read`
@@ -971,6 +1022,7 @@ The full list is in `console/audit_events.py`.
 | GET, POST, PATCH, DELETE | `/machines/{m}/vms/{vm}/shared-folder/files/` | `vms:read`, `vms:write` |
 | GET, PUT | `/machines/{m}/vms/{vm}/shared-folder/content/` | `vms:read`, `vms:write` |
 | GET, POST | `/deployments/` | `deployments:read`, `deployments:write` |
+| GET | `/images/inspect/` | `deployments:read` |
 | GET, PATCH, DELETE | `/deployments/{ns}/{d}/` | `deployments:read`, `deployments:write` |
 | POST | `/deployments/{ns}/{d}/start/`, `stop/` | `deployments:write` |
 | POST | `/deployments/{ns}/{d}/restart/` | `deployments:write` or `restart_deployment` |

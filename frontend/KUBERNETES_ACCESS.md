@@ -41,8 +41,12 @@ This manually created token Secret is long-lived and does not automatically
 expire. Treat it as a password: store it only in the app environment or the
 encrypted settings form, restrict access to it, and rotate it periodically by
 deleting/recreating the Secret and replacing the configured token. The service
-account can list/manage deployments and services, read pods and logs, and
+account can list/manage deployments and services, read pods, logs and nodes, and
 create PVCs; it does not have cluster-admin permissions.
+
+If you applied `kubernetes-rbac.yaml` before, apply it again after an update.
+Without access to nodes the console can't warn about images that aren't built for
+their architecture.
 
 Get the API server address and CA certificate:
 

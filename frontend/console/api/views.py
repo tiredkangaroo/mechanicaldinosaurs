@@ -58,6 +58,7 @@ from ..tunnels_views import (
     remove_machine_public_route,
     unlink_tunnel,
 )
+from ..image_inspect import inspect_image
 from ..usage_history import deployment_history, machine_history
 from ..views import _dashboard_deployments
 from ..vm_views import (
@@ -305,10 +306,11 @@ def vm_session_close(request, machine_name, vm_name, session_id):
 DEPLOYMENT_CREATE_FIELDS = (
     "name", "image", "namespace", "replicas", "resources", "env", "ports",
     "expose_externally", "image_pull_policy", "persistent_storage", "health_check_url",
+    "command", "args", "health_check",
 )
 DEPLOYMENT_UPDATE_FIELDS = (
     "replicas", "strategy", "image", "image_pull_policy", "resources", "ports", "env",
-    "health_check_url",
+    "health_check_url", "command", "args", "health_check",
 )
 
 
@@ -334,6 +336,13 @@ def deployments_list(request):
     })
 
 
+def image_get(request):
+    image = request.GET.get("image", "").strip()
+    if not image:
+        raise APIError("image is required.")
+    return respond(inspect_image(image))
+
+
 def deployments_create(request):
     data = body_fields(request.api_data, DEPLOYMENT_CREATE_FIELDS, required=("name", "image"))
     storage = data.get("persistent_storage")
@@ -351,6 +360,9 @@ def deployments_create(request):
         image_pull_policy=data.get("image_pull_policy"),
         persistent_storage=storage,
         health_check_url=data.get("health_check_url") or "",
+        command=data.get("command"),
+        args=data.get("args"),
+        health_check=data.get("health_check"),
     )
     audit.annotate(request, context={"deployment_name": name, "namespace": namespace})
     return respond({"namespace": namespace, "name": name}, status=201)
@@ -365,7 +377,7 @@ def deployment_update(request, namespace, deployment_name):
     if not data:
         raise APIError("Send at least one field to change.")
     changes = {}
-    for field in ("replicas", "strategy", "image", "image_pull_policy"):
+    for field in ("replicas", "strategy", "image", "image_pull_policy", "command", "args", "health_check"):
         if field in data:
             changes[field] = data[field]
     if "resources" in data:
@@ -734,6 +746,7 @@ api_vm_shared_files = endpoint(
     PATCH=(V_W, shared.files_move), DELETE=(V_W, shared.files_delete),
 )
 api_vm_shared_content = endpoint(GET=(V_R, shared.content_get), PUT=(V_W, shared.content_put))
+api_image = endpoint(GET=(D_R, image_get))
 api_deployments = endpoint(GET=(D_R, deployments_list), POST=(D_W, deployments_create))
 api_deployment = endpoint(GET=(D_R, deployment_get), PATCH=(D_W, deployment_update), DELETE=(D_W, deployment_delete))
 api_deployment_start = endpoint(POST=(D_W, deployment_start))

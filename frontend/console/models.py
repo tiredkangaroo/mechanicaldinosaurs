@@ -256,6 +256,30 @@ class DeploymentUsage(ResourceUsage):
         indexes = [models.Index(fields=["resolution", "sampled_at"], name="deployment_usage_time")]
 
 
+class DeploymentNetworkUsage(ResourceUsage):
+    """Bytes a minute, summed over the deployment's pods, from what the daemons see (netlog.go).
+
+    ``samples`` is the number of minutes that were averaged. Apart from DeploymentUsage,
+    because it is recorded per machine and can arrive late.
+    """
+
+    namespace = models.CharField(max_length=256)
+    deployment = models.CharField(max_length=256)
+    bytes_received = models.BigIntegerField()
+    bytes_received_max = models.BigIntegerField()
+    bytes_sent = models.BigIntegerField()
+    bytes_sent_max = models.BigIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["namespace", "deployment", "resolution", "sampled_at"],
+                name="unique_deployment_network",
+            )
+        ]
+        indexes = [models.Index(fields=["resolution", "sampled_at"], name="deployment_network_time")]
+
+
 class MachineUsage(ResourceUsage):
     # The name rather than a foreign key: history survives removing a machine and
     # adding it again (the only way to change its address).

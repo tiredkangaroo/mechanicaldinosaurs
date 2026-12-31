@@ -145,6 +145,35 @@ PULL_POLICY = {
     "enum": ["IfNotPresent", "Always", "Never", None],
     "description": "Image pull policy.",
 }
+COMMAND = {
+    "type": ["array", "string", "null"],
+    "items": {"type": "string"},
+    "description": 'Replaces the image\'s ENTRYPOINT, e.g. ["node", "server.js"]. Empty uses the image\'s own. '
+                   "With a command but no args, the image's CMD isn't used either.",
+}
+ARGS = {
+    "type": ["array", "string", "null"],
+    "items": {"type": "string"},
+    "description": "Arguments, replacing the image's CMD. Empty uses the image's own.",
+}
+HEALTH_CHECK = {
+    "type": ["object", "null"],
+    "description": 'A check that Kubernetes runs on each pod: {"type": "http", "path": "/health", "port": 8080}, '
+                   '{"type": "tcp", "port": 5432} or {"type": "command", "command": ["pg_isready"]}. Failing pods get '
+                   "no traffic. null removes it.",
+    "properties": {
+        "type": {"type": "string", "enum": ["http", "tcp", "command"]},
+        "path": {"type": "string"},
+        "port": {"type": "integer"},
+        "command": {"type": ["array", "string"], "items": {"type": "string"}},
+        "interval_seconds": {"type": "integer", "description": "Default 10."},
+        "timeout_seconds": {"type": "integer", "description": "Default 5."},
+        "retries": {"type": "integer", "description": "Failures in a row before it counts. Default 3."},
+        "start_period_seconds": {"type": "integer", "description": "How long to wait before restarting. Default 0."},
+        "restart": {"type": "boolean", "description": "Also restart containers that keep failing. Default false."},
+    },
+    "additionalProperties": False,
+}
 HEALTH_CHECK_URL = string(
     "An http(s) URL that must return 2xx while the deployment is up. Empty turns the check off.",
 )
@@ -376,6 +405,11 @@ TOOLS = [
     Tool("get_deployment", "Get deployment",
          "Get a deployment's containers, environment, ports, service, pods and health.",
          "GET", _deployment_path(), params=DEPLOYMENT_ARGS),
+    Tool("inspect_image", "Inspect image",
+         "Look up a public container image without pulling it: its architectures and whether the cluster's nodes "
+         "can run it, and its default ports, command, args and health check.",
+         "GET", "/api/v1/images/inspect/", params={"image": string("Container image, e.g. nginx:1.27.")},
+         required=("image",)),
     Tool("create_deployment", "Create deployment",
          "Create a Kubernetes deployment (named <name>-deployment), and a Service if ports are given.",
          "POST", "/api/v1/deployments/", params={
@@ -393,6 +427,9 @@ TOOLS = [
                  "description": 'Persistent volume, e.g. {"size": "1Gi", "mount_path": "/data"}.',
                  "properties": {"size": {"type": "string"}, "mount_path": {"type": "string"}},
              },
+             "command": COMMAND,
+             "args": ARGS,
+             "health_check": HEALTH_CHECK,
              "health_check_url": HEALTH_CHECK_URL,
          }, required=("name", "image"), idempotent=False),
     Tool("update_deployment", "Update deployment",
@@ -406,6 +443,9 @@ TOOLS = [
              "resources": RESOURCES,
              "ports": PORTS,
              "env": ENV,
+             "command": COMMAND,
+             "args": ARGS,
+             "health_check": HEALTH_CHECK,
              "health_check_url": HEALTH_CHECK_URL,
          }, idempotent=True),
     Tool("delete_deployment", "Delete deployment",
@@ -421,8 +461,8 @@ TOOLS = [
          "Current CPU and memory use summed over the deployment's pods (needs metrics-server).",
          "GET", _deployment_path("metrics/"), params=DEPLOYMENT_ARGS),
     Tool("get_deployment_metrics_history", "Get deployment metrics history",
-         "Recorded CPU and memory use over time, averages and peaks, summed over the deployment's pods. "
-         "Times without a point weren't recorded.",
+         "Recorded CPU, memory and network use over time, averages and peaks, summed over the deployment's pods. "
+         "Times without a point, and nulls in one, weren't recorded.",
          "GET", _deployment_path("metrics/history/"), params={**DEPLOYMENT_ARGS, "range": USAGE_RANGE}),
     Tool("get_pod_logs", "Get pod logs", "Get the last lines of a pod's logs.",
          "GET", "/api/v1/pods/{namespace}/{pod}/logs/", params={

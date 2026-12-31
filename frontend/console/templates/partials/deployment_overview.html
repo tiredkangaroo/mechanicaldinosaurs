@@ -1,6 +1,12 @@
 {% if containers %}
 <form id="deployment-update-form" method="POST" action="{% url 'update_deployment' deployment.namespace deployment.name %}">{% csrf_token %}</form>
 {% endif %}
+{% for problem in image_problems %}
+<div class="notice-warning" role="alert">
+  <strong>{% if problem.status == "incompatible" %}This image can't run on your cluster{% else %}This image can't run on all of your nodes{% endif %}</strong>
+  {{ problem.message }}
+</div>
+{% endfor %}
 <section class="page-grid">
   <div class="panel">
     <h2>Deployment</h2>

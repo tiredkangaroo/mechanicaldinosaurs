@@ -34,6 +34,7 @@ urlpatterns = [
     path(f"{VM}/shared-folder/files/", views.api_vm_shared_files, name="api_vm_shared_files"),
     path(f"{VM}/shared-folder/content/", views.api_vm_shared_content, name="api_vm_shared_content"),
 
+    path("images/inspect/", views.api_image, name="api_image"),
     path("deployments/", views.api_deployments, name="api_deployments"),
     path(f"{D}/", views.api_deployment, name="api_deployment"),
     path(f"{D}/start/", views.api_deployment_start, name="api_deployment_start"),

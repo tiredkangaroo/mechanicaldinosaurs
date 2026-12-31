@@ -574,6 +574,42 @@ def _route_origin_for_port(namespace, deployment_name, service_port, protocol):
     return f"{protocol}://{host}:{selected_port.port}"
 
 
+def _check_hostname_is_free(ingress, hostname, path_regex):
+    """Refuse a route that the tunnel already has. Returns where its others for the hostname are."""
+    matching_indices = [
+        index for index, existing in enumerate(ingress)
+        if (existing.get("hostname") or "").lower() == hostname.lower()
+    ]
+    if any(
+        ingress[index].get("path") == path_regex
+        for index in matching_indices
+    ):
+        raise ValueError("A route for this hostname and path already exists on this tunnel.")
+    if not path_regex and matching_indices:
+        raise ValueError("This hostname already has a route on the selected tunnel.")
+    return matching_indices
+
+
+def _tunnel_dns_record(headers, dns_url, hostname, expected_target):
+    """The hostname's DNS record if it already points to the tunnel, or None if there is none."""
+    dns_data = _cloudflare_api_request(
+        "GET", dns_url, headers, params={"name": hostname}
+    )
+    matching_dns = None
+    for record in dns_data.get("result") or []:
+        if record.get("name", "").lower() != hostname.lower():
+            continue
+        if (
+            record.get("type") != "CNAME"
+            or record.get("content", "").lower().rstrip(".") != expected_target.lower()
+        ):
+            raise ValueError(
+                "A DNS record already exists for this hostname and points somewhere else."
+            )
+        matching_dns = record
+    return matching_dns
+
+
 def _create_cloudflare_public_route(
     *,
     headers,
@@ -611,17 +647,7 @@ def _create_cloudflare_public_route(
     if path_regex:
         rule["path"] = path_regex
 
-    matching_indices = [
-        index for index, existing in enumerate(ingress)
-        if existing.get("hostname", "").lower() == hostname.lower()
-    ]
-    if any(
-        ingress[index].get("path") == path_regex
-        for index in matching_indices
-    ):
-        raise ValueError("A route for this hostname and path already exists on this tunnel.")
-    if not path_regex and matching_indices:
-        raise ValueError("This hostname already has a route on the selected tunnel.")
+    matching_indices = _check_hostname_is_free(ingress, hostname, path_regex)
 
     catchall_index = len(ingress) - 1
     if path_regex and matching_indices:
@@ -634,26 +660,8 @@ def _create_cloudflare_public_route(
     new_config["ingress"] = ingress
 
     dns_url = f"{base_url}/zones/{zone_id}/dns_records"
-    dns_data = _cloudflare_api_request(
-        "GET", dns_url, headers, params={"name": hostname}
-    )
-    matching_records = [
-        record for record in (dns_data.get("result") or [])
-        if record.get("name", "").lower() == hostname.lower()
-    ]
     expected_target = f"{tunnel_id}.cfargotunnel.com"
-    matching_dns = None
-    for record in matching_records:
-        if (
-            record.get("type") == "CNAME"
-            and record.get("content", "").lower().rstrip(".")
-            == expected_target.lower()
-        ):
-            matching_dns = record
-            continue
-        raise ValueError(
-            "A DNS record already exists for this hostname and points somewhere else."
-        )
+    matching_dns = _tunnel_dns_record(headers, dns_url, hostname, expected_target)
 
     _cloudflare_api_request(
         "PUT", config_url, headers, body={"config": new_config}
@@ -736,6 +744,80 @@ def _as_operation_error(error):
     if isinstance(error, ValueError):
         return OperationError(str(error), status=400)
     return OperationError(str(error), status=503)
+
+
+def check_public_routes(routes):
+    """Check routes for a deployment that doesn't exist yet. Returns their hostnames.
+
+    Each is like ``data`` of add_deployment_public_route, without a service_port.
+    """
+    try:
+        checked = []
+        for data in routes:
+            subdomain = _text(data, "subdomain").lower()
+            path_regex = _public_route_path_regex(_text(data, "path"))
+            _validate_route_basics(subdomain, _text(data, "protocol").lower(), path_regex)
+            checked.append((data, subdomain, path_regex))
+
+        cloudflare = get_cloudflare_credentials()
+        headers, base_url, tunnels, zones = _cloudflare_tunnels_and_zones(cloudflare)
+        hostnames, planned, ingress = [], {}, {}
+        for data, subdomain, path_regex in checked:
+            tunnel_id = _text(data, "tunnel_id")
+            _machine_with_tunnel(
+                _text(data, "machine_name"), tunnel_id, "Choose a tunnel associated with a registered machine.")
+            if not any(str(item.get("id")) == tunnel_id for item in tunnels):
+                raise ValueError("The selected tunnel is not available in this Cloudflare account.")
+            zone = next((item for item in zones if item.get("id") == _text(data, "zone_id")), None)
+            if not zone:
+                raise ValueError("Choose a domain owned by this Cloudflare account.")
+            hostname = f"{subdomain}.{zone['name']}".lower()
+            try:
+                others = planned.setdefault(hostname, {})
+                if path_regex in others:
+                    raise ValueError("This address is in the list twice.")
+                if others and set(others.values()) != {tunnel_id}:
+                    raise ValueError("Addresses with the same hostname have to use the same tunnel.")
+                others[path_regex] = tunnel_id
+                if tunnel_id not in ingress:
+                    answer = _cloudflare_api_request(
+                        "GET", f"{base_url}/accounts/{cloudflare['account_id']}/cfd_tunnel/{tunnel_id}/configurations",
+                        headers, allow_404=True,
+                    )
+                    config = ((answer or {}).get("result") or {}).get("config") or {}
+                    ingress[tunnel_id] = config.get("ingress") or []
+                _check_hostname_is_free(ingress[tunnel_id], hostname, path_regex)
+                _tunnel_dns_record(
+                    headers, f"{base_url}/zones/{zone['id']}/dns_records", hostname, f"{tunnel_id}.cfargotunnel.com")
+            except ValueError as error:
+                raise ValueError(f"{hostname}: {error}")
+            hostnames.append(hostname)
+        return hostnames
+    except Exception as error:
+        raise _as_operation_error(error)
+
+
+def deploy_route_options():
+    """The tunnels and domains a new deployment's public addresses can use, best tunnel first."""
+    try:
+        cloudflare = get_cloudflare_credentials()
+    except CredentialEncryptionError as error:
+        raise OperationError(str(error), status=503)
+    if not cloudflare.get("account_id") or not cloudflare.get("api_token"):
+        return {"configured": False, "tunnels": [], "zones": []}
+    options = public_route_options()
+    k3.configure()
+    k3_host = urlparse(k3.kube_core_api.api_client.configuration.host).hostname
+    # only a machine in the cluster can reach a deployment's Service
+    in_cluster = {
+        machine.name for machine in Machine.objects.all()
+        if urlparse(f"//{machine.hostport}").hostname == k3_host
+    }
+    tunnels = {}
+    for machine in sorted(options["machines"], key=lambda machine: machine["name"] not in in_cluster):
+        for tunnel in machine["tunnels"]:
+            tunnels.setdefault(tunnel["id"], {**tunnel, "machine_name": machine["name"]})
+    return {"configured": True, "tunnels": list(tunnels.values()), "zones": options["zones"]}
 
 
 def add_deployment_public_route(namespace, deployment_name, data):

@@ -6,9 +6,10 @@
     <title>{{ deployment.name }} · {{ deployment.namespace }}</title>
     {% load static %}
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
-    <link rel="stylesheet" href="{% static 'usage-charts.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'deploy.css' %}?v=20261231-1" />
+    <link rel="stylesheet" href="{% static 'usage-charts.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
-    <script src="{% static 'usage-charts.js' %}?v=20261224-2"></script>
+    <script src="{% static 'usage-charts.js' %}?v=20261231-1"></script>
     <script src="{% static 'async-pages.js' %}?v=20261224-1" defer></script>
     <style>
     code {
@@ -173,6 +174,16 @@
               <span><i class="observability-key"></i>Usage</span>
               <span><i class="observability-key observability-key-request"></i>Request</span>
               <span><i class="observability-key observability-key-limit"></i>Limit</span>
+            </div>
+          </article>
+          <article class="observability-stat observability-wide">
+            <h3>Network</h3>
+            <p class="observability-value" id="network-current">—</p>
+            <p class="observability-meta">Everything the pods send and receive, also inside the cluster</p>
+            <canvas class="observability-chart" id="network-chart"></canvas>
+            <div class="observability-legend" aria-label="Network graph legend">
+              <span><i class="observability-key"></i>Received</span>
+              <span><i class="observability-key observability-key-second"></i>Sent</span>
             </div>
           </article>
         </div>
@@ -375,7 +386,20 @@
             { key: "memory_limit_bytes", kind: "limit" },
           ],
         },
-      ]);
+        {
+          canvas: "network-chart", label: "Network traffic", unit: "bytes_per_second",
+          lines: [
+            { key: "network_received_bytes_per_second", name: "received" },
+            { key: "network_sent_bytes_per_second", name: "sent" },
+          ],
+        },
+      ], {
+        onHistory({ latest }) {
+          const rate = (direction) => UsageCharts.format("bytes_per_second", latest[`network_${direction}_bytes_per_second`]);
+          document.getElementById("network-current").textContent =
+            latest?.network_received_bytes_per_second == null ? "—" : `↓ ${rate("received")}  ↑ ${rate("sent")}`;
+        },
+      });
       const formatMillicores = (value) => UsageCharts.format("millicores", value);
       const formatMemory = (value) => UsageCharts.format("bytes", value);
       let metricsRequestPending = false;

@@ -1,0 +1,41 @@
+{# Read by _health_check_from_form in k3_views.py. The fields for the other types are hidden by deploy.css. #}
+<div class="health-check-fields">
+  <div class="form-group">
+    <label for="health_check_type">Check each replica with</label>
+    <select id="health_check_type" name="health_check_type"{% if form_id %} form="{{ form_id }}"{% endif %}>
+      <option value="none">Nothing</option>
+      <option value="http"{% if check.type == "http" %} selected{% endif %}>An HTTP request</option>
+      <option value="command"{% if check.type == "command" %} selected{% endif %}>A command</option>
+      <option value="tcp"{% if check.type == "tcp" %} selected{% endif %}>A TCP connection</option>
+      {% if check.type == "custom" %}<option value="custom" selected>Keep what is set in Kubernetes</option>{% endif %}
+    </select>
+    <span class="help-text">Replicas that fail get no traffic, and the deployment shows as critical if none pass.</span>
+  </div>
+  <div class="health-check-target" data-for="http tcp">
+    <div class="form-group" data-for="http">
+      <label for="health_check_path">Path</label>
+      <input id="health_check_path" name="health_check_path"{% if form_id %} form="{{ form_id }}"{% endif %} value="{{ check.path|default:'/' }}" placeholder="/health" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    </div>
+    <div class="form-group">
+      <label for="health_check_port">Container port</label>
+      <input id="health_check_port" name="health_check_port"{% if form_id %} form="{{ form_id }}"{% endif %} type="number" min="1" max="65535" step="1" value="{{ check.port|default:'' }}" placeholder="8080" />
+    </div>
+  </div>
+  <div class="form-group" data-for="command">
+    <label for="health_check_command">Command</label>
+    <input class="mono-input" id="health_check_command" name="health_check_command"{% if form_id %} form="{{ form_id }}"{% endif %} value="{{ command_text|default:'' }}" placeholder="pg_isready -U postgres" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <span class="help-text">Runs in the container. Exit code 0 is healthy.</span>
+  </div>
+  <div class="health-check-times" data-for="http tcp command">
+    <div class="form-group"><label for="health_check_interval_seconds">Every (s)</label><input id="health_check_interval_seconds" name="health_check_interval_seconds"{% if form_id %} form="{{ form_id }}"{% endif %} type="number" min="1" step="1" value="{{ check.interval_seconds|default:10 }}" /></div>
+    <div class="form-group"><label for="health_check_timeout_seconds">Timeout (s)</label><input id="health_check_timeout_seconds" name="health_check_timeout_seconds"{% if form_id %} form="{{ form_id }}"{% endif %} type="number" min="1" step="1" value="{{ check.timeout_seconds|default:5 }}" /></div>
+    <div class="form-group"><label for="health_check_retries">Failures</label><input id="health_check_retries" name="health_check_retries"{% if form_id %} form="{{ form_id }}"{% endif %} type="number" min="1" step="1" value="{{ check.retries|default:3 }}" /></div>
+  </div>
+  <div class="health-check-restart" data-for="http tcp command">
+    <label class="checkbox-group" for="health_check_restart">
+      <input type="checkbox" id="health_check_restart" name="health_check_restart"{% if form_id %} form="{{ form_id }}"{% endif %} value="true"{% if check.restart %} checked{% endif %} />
+      <span>Restart the container when it fails</span>
+    </label>
+    <div class="form-group"><label for="health_check_start_period_seconds">Wait after starting (s)</label><input id="health_check_start_period_seconds" name="health_check_start_period_seconds"{% if form_id %} form="{{ form_id }}"{% endif %} type="number" min="0" step="1" value="{{ check.start_period_seconds|default:0 }}" /></div>
+  </div>
+</div>
