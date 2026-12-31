@@ -6,8 +6,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>New deployment</title>
     <link rel="stylesheet" href="{% static 'root.css' %}?v=20261224-1" />
+    <link rel="stylesheet" href="{% static 'deploy.css' %}?v=20261231-1" />
     <script src="{% static 'theme.js' %}?v=20261224-1" defer></script>
     <script src="{% static 'env-editor.js' %}?v=20261205-1" defer></script>
+    <script src="{% static 'deploy.js' %}?v=20261231-1" defer></script>
   </head>
   <body class="app-page">
     {% include "_console_topbar.html" %}
@@ -15,136 +17,215 @@
       <a class="back-link" href="{% url 'index' %}">← Overview</a>
       <header class="page-heading"><div><h1>New deployment</h1></div></header>
 
-      <form class="form-card" method="POST">
+      <form class="deploy-form" id="deploy-form" method="POST"
+        data-image-url="{% url 'deploy_image' %}" data-routes-url="{% url 'deploy_routes' %}" data-address-url="{% url 'deploy_address' %}">
         {% csrf_token %}
 
-        <!-- Core Metadata -->
-        <div class="form-row">
+        <section class="form-card">
           <div class="form-group">
-            <label for="name">Deployment Name</label>
-            <input type="text" id="name" name="name" placeholder="e.g. web-app" required />
+            <label for="name">Name</label>
+            <input type="text" id="name" name="name" placeholder="web-app" required maxlength="50" pattern="[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?" title="Letters, digits and dashes" autocomplete="off" spellcheck="false" />
           </div>
-          <div class="form-group">
-            <label for="namespace">Namespace</label>
-            <input type="text" id="namespace" name="namespace" value="default" placeholder="default" />
-          </div>
-        </div>
-
-        <div class="form-row">
-          <div class="form-group">
-            <label for="image">Docker Image</label>
-            <input type="text" id="image" name="image" placeholder="e.g. nginx:latest" required />
-          </div>
-          <div class="form-group">
-            <label for="image_pull_policy">Image Pull Policy</label>
-            <select name="image_pull_policy" id="image_pull_policy">
-              <option value="IfNotPresent">IfNotPresent</option>
-              <option value="Always">Always</option>
-              <option value="Never">Never</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="replicas">Replicas</label>
-          <input type="number" id="replicas" name="replicas" value="1" min="1" required />
-        </div>
-
-        <fieldset>
-          <legend>HTTP health check <span class="list-row-meta">(optional)</span></legend>
-          <div class="form-group">
-            <label for="health_check_url">Health-check URL</label>
-            <input type="url" id="health_check_url" name="health_check_url" maxlength="512" placeholder="https://example.com/health" />
-            <span class="help-text">A GET request is made when deployment status is checked. Any 2xx response is healthy; redirects and other responses are unhealthy.</span>
-          </div>
-        </fieldset>
-
-        <!-- Compute Resource Strategy -->
-        <fieldset>
-          <legend>Resources</legend>
-          <div class="form-row">
+          <div class="form-row deploy-image-row">
             <div class="form-group">
-              <label for="cpuResourceRequest">CPU Request</label>
-              <input type="text" id="cpuResourceRequest" name="cpuResourceRequest" placeholder="e.g. 250m" />
+              <label for="image">Container image</label>
+              <input type="text" id="image" name="image" placeholder="nginx:latest" required autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="image-status" />
             </div>
             <div class="form-group">
-              <label for="memoryResourceRequest">Memory Request</label>
-              <input type="text" id="memoryResourceRequest" name="memoryResourceRequest" placeholder="e.g. 256Mi" />
+              <label for="image_pull_policy">Pull policy</label>
+              <select name="image_pull_policy" id="image_pull_policy">
+                <option value="IfNotPresent">If not present</option>
+                <option value="Always">Always</option>
+                <option value="Never">Never</option>
+              </select>
             </div>
           </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label for="cpuResourceLimit">CPU Limit</label>
-              <input type="text" id="cpuResourceLimit" name="cpuResourceLimit" placeholder="e.g. 500m" />
-            </div>
-            <div class="form-group">
-              <label for="memoryResourceLimit">Memory Limit</label>
-              <input type="text" id="memoryResourceLimit" name="memoryResourceLimit" placeholder="e.g. 512Mi" />
-            </div>
-          </div>
-        </fieldset>
+          <p class="deploy-status" id="image-status" role="status" hidden></p>
+        </section>
 
-        <!-- note: make it show/hide storage options in the future depending on whether the checkbox was clicked -->
-        <fieldset>
-          <legend>Storage</legend>
-          <div class="form-group checkbox-group">
-            <input type="checkbox" id="use_persistent_storage" name="use_persistent_storage" value="true" />
-            <label for="use_persistent_storage" style="margin: 0">Use Persistent Storage</label>
-          </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label for="storage_size">storage size</label>
-              <input type="text" id="storage_size" name="storage_size" placeholder="e.g. 1Gi" />
-            </div>
-            <div class="form-group">
-              <label for="storage_mount_path">mount path</label>
-              <input type="text" id="storage_mount_path" name="storage_mount_path" placeholder="e.g. /data" />
-              <span class="help-text">container mount path (e.g. for postgres: /var/lib/postgresql/data).</span>
-            </div>
-          </div>
-        </fieldset>
+        <div class="accordions">
+          <details class="accordion" id="section-networking">
+            <summary><span>Networking</span><span class="accordion-summary" data-summary="networking"></span></summary>
+            <div class="accordion-body">
+              <div class="segmented" role="tablist" aria-label="Networking">
+                <button type="button" role="tab" id="tab-internal" data-network-tab="internal" aria-controls="panel-internal" aria-selected="true">Internal</button>
+                <button type="button" role="tab" id="tab-public" data-network-tab="public" aria-controls="panel-public" aria-selected="false" tabindex="-1">Public</button>
+              </div>
+              <input type="hidden" name="ports" />
+              <input type="hidden" name="public_routes" />
 
-        <!-- Networking & Variables -->
-        <div class="form-group">
-          <label for="ports">Port Map Configuration</label>
-          <input type="text" id="ports" name="ports" placeholder="e.g. 80:80,8080:0" />
-          <span class="help-text"
-            >Comma-separated mappings -> containerPort:servicePort. Use 0 if the port shouldn't be exposed.</span
-          >
+              <div role="tabpanel" id="panel-internal" aria-labelledby="tab-internal" class="network-panel">
+                <p class="help-text">Ports that other deployments in the cluster can connect to.</p>
+                <div data-port-list></div>
+                <button type="button" class="button-secondary accordion-add" data-add-port>+ Add port</button>
+                <label class="checkbox-group" for="expose_externally">
+                  <input type="checkbox" id="expose_externally" name="expose_externally" value="true" />
+                  <span>Also open these ports on the machines<br /><span class="help-text">Devices on your network can then connect to them (a LoadBalancer Service).</span></span>
+                </label>
+              </div>
+
+              <div role="tabpanel" id="panel-public" aria-labelledby="tab-public" class="network-panel" hidden>
+                <p class="help-text">Addresses on your domains, through a Cloudflare tunnel. Web addresses always get HTTPS.</p>
+                <p class="deploy-status" data-routes-status role="status" hidden></p>
+                <div data-address-list></div>
+                <button type="button" class="button-secondary accordion-add" data-add-address disabled>+ Add address</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="accordion" id="section-scaling">
+            <summary><span>Scaling &amp; replicas</span><span class="accordion-summary" data-summary="scaling">1 replica</span></summary>
+            <div class="accordion-body">
+              <div class="form-group">
+                <label for="replicas">Replicas</label>
+                <input type="number" id="replicas" name="replicas" value="1" min="1" step="1" required />
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="cpuResourceRequest">CPU request</label>
+                  <input type="text" id="cpuResourceRequest" name="cpuResourceRequest" placeholder="250m" />
+                </div>
+                <div class="form-group">
+                  <label for="cpuResourceLimit">CPU limit</label>
+                  <input type="text" id="cpuResourceLimit" name="cpuResourceLimit" placeholder="500m" />
+                </div>
+                <div class="form-group">
+                  <label for="memoryResourceRequest">Memory request</label>
+                  <input type="text" id="memoryResourceRequest" name="memoryResourceRequest" placeholder="256Mi" />
+                </div>
+                <div class="form-group">
+                  <label for="memoryResourceLimit">Memory limit</label>
+                  <input type="text" id="memoryResourceLimit" name="memoryResourceLimit" placeholder="512Mi" />
+                </div>
+              </div>
+              <span class="help-text">Per replica. A request is reserved on the machine; a limit is the most it can use.</span>
+            </div>
+          </details>
+
+          <details class="accordion" id="section-variables">
+            <summary><span>Variables</span><span class="accordion-summary" data-summary="variables">None</span></summary>
+            <div class="accordion-body">
+            <div class="form-group env-editor" data-env-editor>
+              <div class="env-editor-heading">
+                <span class="env-editor-label" id="env-label">Environment variables</span>
+                <div class="env-mode-toggle" role="tablist" aria-labelledby="env-label">
+                  <button type="button" role="tab" data-env-mode="rows" aria-selected="true">Key / value</button>
+                  <button type="button" role="tab" data-env-mode="paste" aria-selected="false">Paste .env</button>
+                </div>
+              </div>
+              <input type="hidden" name="env_vars" data-env-output />
+
+              <div data-env-panel="rows">
+                <div class="env-rows" data-env-rows></div>
+                <p class="env-empty help-text" data-env-empty>No variables yet.</p>
+                <button type="button" class="button-secondary env-add" data-env-add>+ Add variable</button>
+                <span class="help-text">Tip: paste a whole .env file into a name field to fill in several rows at once.</span>
+              </div>
+
+              <div class="hidden" data-env-panel="paste">
+                <textarea class="env-paste" rows="8" spellcheck="false" aria-label="Paste .env file" placeholder="# Paste your .env file&#10;ENV=production&#10;DEBUG=false&#10;DATABASE_URL=&quot;postgres://user:pass@db:5432/app&quot;" data-env-paste></textarea>
+                <span class="help-text">One KEY=value per line. Comments (#), blank lines, quotes and <code>export</code> are fine.</span>
+              </div>
+
+              <div class="error-flash hidden" role="alert" data-env-error></div>
+            </div>
+            </div>
+          </details>
+
+          <details class="accordion" id="section-command">
+            <summary><span>Start command</span><span class="accordion-summary" data-summary="command">Image default</span></summary>
+            <div class="accordion-body">
+              <div class="form-group">
+                <label for="start-command">Command</label>
+                <input type="text" class="mono-input" id="start-command" placeholder="The image's own" autocomplete="off" autocapitalize="off" spellcheck="false" />
+              </div>
+              <div class="form-group">
+                <label for="start-args">Arguments</label>
+                <input type="text" class="mono-input" id="start-args" placeholder="The image's own" autocomplete="off" autocapitalize="off" spellcheck="false" />
+              </div>
+              <span class="help-text">Quote what has spaces in it. This isn't run in a shell: for <code>&amp;&amp;</code> or <code>$VARIABLES</code>, use the command <code>/bin/sh -c</code> and put the rest in quotes under arguments.</span>
+              <button type="button" class="button-secondary accordion-add" data-reset-command hidden>Reset to the image's own</button>
+            </div>
+          </details>
+
+          <details class="accordion" id="section-health">
+            <summary><span>Health check</span><span class="accordion-summary" data-summary="health">Off</span></summary>
+            <div class="accordion-body">
+              {% include "partials/health_check_fields.html" %}
+              <div class="form-group">
+                <label for="health_check_url">Also check a URL <span class="list-row-meta">(optional)</span></label>
+                <input type="url" id="health_check_url" name="health_check_url" maxlength="512" placeholder="https://example.com/health" />
+                <span class="help-text">The console requests it from outside the cluster. Anything but a 2xx response shows the deployment as critical.</span>
+              </div>
+            </div>
+          </details>
+
+          <details class="accordion" id="section-storage">
+            <summary><span>Storage</span><span class="accordion-summary" data-summary="storage">None</span></summary>
+            <div class="accordion-body storage-fields">
+              <label class="checkbox-group" for="use_persistent_storage">
+                <input type="checkbox" id="use_persistent_storage" name="use_persistent_storage" value="true" />
+                <span>Keep files when the container restarts</span>
+              </label>
+              <div class="form-row" data-storage-fields>
+                <div class="form-group">
+                  <label for="storage_size">Size</label>
+                  <input type="text" id="storage_size" name="storage_size" placeholder="1Gi" />
+                </div>
+                <div class="form-group">
+                  <label for="storage_mount_path">Folder in the container</label>
+                  <input type="text" id="storage_mount_path" name="storage_mount_path" placeholder="/data" />
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
 
-        <div class="form-group env-editor" data-env-editor>
-          <div class="env-editor-heading">
-            <span class="env-editor-label" id="env-label">Environment Variables</span>
-            <div class="env-mode-toggle" role="tablist" aria-labelledby="env-label">
-              <button type="button" role="tab" data-env-mode="rows" aria-selected="true">Key / value</button>
-              <button type="button" role="tab" data-env-mode="paste" aria-selected="false">Paste .env</button>
-            </div>
-          </div>
-          <input type="hidden" name="env_vars" data-env-output />
-
-          <div data-env-panel="rows">
-            <div class="env-rows" data-env-rows></div>
-            <p class="env-empty help-text" data-env-empty>No variables yet.</p>
-            <button type="button" class="button-secondary env-add" data-env-add>+ Add variable</button>
-            <span class="help-text">Tip: paste a whole .env file into a name field to fill in several rows at once.</span>
-          </div>
-
-          <div class="hidden" data-env-panel="paste">
-            <textarea class="env-paste" rows="8" spellcheck="false" aria-label="Paste .env file" placeholder="# Paste your .env file&#10;ENV=production&#10;DEBUG=false&#10;DATABASE_URL=&quot;postgres://user:pass@db:5432/app&quot;" data-env-paste></textarea>
-            <span class="help-text">One KEY=value per line. Comments (#), blank lines, quotes and <code>export</code> are fine.</span>
-          </div>
-
-          <div class="error-flash hidden" role="alert" data-env-error></div>
-        </div>
-
-        <div class="form-group checkbox-group">
-          <input type="checkbox" id="expose_externally" name="expose_externally" value="true" />
-          <label for="expose_externally">Set up a Service to Expose Internal Ports</label>
-        </div>
-
-        <button type="submit">Deploy</button>
+        <div class="error-flash" id="deploy-error" role="alert" hidden></div>
+        <div class="form-actions"><button type="submit" id="deploy-submit">Deploy</button></div>
       </form>
     </main>
+
+    <template id="port-row">
+      <div class="port-row" data-port-row>
+        <div class="form-group"><label>Container port</label><input type="number" data-field="port" min="1" max="65535" step="1" placeholder="8080" required /></div>
+        <div class="form-group"><label>Reachable at</label><div class="port-address"><code data-service-name></code><input type="number" data-field="service_port" min="1" max="65535" step="1" aria-label="Port it is reachable at" /></div></div>
+        <button type="button" class="icon-button" data-remove aria-label="Remove port" title="Remove">×</button>
+      </div>
+    </template>
+
+    <template id="address-row">
+      <div class="address-row" data-address-row>
+        <div class="address-main">
+          <div class="form-group">
+            <label>Address</label>
+            <div class="address-host">
+              <input type="text" data-field="subdomain" required maxlength="63" pattern="[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?" title="Letters, digits and dashes" placeholder="app" autocomplete="off" autocapitalize="off" spellcheck="false" />
+              <span aria-hidden="true">.</span>
+              <select data-field="zone_id" aria-label="Domain" required></select>
+            </div>
+          </div>
+          <div class="form-group"><label>Container port</label><input type="number" data-field="port" min="1" max="65535" step="1" required /></div>
+          <button type="button" class="icon-button" data-remove aria-label="Remove address" title="Remove">×</button>
+        </div>
+        <div class="address-options">
+          <div class="form-group">
+            <label>Protocol</label>
+            <select data-field="protocol">
+              <option value="http">HTTP</option>
+              <option value="https">HTTPS (the container has its own TLS)</option>
+              <option value="tcp">TCP</option>
+              <option value="ssh">SSH</option>
+              <option value="rdp">RDP</option>
+              <option value="smb">SMB</option>
+            </select>
+          </div>
+          <div class="form-group" data-path-field><label>Path <span class="list-row-meta">(optional)</span></label><input type="text" data-field="path" placeholder="/api" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
+          <div class="form-group" data-tunnel-field><label>Tunnel</label><select data-field="tunnel" required></select></div>
+        </div>
+        <p class="deploy-status" data-address-status role="status" hidden></p>
+      </div>
+    </template>
     {% include "_console_footer.html" %}
   </body>
 </html>

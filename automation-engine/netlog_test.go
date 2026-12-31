@@ -101,6 +101,65 @@ func TestNetworkEntryKey(t *testing.T) {
 	}
 }
 
+func TestTrafficMinutes(t *testing.T) {
+	now := mustTime(t, "2026-12-24 10:05").UTC()
+	entry := func(change func(*networkEntry)) networkEntry {
+		e := networkEntry{NetworkRecord: podRecord("u1"), kind: kindDeployment, namespace: "prod", name: "web"}
+		e.Sent, e.Received, e.LastSeen = 10, 100, now.Add(-time.Minute).UnixMilli()
+		if change != nil {
+			change(&e)
+		}
+		return e
+	}
+	minutes := trafficMinutes{}
+	minutes.add(entry(nil), now)
+	minutes.add(entry(func(e *networkEntry) { e.Direction = "in" }), now)
+	minutes.add(entry(func(e *networkEntry) { e.LastSeen = now.Add(time.Hour).UnixMilli() }), now) // a wrong clock
+	for _, change := range []func(*networkEntry){
+		func(e *networkEntry) { e.kind = "service" },
+		func(e *networkEntry) { e.Workload.PodUID = "" },
+		func(e *networkEntry) { e.Tunnel, e.Direction = true, server.NetworkIn },
+		func(e *networkEntry) { e.RemoteIP = "127.0.0.1" },
+		func(e *networkEntry) { e.RemoteIP = "::ffff:127.0.0.1" },
+	} {
+		minutes.add(entry(change), now)
+	}
+	web := func(at time.Time) traffic { return minutes[deploymentMinute{"prod", "web", at}] }
+	if len(minutes) != 2 || web(now.Add(-time.Minute)) != (traffic{200, 20}) || web(now) != (traffic{100, 10}) {
+		t.Errorf("got %+v", minutes)
+	}
+}
+
+func TestIdleDeployments(t *testing.T) {
+	pods := []podOwner{
+		{UID: "u1", Kind: "deployment", Namespace: "prod", Name: "web"},
+		{UID: "u2", Kind: "pod", Namespace: "prod", Name: "job"},
+		{UID: "u3", Kind: "deployment", Namespace: "prod", Name: "elsewhere"},
+	}
+	stubWorkloads(t, func() (*clusterWorkloads, error) { return &clusterWorkloads{Pods: pods}, nil })
+	var n networkCollector
+	now := mustTime(t, "2026-12-24 10:05").UTC()
+	n.names.refresh(now, nil)
+	n.sawPods("box", []server.NetworkRecord{podRecord("u1"), podRecord("u2")})
+
+	minutes := trafficMinutes{}
+	at := n.addIdle("box", minutes, now.Add(5*time.Second))
+	if _, ok := minutes[deploymentMinute{"prod", "web", now}]; !ok || len(minutes) != 1 || !at.Equal(now) {
+		t.Fatalf("got %+v at %v, want only the deployment that is on this machine", minutes, at)
+	}
+	n.seen["box"].idleAt = at
+	if again := n.addIdle("box", minutes, now.Add(15*time.Second)); !again.IsZero() {
+		t.Errorf("recorded the same minute twice")
+	}
+	pods = pods[1:] // scaled to zero
+	n.names.refresh(now.Add(2*workloadsMaxAge), nil)
+	minutes = trafficMinutes{}
+	n.addIdle("box", minutes, now.Add(2*workloadsMaxAge))
+	if len(minutes) != 0 {
+		t.Errorf("got %+v without pods", minutes)
+	}
+}
+
 // Needs a database like TestUsageDatabase does.
 func TestNetworkLogDatabase(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
@@ -118,7 +177,7 @@ func TestNetworkLogDatabase(t *testing.T) {
 	stubWorkloads(t, func() (*clusterWorkloads, error) {
 		return &clusterWorkloads{Pods: []podOwner{{UID: "u1", Kind: "deployment", Namespace: "prod", Name: "web"}}}, nil
 	})
-	if _, err := testPool.Exec(ctx, "TRUNCATE console_networklogentry, console_networklogcollector"); err != nil {
+	if _, err := testPool.Exec(ctx, "TRUNCATE console_networklogentry, console_networklogcollector, console_deploymentnetworkusage"); err != nil {
 		t.Fatal(err)
 	}
 	check := func(what, sql, want string) {
@@ -186,6 +245,9 @@ func TestNetworkLogDatabase(t *testing.T) {
 		extract(epoch FROM first_seen)::bigint || ' ' || extract(epoch FROM last_seen)::bigint
 		FROM console_networklogentry WHERE NOT incoming`, "2 111 1099511627777 deployment web 1798380302 1798380319")
 	check("position", status, "recording b1 4 7")
+	// the visitor's requests aren't counted again; the idle row of now is empty
+	check("traffic", "SELECT string_agg(bytes_sent || ' ' || bytes_received || ' ' || samples, ', ' ORDER BY sampled_at) FROM console_deploymentnetworkusage",
+		"211 2199023255553 1, 0 0 1")
 	check("dropped at", "SELECT dropped_at IS NOT NULL FROM console_networklogcollector", "true")
 
 	collect(false)
@@ -197,6 +259,7 @@ func TestNetworkLogDatabase(t *testing.T) {
 
 	collect(true) // nothing of a failed answer may stay, or it would be counted twice
 	check("still added up once", "SELECT connections FROM console_networklogentry WHERE NOT incoming", "2")
+	check("traffic after a failure", "SELECT sum(bytes_sent) FROM console_deploymentnetworkusage", "211")
 	check("position after a failure", status, "unsupported b1 4 7")
 	collect(false)
 	if last := asked[len(asked)-1]; last != (server.NetworkLogReq{Boot: "b1", After: 4}) {

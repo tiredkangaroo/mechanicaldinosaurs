@@ -5,7 +5,10 @@ import (
 	"crypto/md5"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +70,7 @@ type clusterNames struct {
 	mu        sync.Mutex
 	fetchedAt time.Time
 	pods      map[string]podOwner // by UID; those that are gone stay for the records still to come
+	current   map[string]bool     // UIDs of the pods there are now
 	hosts     map[string]string   // names of the pods and services there are now, by address
 	owners    map[string]podOwner // what those belong to, by address
 	hostPorts map[uint16]podOwner
@@ -99,9 +103,10 @@ func (c *clusterNames) refresh(now time.Time, records []server.NetworkRecord) {
 	if c.pods == nil || len(c.pods) > 10000 {
 		c.pods = map[string]podOwner{}
 	}
+	c.current = map[string]bool{}
 	c.hosts, c.owners, c.hostPorts = map[string]string{}, map[string]podOwner{}, map[uint16]podOwner{}
 	for _, pod := range current.Pods {
-		c.pods[pod.UID] = pod
+		c.pods[pod.UID], c.current[pod.UID] = pod, true
 		if pod.IP != "" {
 			c.hosts[pod.IP] = pod.Name + "." + pod.Namespace
 			c.owners[pod.IP] = pod
@@ -117,6 +122,13 @@ func (c *clusterNames) refresh(now time.Time, records []server.NetworkRecord) {
 			}
 		}
 	}
+}
+
+// running returns what a pod belongs to, and whether it is still there.
+func (c *clusterNames) running(uid string) (podOwner, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pods[uid], c.current[uid]
 }
 
 // networkEntry is a record as it goes in the database.
@@ -182,10 +194,96 @@ VALUES ($1, $2, $3, $4, '', 0, 0)
 ON CONFLICT (machine) DO UPDATE SET
 	status = excluded.status, error = excluded.error, checked_at = excluded.checked_at`
 
+// A minute row is the traffic of all machines the deployment has pods on.
+const addDeploymentNetwork = `
+INSERT INTO console_deploymentnetworkusage AS u (
+	namespace, deployment, resolution, sampled_at, samples,
+	bytes_received, bytes_received_max, bytes_sent, bytes_sent_max
+) VALUES ($1, $2, $3, $4, 1, $5::bigint, $5::bigint, $6::bigint, $6::bigint)
+ON CONFLICT (namespace, deployment, resolution, sampled_at) DO UPDATE SET
+	bytes_received = u.bytes_received + excluded.bytes_received,
+	bytes_received_max = u.bytes_received + excluded.bytes_received,
+	bytes_sent = u.bytes_sent + excluded.bytes_sent,
+	bytes_sent_max = u.bytes_sent + excluded.bytes_sent`
+
+type traffic struct{ received, sent int64 }
+
+// trafficMinutes adds up the traffic of deployments per minute.
+type trafficMinutes map[deploymentMinute]traffic
+
+// add counts a record. A visitor's requests through a tunnel are left out: the same bytes
+// are also in cloudflared's connections to the pod. So is what a pod says to itself.
+func (t trafficMinutes) add(e networkEntry, now time.Time) {
+	if e.kind != kindDeployment || e.Workload.PodUID == "" || e.Tunnel && e.Direction == server.NetworkIn {
+		return
+	}
+	if ip, err := netip.ParseAddr(e.RemoteIP); err == nil && ip.Unmap().IsLoopback() {
+		return
+	}
+	// the counts are of the seconds before LastSeen, whenever the connection was opened
+	at := time.UnixMilli(e.LastSeen)
+	if at.After(now) {
+		at = now // the machine's clock is ahead
+	}
+	key := deploymentMinute{e.namespace, e.name, at.UTC().Truncate(time.Minute)}
+	sum := t[key]
+	t[key] = traffic{sum.received + int64(e.Received), sum.sent + int64(e.Sent)}
+}
+
 // networkCollector copies the daemons' records to the database.
 type networkCollector struct {
 	names     clusterNames
 	lastPrune time.Time
+
+	mu   sync.Mutex
+	seen map[string]*machinePods // by machine
+}
+
+// machinePods are the pods a machine had traffic of. While they are there but silent, their
+// deployments' traffic is recorded as 0, so that it isn't taken for missing.
+type machinePods struct {
+	uids   map[string]bool
+	idleAt time.Time // the last minute that was recorded for all of them
+}
+
+// addIdle adds nothing to the current minute of every deployment with a pod on the machine,
+// which makes a row for it. It reports the minute, or zero if that was already done.
+func (n *networkCollector) addIdle(machine string, minutes trafficMinutes, now time.Time) time.Time {
+	minute := now.UTC().Truncate(time.Minute)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	pods := n.seen[machine]
+	if pods == nil || !pods.idleAt.Before(minute) {
+		return time.Time{}
+	}
+	for uid := range pods.uids {
+		owner, running := n.names.running(uid)
+		if !running {
+			delete(pods.uids, uid)
+			continue
+		}
+		if owner.Kind == kindDeployment {
+			key := deploymentMinute{owner.Namespace, owner.Name, minute}
+			minutes[key] = minutes[key]
+		}
+	}
+	return minute
+}
+
+func (n *networkCollector) sawPods(machine string, records []server.NetworkRecord) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.seen == nil {
+		n.seen = map[string]*machinePods{}
+	}
+	if n.seen[machine] == nil {
+		n.seen[machine] = &machinePods{uids: map[string]bool{}}
+	}
+	for _, r := range records {
+		if r.Workload.PodUID != "" {
+			n.seen[machine].uids[r.Workload.PodUID] = true
+		}
+	}
 }
 
 func (n *networkCollector) run(ctx context.Context) {
@@ -240,24 +338,41 @@ func (n *networkCollector) collect(ctx context.Context, m Machine) error {
 			_, err = pool.Exec(ctx, saveNetworkProblem, m.Name, "unsupported", log.Problem, now)
 			return err
 		}
+		n.names.refresh(now, log.Records)
 		if len(log.Records) > 0 {
-			n.names.refresh(now, log.Records)
 			n.names.refreshRoutes(now, log.Records)
 		}
+		n.sawPods(m.Name, log.Records)
+		minutes := trafficMinutes{}
 		batch := &pgx.Batch{}
 		for _, r := range log.Records {
 			e := n.names.entry(m.Name, r)
+			minutes.add(e, now)
 			batch.Queue(insertNetworkEntry,
 				e.key(m.Name), m.Name, e.kind, e.namespace, e.name, e.Workload.Detail, e.Direction == server.NetworkIn,
 				e.Protocol, e.RemoteHost, e.RemoteIP, int32(e.Port), e.Local, e.Ongoing,
 				int64(e.Connections), int64(e.Sent), int64(e.Received), time.UnixMilli(e.FirstSeen), time.UnixMilli(e.LastSeen),
 				e.Tunnel, e.PublicHost)
 		}
+		var idleAt time.Time
+		if !log.More {
+			idleAt = n.addIdle(m.Name, minutes, now)
+		}
+		// in the same order everywhere, so that two machines' transactions can't deadlock
+		for _, key := range slices.SortedFunc(maps.Keys(minutes), deploymentMinute.compare) {
+			sum := minutes[key]
+			batch.Queue(addDeploymentNetwork, key.namespace, key.deployment, minuteResolution, key.at, sum.received, sum.sent)
+		}
 		batch.Queue(saveNetworkPosition, m.Name, now, log.Boot, int64(log.Next), int64(log.Dropped))
 		if err := inUsageTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 			return tx.SendBatch(ctx, batch).Close()
 		}); err != nil {
 			return err
+		}
+		if !idleAt.IsZero() {
+			n.mu.Lock()
+			n.seen[m.Name].idleAt = idleAt
+			n.mu.Unlock()
 		}
 		if !log.More {
 			return nil

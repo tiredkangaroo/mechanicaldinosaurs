@@ -104,6 +104,9 @@ urlpatterns = [
     path("machine/<str:machine_name>/shell/<str:session_id>/kill", shell_views.kill_shell_session, name="kill_shell_session"),
 
     path('k3/deploy/', k3_views.deploy, name='deploy'),
+    path('k3/deploy/image/', k3_views.deploy_image, name='deploy_image'),
+    path('k3/deploy/routes/', k3_views.deploy_routes, name='deploy_routes'),
+    path('k3/deploy/address/', k3_views.deploy_address, name='deploy_address'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/', k3_views.deployment_detail, name='deployment_detail'),
     path('k3/deployments/<str:namespace>/<str:deployment_name>/data/', k3_views.deployment_detail_data, name='deployment_detail_data'),
     path(

@@ -109,6 +109,7 @@ call fails, the result has `isError: true` and the text says why, for example
 | `delete_vm_shared_file` | DELETE `/machines/{machine}/vms/{vm}/shared-folder/files/` | `vms:write` |
 | `list_deployments` | GET `/deployments/` | `deployments:read` |
 | `get_deployment` | GET `/deployments/{namespace}/{deployment}/` | `deployments:read` |
+| `inspect_image` | GET `/images/inspect/` | `deployments:read` |
 | `create_deployment` | POST `/deployments/` | `deployments:write` |
 | `update_deployment` | PATCH `/deployments/{namespace}/{deployment}/` | `deployments:write` |
 | `delete_deployment` | DELETE `/deployments/{namespace}/{deployment}/` | `deployments:write` |

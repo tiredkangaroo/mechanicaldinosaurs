@@ -1,7 +1,10 @@
+import json
 import re
+import shlex
 from datetime import datetime, timezone as dt_timezone
 from urllib.parse import urlencode, urlparse
 
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse, StreamingHttpResponse
@@ -22,9 +25,15 @@ from .deployment_sync import (
     service_for_deployment,
     validate_health_check_url,
 )
+from .image_inspect import architectures_of, image_problems, inspect_image
 from .models import Deployment, Machine
 from .ops import NotFound, OperationError
-from .tunnels_views import public_routes_for_deployment
+from .tunnels_views import (
+    add_deployment_public_route,
+    check_public_routes,
+    deploy_route_options,
+    public_routes_for_deployment,
+)
 
 DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 IMAGE_PULL_POLICIES = {"IfNotPresent", "Always", "Never"}
@@ -68,6 +77,7 @@ def parse_port_mappings(value):
 
     mappings = []
     seen = set()
+    seen_service = set()
     for container_port, service_port in items:
         try:
             container_port = int(str(container_port).strip())
@@ -78,7 +88,10 @@ def parse_port_mappings(value):
             raise OperationError("ports must be between 1 and 65535")
         if container_port in seen:
             raise OperationError(f"duplicate container port: {container_port}")
+        if service_port in seen_service:
+            raise OperationError(f"duplicate service port: {service_port}")
         seen.add(container_port)
+        seen_service.add(service_port)
         mappings.append((container_port, service_port))
     return mappings
 
@@ -119,6 +132,116 @@ def parse_env(value, separator="\n"):
     return pairs
 
 
+def parse_command(value, field="command"):
+    """Accept a list of strings or a shell-quoted line. Returns a list, or None for the image's own."""
+    if value in (None, "", []):
+        return None
+    if isinstance(value, str):
+        try:
+            value = shlex.split(value)
+        except ValueError as error:
+            raise OperationError(f"{field} can't be read: {str(error).lower()}")
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise OperationError(f"{field} must be a list of strings.")
+    return value or None
+
+
+HEALTH_CHECK_TIMES = {  # field: (default, least)
+    "interval_seconds": (10, 1), "timeout_seconds": (5, 1), "retries": (3, 1), "start_period_seconds": (0, 0),
+}
+HEALTH_CHECK_FIELDS = {
+    "http": {"path", "port"}, "tcp": {"port"}, "command": {"command"},
+}
+
+
+def parse_health_check(value):
+    """Validate the check that Kubernetes runs on each pod. Returns it with defaults, or None.
+
+    ``{"type": "http", "path": "/health", "port": 8080}``, ``{"type": "tcp", "port": 5432}``
+    or ``{"type": "command", "command": ["pg_isready"]}``, plus HEALTH_CHECK_TIMES and
+    ``restart``: whether a container that keeps failing is restarted.
+    """
+    if value in (None, "", {}):
+        return None
+    if not isinstance(value, dict) or value.get("type") not in HEALTH_CHECK_FIELDS:
+        raise OperationError("health_check.type must be http, tcp or command.")
+    kind = value["type"]
+    unknown = set(value) - HEALTH_CHECK_FIELDS[kind] - set(HEALTH_CHECK_TIMES) - {"type", "restart"}
+    if unknown:
+        raise OperationError(f"health_check can't have {', '.join(sorted(unknown))} with type {kind}.")
+    check = {"type": kind}
+    if "port" in HEALTH_CHECK_FIELDS[kind]:
+        check["port"] = _positive_int(value.get("port"), "the health check's port")
+        if check["port"] > 65535:
+            raise OperationError("ports must be between 1 and 65535")
+    if kind == "http":
+        check["path"] = str(value.get("path") or "/").strip()
+        if not check["path"].startswith("/") or any(char.isspace() for char in check["path"]):
+            raise OperationError("the health check's path must start with / and have no spaces.")
+    if kind == "command":
+        check["command"] = parse_command(value.get("command"), "the health check's command")
+        if not check["command"]:
+            raise OperationError("the health check needs a command.")
+    for field, (default, least) in HEALTH_CHECK_TIMES.items():
+        given = value.get(field)
+        try:
+            check[field] = default if given in (None, "") else int(given)
+        except (TypeError, ValueError):
+            raise OperationError(f"health_check.{field} must be a whole number")
+        if not least <= check[field] <= 86400:
+            raise OperationError(f"health_check.{field} must be between {least} and 86400")
+    if not isinstance(value.get("restart", False), bool):
+        raise OperationError("health_check.restart must be true or false")
+    check["restart"] = value.get("restart", False)
+    return check
+
+
+def health_check_probes(check):
+    """The container's readiness and liveness probes for a check from parse_health_check."""
+    if not check:
+        return None, None
+
+    def probe(delay):
+        return client.V1Probe(
+            http_get=client.V1HTTPGetAction(path=check["path"], port=check["port"]) if check["type"] == "http" else None,
+            tcp_socket=client.V1TCPSocketAction(port=check["port"]) if check["type"] == "tcp" else None,
+            _exec=client.V1ExecAction(command=check["command"]) if check["type"] == "command" else None,
+            initial_delay_seconds=delay,
+            period_seconds=check["interval_seconds"],
+            timeout_seconds=check["timeout_seconds"],
+            failure_threshold=check["retries"],
+        )
+    # only being restarted has to wait: a pod that isn't ready yet just gets no traffic
+    return probe(None), probe(check["start_period_seconds"] or None) if check["restart"] else None
+
+
+def describe_health_check(container):
+    """The opposite of health_check_probes. Type "custom" is for probes made elsewhere that don't fit."""
+    readiness = getattr(container, "readiness_probe", None)
+    liveness = getattr(container, "liveness_probe", None)
+    probe = readiness or liveness
+    if not probe:
+        return None
+    check = {}
+    http, tcp, command = (getattr(probe, name, None) for name in ("http_get", "tcp_socket", "_exec"))
+    if http and isinstance(http.port, int):
+        check = {"type": "http", "path": http.path or "/", "port": http.port}
+    elif tcp and isinstance(tcp.port, int):
+        check = {"type": "tcp", "port": tcp.port}
+    elif command and command.command:
+        check = {"type": "command", "command": list(command.command)}
+    if not check:
+        return {"type": "custom"}
+    return {
+        **check,
+        "interval_seconds": probe.period_seconds or 10,
+        "timeout_seconds": probe.timeout_seconds or 1,
+        "retries": probe.failure_threshold or 3,
+        "start_period_seconds": (liveness.initial_delay_seconds if liveness else None) or 0,
+        "restart": bool(liveness),
+    }
+
+
 def _positive_int(value, field):
     try:
         number = int(value)
@@ -154,13 +277,16 @@ def _health_check(value):
 
 def create_deployment(*, name, image, namespace="default", replicas=1, resources=None,
                       env=None, ports=None, expose_externally=False, image_pull_policy=None,
-                      persistent_storage=None, health_check_url=""):
+                      persistent_storage=None, health_check_url="",
+                      command=None, args=None, health_check=None):
     """Create a Deployment (plus Service and PVC when asked). Returns its name.
 
     ``resources`` is ``{"requests": {"cpu", "memory"}, "limits": {...}}``,
     ``env`` a list of ``(name, value)``, ``ports`` a list of
     ``(container_port, service_port)`` and ``persistent_storage`` either None
-    or ``{"size": "1Gi", "mount_path": "/data"}``.
+    or ``{"size": "1Gi", "mount_path": "/data"}``. ``command`` and ``args`` replace
+    the image's own (its ENTRYPOINT and CMD), and ``health_check`` is described at
+    parse_health_check.
     """
     name = (name or "").lower().strip()
     namespace = (namespace or "default").strip()
@@ -172,6 +298,8 @@ def create_deployment(*, name, image, namespace="default", replicas=1, resources
     replicas = _positive_int(replicas, "replicas")
     image_pull_policy = _pull_policy(image_pull_policy)
     health_check_url = _health_check(health_check_url)
+    command, args = parse_command(command), parse_command(args, "args")
+    readiness_probe, liveness_probe = health_check_probes(parse_health_check(health_check))
     env = env or []
     ports = ports or []
     resources = resources or {}
@@ -218,6 +346,10 @@ def create_deployment(*, name, image, namespace="default", replicas=1, resources
     container = client.V1Container(
         name=f"{name}-container",
         image=image,
+        command=command,
+        args=args,
+        readiness_probe=readiness_probe,
+        liveness_probe=liveness_probe,
         ports=container_ports or None,
         env=[client.V1EnvVar(name=k, value=v) for k, v in env] or None,
         resources=client.V1ResourceRequirements(requests=requests_ or None, limits=limits or None),
@@ -320,6 +452,10 @@ def deployment_details(namespace, deployment_name, request=None):
         containers.append({
             "name": c.name,
             "command": c.command,
+            "args": c.args,
+            "command_text": shlex.join(c.command or []),
+            "args_text": shlex.join(c.args or []),
+            "health_check": describe_health_check(c),
             "image": c.image,
             "ports": c.ports,
             "env_from": c.env_from,
@@ -367,8 +503,11 @@ def deployment_details(namespace, deployment_name, request=None):
             machine_aliases[machine_host.casefold()] = machine.name
 
     node_machine_names = {}
+    architectures = {}
     try:
-        for node in k3.kube_core_api.list_node().items:
+        nodes = k3.kube_core_api.list_node().items
+        architectures = architectures_of(nodes)
+        for node in nodes:
             node_identifiers = {
                 (node.metadata.name or "").casefold(),
                 ((node.metadata.labels or {}).get("kubernetes.io/hostname") or "").casefold(),
@@ -410,8 +549,18 @@ def deployment_details(namespace, deployment_name, request=None):
                 "volumes": pod.spec.volumes,
             })
 
+    # An image without a version for the nodes only shows as "can't pull image" (or as a
+    # crash), so look for that when something isn't running.
+    problems = []
+    if desired_replicas and ready_replicas < desired_replicas:
+        pod_spec = deployment.spec.template.spec
+        problems = image_problems(
+            [c.image for c in [*(pod_spec.init_containers or []), *(pod_spec.containers or [])]], architectures,
+        )
+
     return {
         "deployment": deploy_data,
+        "image_problems": problems,
         "containers": containers,
         "service_name": service_name,
         "service_ports": service_ports,
@@ -428,8 +577,10 @@ def update_deployment_spec(namespace, deployment_name, changes):
     ``replicas``, ``strategy``, ``image``, ``image_pull_policy``,
     ``resources`` (``{"requests": {"cpu": ..}, "limits": {..}}``; an empty
     value removes that entry), ``ports`` (list of ``(container, service)``;
-    an empty list removes the Service) and ``env`` (list of ``(name, value)``;
-    replaces every literal variable, keeping Secret/ConfigMap-sourced ones).
+    an empty list removes the Service), ``env`` (list of ``(name, value)``;
+    replaces every literal variable, keeping Secret/ConfigMap-sourced ones),
+    ``command`` and ``args`` (empty for the image's own) and ``health_check``
+    (see parse_health_check; empty removes it).
     """
     k3.configure()
     try:
@@ -483,6 +634,20 @@ def update_deployment_spec(namespace, deployment_name, changes):
             "limits": resource_limits or None,
         },
     })
+
+    for field in ("command", "args"):
+        if field in changes:
+            container_patch.pop(field, None)
+            if value := parse_command(changes[field], field):
+                container_patch[field] = value
+    if "health_check" in changes:
+        check = parse_health_check(changes["health_check"])
+        # left alone if it's the same, as probes made elsewhere can have more settings
+        if check != describe_health_check(container):
+            for field, probe in zip(("readinessProbe", "livenessProbe"), health_check_probes(check)):
+                container_patch.pop(field, None)
+                if probe:
+                    container_patch[field] = api_client.sanitize_for_serialization(probe)
 
     ports = changes.get("ports")
     if ports is not None:
@@ -694,38 +859,131 @@ def _error_response(request, error):
     return HttpResponse(error.message, status=error.status)
 
 
+def _health_check_from_form(post):
+    """The fields of partials/health_check_fields.html, for parse_health_check."""
+    kind = post.get("health_check_type", "none")
+    if kind == "none":
+        return None
+    return {
+        "type": kind,
+        **{field: post.get(f"health_check_{field}", "") for field in HEALTH_CHECK_FIELDS.get(kind, ())},
+        **{field: post.get(f"health_check_{field}", "") for field in HEALTH_CHECK_TIMES},
+        "restart": post.get("health_check_restart") == "true",
+    }
+
+
+def _public_routes_from_form(post, ports):
+    """The form's public addresses, and ports with those that only an address uses added."""
+    try:
+        routes = json.loads(post.get("public_routes") or "[]")
+    except ValueError:
+        routes = None
+    if not isinstance(routes, list) or not all(isinstance(route, dict) for route in routes):
+        raise OperationError("the public addresses couldn't be read")
+    service_ports = dict(ports)
+    for route in routes:
+        port = _positive_int(route.get("port"), "a public address's port")
+        service_ports.setdefault(port, port)
+        route["service_port"] = service_ports[port]
+    return routes, parse_port_mappings([list(mapping) for mapping in service_ports.items()])
+
+
+def _deploy_from_form(request):
+    """Create what the new deployment form describes. Returns the page to go to."""
+    post = request.POST
+    use_storage = post.get('use_persistent_storage') == 'true'
+    routes, ports = _public_routes_from_form(post, parse_port_mappings(post.get('ports')))
+    options = dict(
+        name=post.get('name'),
+        image=post.get('image'),
+        replicas=post.get('replicas', 1),
+        resources={
+            "requests": {"cpu": post.get('cpuResourceRequest'), "memory": post.get('memoryResourceRequest')},
+            "limits": {"cpu": post.get('cpuResourceLimit'), "memory": post.get('memoryResourceLimit')},
+        },
+        # The env editor submits KEY=value pairs joined by commas.
+        env=parse_env(post.get('env_vars'), separator=","),
+        ports=ports,
+        expose_externally=post.get('expose_externally') == 'true',
+        image_pull_policy=post.get('image_pull_policy'),
+        persistent_storage={
+            "size": post.get('storage_size'),
+            "mount_path": post.get('storage_mount_path'),
+        } if use_storage else None,
+        health_check_url=post.get("health_check_url", ""),
+        command=post.get("command"),
+        args=post.get("args"),
+        health_check=_health_check_from_form(post),
+    )
+    if routes:
+        check_public_routes(routes)  # before anything is created
+        # for the same hostname, the one without a path has to be there first
+        routes.sort(key=lambda route: bool(route.get("path")))
+    namespace, deployment_name = create_deployment(**options)
+
+    hostnames, failures = [], []
+    for route in routes:
+        try:
+            hostnames.append(add_deployment_public_route(namespace, deployment_name, route))
+        except OperationError as error:
+            # the deployment is there, so say what's missing on its page
+            failures.append(error.message)
+            messages.error(
+                request, f"Could not create the public address {route.get('subdomain', '')}: {error.message}")
+    audit.annotate(
+        request, context={"deployment_name": deployment_name, "namespace": namespace},
+        metadata={
+            key: value for key, value in
+            {"public_hostnames": hostnames, "public_address_errors": failures}.items() if value
+        },
+    )
+    return reverse('deployment_detail', kwargs={"namespace": namespace, "deployment_name": deployment_name})
+
+
 @login_required
 def deploy(request):
     if request.method != 'POST':
         return render(request, 'deploy.html')
 
-    post = request.POST
+    # The form is sent by deploy.js, which stays on the page to show what's wrong.
+    wants_json = "application/json" in request.headers.get("Accept", "")
     try:
-        use_storage = post.get('use_persistent_storage') == 'true'
-        namespace, deployment_name = create_deployment(
-            name=post.get('name'),
-            image=post.get('image'),
-            namespace=post.get('namespace') or 'default',
-            replicas=post.get('replicas', 1),
-            resources={
-                "requests": {"cpu": post.get('cpuResourceRequest'), "memory": post.get('memoryResourceRequest')},
-                "limits": {"cpu": post.get('cpuResourceLimit'), "memory": post.get('memoryResourceLimit')},
-            },
-            # The env editor submits KEY=value pairs joined by commas.
-            env=parse_env(post.get('env_vars'), separator=","),
-            ports=parse_port_mappings(post.get('ports')),
-            expose_externally=post.get('expose_externally') == 'true',
-            image_pull_policy=post.get('image_pull_policy'),
-            persistent_storage={
-                "size": post.get('storage_size'),
-                "mount_path": post.get('storage_mount_path'),
-            } if use_storage else None,
-            health_check_url=post.get("health_check_url", ""),
-        )
+        url = _deploy_from_form(request)
     except OperationError as error:
-        return _error_response(request, error)
-    audit.annotate(request, context={"deployment_name": deployment_name, "namespace": namespace})
-    return redirect('deployment_detail', namespace=namespace, deployment_name=deployment_name)
+        if not wants_json:
+            return _error_response(request, error)
+        audit.annotate(request, error=error.message)
+        return JsonResponse({"error": error.message}, status=error.status)
+    return JsonResponse({"url": url}, status=201) if wants_json else redirect(url)
+
+
+@login_required
+@never_cache
+@require_GET
+def deploy_image(request):
+    """What the new deployment form fills in, and whether the nodes can run the image."""
+    return JsonResponse(inspect_image(request.GET.get("image", "")))
+
+
+@login_required
+@never_cache
+@require_GET
+def deploy_routes(request):
+    try:
+        return JsonResponse(deploy_route_options())
+    except OperationError as error:
+        return JsonResponse({"error": error.message}, status=error.status)
+
+
+@login_required
+@never_cache
+@require_GET
+def deploy_address(request):
+    """Whether a public address is still free."""
+    try:
+        return JsonResponse({"available": True, "hostname": check_public_routes([request.GET])[0]})
+    except OperationError as error:
+        return JsonResponse({"available": False, "error": error.message}, status=200 if error.status < 500 else error.status)
 
 
 @login_required
@@ -762,6 +1020,9 @@ def deployment_detail_data(request, namespace, deployment_name):
     context["public_route_delete_url"] = reverse(
         "delete_deployment_public_route", kwargs={"namespace": namespace, "deployment_name": deployment_name},
     )
+    for container in context["containers"]:
+        check = container.get("health_check") or {}
+        container["health_check_command"] = shlex.join(check.get("command") or [])
     context["ports_text"] = ", ".join(f"{p['target_port']}:{p['port']}" for p in context["service_ports"])
     return JsonResponse({
         name: render_to_string(f"partials/deployment_{name}.html", context, request=request)
@@ -821,8 +1082,11 @@ def update_deployment(request, namespace, deployment_name):
             changes["strategy"] = post["strategy"]
         if post.get("image", "").strip():
             changes["image"] = post["image"]
-        if "image_pull_policy" in post:
-            changes["image_pull_policy"] = post["image_pull_policy"]
+        for field in ("image_pull_policy", "command", "args"):
+            if field in post:
+                changes[field] = post[field]
+        if post.get("health_check_type", "custom") != "custom":
+            changes["health_check"] = None if post["health_check_type"] == "none" else _health_check_from_form(post)
         update_deployment_spec(namespace, deployment_name, changes)
     except OperationError as error:
         return _error_response(request, error)

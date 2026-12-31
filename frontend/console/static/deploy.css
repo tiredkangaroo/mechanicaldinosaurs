@@ -1,0 +1,90 @@
+/* The new deployment page, and what the deployment page shares with it */
+.deploy-form { display: flex; flex-direction: column; gap: 16px; }
+.deploy-form [hidden] { display: none; }
+.deploy-form .error-flash { margin: 0; }
+.deploy-image-row { grid-template-columns: minmax(0, 1fr) 170px; }
+.mono-input { font-family: var(--font-mono); }
+
+.notice-warning { margin: 0 0 16px; border-radius: 8px; padding: 12px 14px; background: var(--app-highlight); color: var(--app-ink); font-size: 13px; overflow-wrap: anywhere; }
+.notice-warning strong { display: block; }
+.deploy-status { margin: 0; color: var(--app-muted); font-size: 13px; overflow-wrap: anywhere; }
+.deploy-status[data-state="ok"] { color: var(--app-green); }
+.deploy-status[data-state="error"] { color: var(--app-danger); }
+.deploy-status[data-state="warning"] { border-radius: 8px; padding: 10px 14px; background: var(--app-highlight); color: var(--app-ink); }
+.deploy-status[data-state="blocked"] { border-radius: 8px; padding: 10px 14px; background: var(--app-danger-soft); color: var(--app-danger); }
+
+.container-block fieldset.deployment-editable { margin-block: 16px; }
+
+.accordions { overflow: hidden; border-radius: 10px; background: var(--app-surface-soft); }
+.accordion + .accordion { border-top: 1px solid var(--app-line); }
+.accordion > summary {
+    display: flex; align-items: center; gap: 14px; min-height: 54px; padding: 12px 23px;
+    font-size: 14px; font-weight: 500; list-style: none; cursor: pointer;
+}
+.accordion > summary::-webkit-details-marker { display: none; }
+.accordion > summary::after {
+    width: 7px; height: 7px; flex: none; margin: -4px 3px 0 0; border: solid var(--app-muted); border-width: 0 1.5px 1.5px 0;
+    content: ""; transform: rotate(45deg); transition: transform 150ms ease;
+}
+.accordion[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
+.accordion > summary:hover { background: color-mix(in srgb, var(--app-ink) 3%, var(--app-surface-soft)); }
+.accordion > summary:focus-visible { outline: 2px solid color-mix(in srgb, var(--app-accent) 55%, transparent); outline-offset: -3px; }
+.accordion > summary > span:first-child { flex: none; }
+.accordion-summary { min-width: 0; margin-left: auto; overflow: hidden; color: var(--app-muted); font-size: 13px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.accordion-body { display: flex; flex-direction: column; gap: 17px; padding: 6px 23px 23px; }
+.accordion-body input:not([type="checkbox"]), .accordion-body select, .accordion-body textarea { width: 100%; }
+.accordion-add { width: max-content; }
+.accordion-body .env-editor { margin: 0; }
+
+.segmented { display: flex; width: max-content; max-width: 100%; gap: 2px; border-radius: 8px; padding: 3px; background: var(--app-fill); }
+.segmented button { min-height: 30px; border: 0; padding: 4px 14px; background: transparent; color: var(--app-muted); font-weight: 400; }
+.segmented button:hover { background: transparent; color: var(--app-ink); }
+.segmented button[aria-selected="true"] { background: var(--app-surface); color: var(--app-ink); font-weight: 500; box-shadow: var(--app-shadow); }
+.network-panel { display: flex; flex-direction: column; gap: 14px; }
+.network-panel > .help-text { margin: 0; }
+.network-panel [data-port-list]:empty, .network-panel [data-address-list]:empty { display: none; }
+
+.port-row { display: grid; grid-template-columns: minmax(0, 160px) minmax(0, 1fr) 32px; align-items: end; gap: 14px; }
+.port-row + .port-row { margin-top: 10px; }
+.port-row + .port-row label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.port-row .icon-button, .address-main .icon-button { margin-bottom: 3px; }
+.port-address { display: flex; align-items: center; gap: 6px; }
+.port-address code { min-width: 0; overflow: hidden; background: transparent; color: var(--app-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.port-address input { width: 100px !important; flex: none; }
+
+.address-row { display: flex; flex-direction: column; gap: 14px; border-radius: 8px; padding: 16px; background: var(--app-surface); }
+.address-row + .address-row { margin-top: 12px; }
+.address-main { display: grid; grid-template-columns: minmax(0, 1fr) 120px 32px; align-items: end; gap: 14px; }
+.address-host { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 7px; }
+.address-host input, .address-host select { font-family: var(--font-mono); font-size: 13px; }
+.address-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; }
+
+.storage-fields:not(:has(#use_persistent_storage:checked)) [data-storage-fields] { display: none; }
+
+.health-check-fields { display: flex; flex-direction: column; gap: 17px; }
+.health-check-target { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 14px; }
+.health-check-target > :last-child:not(:first-child) { grid-column: 2; }
+.health-check-times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.health-check-restart { display: flex; flex-direction: column; gap: 12px; }
+.health-check-restart:not(:has([type="checkbox"]:checked)) .form-group { display: none; }
+.health-check-fields:not(:has(option[value="http"]:checked)) [data-for="http"],
+.health-check-fields:not(:has(option[value="command"]:checked)) [data-for="command"],
+.health-check-fields:has(option:is([value="none"], [value="custom"]):checked) [data-for],
+.health-check-fields:has(option[value="command"]:checked) [data-for="http tcp"] { display: none; }
+.health-check-fields:has(option[value="tcp"]:checked) .health-check-target > :last-child { grid-column: 1; }
+
+@media (max-width: 560px) {
+    .deploy-image-row, .health-check-target { grid-template-columns: minmax(0, 1fr); }
+    .health-check-target > :last-child:not(:first-child) { grid-column: 1; }
+    .accordion > summary { padding-inline: 16px; }
+    .accordion-body { padding-inline: 16px; }
+    .port-row { grid-template-columns: minmax(0, 1fr) 32px; }
+    .port-row > .form-group:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+    .port-row + .port-row { margin-top: 20px; }
+    .port-row + .port-row label { position: static; width: auto; height: auto; clip-path: none; }
+    .address-main { grid-template-columns: minmax(0, 1fr) 32px; }
+    .address-main > .form-group:first-child { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .accordion > summary::after { transition: none; }
+}

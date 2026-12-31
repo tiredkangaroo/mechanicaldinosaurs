@@ -6,7 +6,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import APIKey, AuditLog, DeploymentUsage, Machine, MachineUsage
+from .models import APIKey, AuditLog, DeploymentNetworkUsage, DeploymentUsage, Machine, MachineUsage
 
 DEPLOYMENT = {"namespace": "prod", "deployment_name": "web"}
 
@@ -17,6 +17,13 @@ def deployment_row(at, cpu=100.0, resolution=60, samples=3, **extra):
         "samples": samples, "pod_count": 1, "cpu_millicores": cpu, "cpu_millicores_max": cpu * 2,
         "memory_bytes": 1000, "memory_bytes_max": 2000, "cpu_request_millicores": 250,
         "cpu_limit_millicores": 0, "memory_request_bytes": 0, "memory_limit_bytes": 4000, **extra,
+    })
+
+
+def network_row(at, received=6000, sent=60, resolution=60, samples=1, **extra):
+    return DeploymentNetworkUsage.objects.create(**{
+        "namespace": "prod", "deployment": "web", "resolution": resolution, "sampled_at": at, "samples": samples,
+        "bytes_received": received, "bytes_received_max": received, "bytes_sent": sent, "bytes_sent_max": sent, **extra,
     })
 
 
@@ -80,6 +87,35 @@ class UsageHistoryTests(TestCase):
         response = self.get(range="2h")
         self.assertEqual(response.status_code, 400)
         self.assertIn("1h, 24h", response.json()["error"])
+
+    def test_network_traffic_is_a_rate_next_to_the_usage(self):
+        received = "network_received_bytes_per_second"
+        both = self.minute - timedelta(minutes=10)
+        deployment_row(both, cpu=10)
+        network_row(both)
+        network_row(both + timedelta(minutes=1), received=0, sent=0)
+        network_row(both, received=99, deployment="other")
+        deployment_row(self.minute - timedelta(minutes=1), cpu=20)
+        network_row(self.minute, received=1)  # still being collected
+        data = self.get(range="1h").json()
+        self.assertEqual([p[received] for p in data["points"]], [100, 0, None])
+        self.assertEqual([p["cpu_millicores"] for p in data["points"]], [10, None, 20])
+        self.assertEqual(data["points"][0]["network_sent_bytes_per_second_max"], 1)
+        # the traffic is from too long ago to be shown as the current one
+        self.assertEqual((data["latest"]["cpu_millicores"], data["latest"][received]), (20, None))
+        network_row(self.minute - timedelta(minutes=4), received=600)
+        self.assertEqual(self.get(range="1h").json()["latest"][received], 10)
+
+    def test_network_traffic_over_longer_ranges(self):
+        start = self.minute - timedelta(hours=1)
+        start -= timedelta(minutes=start.minute % 5)
+        network_row(start, received=6000)
+        network_row(start + timedelta(minutes=1), received=0)
+        point = self.get(range="24h").json()["points"][0]
+        self.assertEqual(point["network_received_bytes_per_second"], 50)
+        self.assertEqual(point["network_received_bytes_per_second_max"], 100)
+        network_row(self.minute.replace(minute=0) - timedelta(days=2), resolution=3600, samples=60)
+        self.assertEqual(self.get(range="7d").json()["points"][0]["network_received_bytes_per_second"], 100)
 
     def test_machine_history(self):
         url = {"name": "machine_metrics_history", "kwargs": {"machine_name": "box"}}

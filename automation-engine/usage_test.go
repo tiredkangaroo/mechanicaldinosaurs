@@ -91,7 +91,7 @@ func TestUsageDatabase(t *testing.T) {
 			t.Errorf("%s = %v, want %v", what, got, want)
 		}
 	}
-	exec("TRUNCATE console_deploymentusage, console_machineusage")
+	exec("TRUNCATE console_deploymentusage, console_machineusage, console_deploymentnetworkusage")
 
 	hour := time.Now().UTC().Truncate(time.Hour).Add(-3 * time.Hour)
 	u := newUsageRecorder()
@@ -125,7 +125,7 @@ func TestUsageDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 { // rolling up again must not change anything
-		if err := rollupUsage(ctx, time.Time{}); err != nil {
+		if err := rollupUsage(ctx, time.Time{}, time.Time{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -134,6 +134,21 @@ func TestUsageDatabase(t *testing.T) {
 	check("hourly peak", number("SELECT cpu_millicores_max FROM console_deploymentusage WHERE resolution = 3600"), 700)
 	check("hourly machine cpu", number("SELECT cpu_percent FROM console_machineusage WHERE resolution = 3600"), 25)
 	check("hourly temperature", number("SELECT cpu_temp FROM console_machineusage WHERE resolution = 3600"), 50)
+
+	const network = `INSERT INTO console_deploymentnetworkusage (namespace, deployment, resolution, sampled_at, samples,
+		bytes_received, bytes_received_max, bytes_sent, bytes_sent_max) VALUES ('prod', 'web', 60, $1, 1, $2, $2, 1, 1)`
+	exec(network, hour, 100)
+	exec(network, hour.Add(time.Minute), 0)
+	exec(network, hour.Add(-7*24*time.Hour), 5)
+	exec(network, time.Now().UTC().Truncate(time.Minute), 7) // still being collected
+	if err := rollupUsage(ctx, time.Now(), time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	const hourly = " FROM console_deploymentnetworkusage WHERE resolution = 3600"
+	check("network hours", number("SELECT count(*)"+hourly), 2)
+	check("network average", number("SELECT bytes_received"+hourly+" AND sampled_at = $1", hour), 50)
+	check("network peak", number("SELECT bytes_received_max"+hourly+" AND sampled_at = $1", hour), 100)
+	check("network minutes", number("SELECT samples"+hourly+" AND sampled_at = $1", hour), 2)
 
 	// minutes go after a week and hours after 30 days; whole hours stay together
 	now := time.Now()
@@ -148,6 +163,7 @@ func TestUsageDatabase(t *testing.T) {
 	if err := pruneUsage(ctx, now); err != nil {
 		t.Fatal(err)
 	}
+	check("network minutes kept", number("SELECT count(*) FROM console_deploymentnetworkusage WHERE resolution = 60"), 3)
 	check("minutes kept", number("SELECT count(*) FROM console_machineusage WHERE machine = 'old' AND resolution = 60"), 1)
 	check("hours kept", number("SELECT count(*) FROM console_machineusage WHERE machine = 'old' AND resolution = 3600"), 1)
 

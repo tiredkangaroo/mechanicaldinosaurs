@@ -205,6 +205,12 @@ EVENTS = {
             "deployment", "{namespace}/{deployment_name}", fields=DEPLOY_FIELDS,
         ),
     },
+    # The start command and health check command aren't recorded: they can contain secrets.
+    "deploy_image": Event("image.inspected", "Looked up a container image", fields=("image",)),
+    "deploy_routes": Event("network.public_route_options_viewed", "Viewed public address options for a new deployment"),
+    "deploy_address": Event(
+        "network.public_address_checked", "Checked whether a public address is free", fields=("subdomain", "path", "protocol"),
+    ),
     "deployment_detail": Event("deployment.viewed", "Viewed deployment {deployment_name} in {namespace}", *DEPLOYMENT),
     "deployment_detail_data": Event(
         "deployment.data_loaded", "Loaded details of deployment {deployment_name} in {namespace}", *DEPLOYMENT,
@@ -331,6 +337,7 @@ API_EVENTS = {
         "GET": Event("deployment.list_viewed", "Listed deployments"),
         "POST": EVENTS["deploy"]["POST"],
     },
+    "api_image": EVENTS["deploy_image"],
     "api_deployment": {
         "GET": EVENTS["deployment_detail"],
         "PATCH": EVENTS["update_deployment"],

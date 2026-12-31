@@ -33,7 +33,36 @@
       </div>
     </div>
     {% endif %}
-    {% if container.command %}<dl class="detail-list"><dt>Command</dt><dd><code>{{ container.command }}</code></dd></dl>{% endif %}
+    {% if container.command or container.args or container.health_check %}
+    <dl class="detail-list{% if forloop.first %} deployment-readonly{% endif %}">
+      {% if container.command %}<dt>Command</dt><dd><code>{{ container.command_text }}</code></dd>{% endif %}
+      {% if container.args %}<dt>Arguments</dt><dd><code>{{ container.args_text }}</code></dd>{% endif %}
+      {% with check=container.health_check %}{% if check %}
+      <dt>Health check</dt>
+      <dd><code>{% if check.type == "http" %}HTTP {{ check.path }} on port {{ check.port }}{% elif check.type == "tcp" %}TCP port {{ check.port }}{% elif check.type == "command" %}{{ container.health_check_command }}{% else %}Set in Kubernetes{% endif %}</code>{% if check.interval_seconds %} · every {{ check.interval_seconds }}s{% endif %}{% if check.restart %} · restarts when it fails{% endif %}</dd>
+      {% endif %}{% endwith %}
+    </dl>
+    {% endif %}
+    {% if forloop.first %}
+    <fieldset class="deployment-editable hidden">
+      <legend>Start command</legend>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="deployment-command">Command</label>
+          <input class="mono-input" id="deployment-command" form="deployment-update-form" name="command" value="{{ container.command_text }}" placeholder="The image's own" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        </div>
+        <div class="form-group">
+          <label for="deployment-args">Arguments</label>
+          <input class="mono-input" id="deployment-args" form="deployment-update-form" name="args" value="{{ container.args_text }}" placeholder="The image's own" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        </div>
+      </div>
+      <span class="help-text">If you set a command, also set its arguments: the image's own aren't used then.</span>
+    </fieldset>
+    <fieldset class="deployment-editable hidden">
+      <legend>Health check</legend>
+      {% include "partials/health_check_fields.html" with check=container.health_check command_text=container.health_check_command form_id="deployment-update-form" %}
+    </fieldset>
+    {% endif %}
     {% if container.ports %}
     <h4>Ports</h4>
     {% for port in container.ports %}

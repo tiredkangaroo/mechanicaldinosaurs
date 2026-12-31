@@ -10,7 +10,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 
 from .machine_views import get_machine
-from .models import DeploymentUsage, MachineUsage, ResourceUsage
+from .models import DeploymentNetworkUsage, DeploymentUsage, MachineUsage, ResourceUsage
 from .ops import OperationError
 
 # range: (how far back, which rows to read, seconds per returned point)
@@ -26,6 +26,9 @@ DEPLOYMENT_FIELDS = (
     "pod_count", "cpu_millicores", "cpu_millicores_max", "memory_bytes", "memory_bytes_max",
     "cpu_request_millicores", "cpu_limit_millicores", "memory_request_bytes", "memory_limit_bytes",
 )
+NETWORK_FIELDS = ("bytes_received", "bytes_received_max", "bytes_sent", "bytes_sent_max")
+# The engine collects a minute's traffic for a moment after it ended; until then it looks too low.
+NETWORK_DELAY = timedelta(seconds=80)
 MACHINE_FIELDS = (
     "cpu_percent", "cpu_percent_max", "cpu_temp", "cpu_temp_max", "memory_used_bytes",
     "memory_used_bytes_max", "memory_capacity_bytes", "storage_used_bytes", "storage_capacity_bytes",
@@ -77,15 +80,59 @@ def usage_history(queryset, fields, range_name):
     }
 
 
+def _network_rates(point):
+    """The network fields of a point, from bytes a minute to bytes a second."""
+    rates = {}
+    for direction in ("received", "sent"):
+        for suffix in ("", "_max"):
+            value = point[f"bytes_{direction}{suffix}"] if point else None
+            rates[f"network_{direction}_bytes_per_second{suffix}"] = None if value is None else round(value / 60, 2)
+    return rates
+
+
+def deployment_usage_history(namespace, deployment_name, range_name):
+    """Usage and network traffic together. A point has nulls for what wasn't recorded at its time."""
+    of_deployment = {"namespace": namespace, "deployment": deployment_name}
+    history = usage_history(DeploymentUsage.objects.filter(**of_deployment), DEPLOYMENT_FIELDS, range_name)
+    network = usage_history(
+        DeploymentNetworkUsage.objects.filter(**of_deployment).exclude(
+            resolution=ResourceUsage.MINUTE, sampled_at__gt=timezone.now() - timedelta(minutes=1) - NETWORK_DELAY),
+        NETWORK_FIELDS, range_name,
+    )
+
+    def merge(time, usage, traffic):
+        return {
+            "time": time, **{field: usage[field] if usage else None for field in DEPLOYMENT_FIELDS},
+            **_network_rates(traffic),
+        }
+
+    usage_points = {point["time"]: point for point in history["points"]}
+    network_points = {point["time"]: point for point in network["points"]}
+    # all in UTC and in the same format, so they sort as text
+    history["points"] = [
+        merge(time, usage_points.get(time), network_points.get(time))
+        for time in sorted(usage_points.keys() | network_points.keys())
+    ]
+    latest = [answer["latest"] for answer in (history, network)]
+    times = [point["time"] for point in latest if point]
+    if times:
+        newest = max(times)
+        recent = [
+            point if point and datetime.fromisoformat(newest) - datetime.fromisoformat(point["time"]) <= timedelta(minutes=5)
+            else None for point in latest
+        ]
+        history["latest"] = merge(newest, *recent)
+    return history
+
+
 def _respond(request, queryset, fields):
     return JsonResponse(usage_history(queryset, fields, request.GET.get("range") or DEFAULT_RANGE))
 
 
 def deployment_history(request, namespace, deployment_name):
     # not checked against Kubernetes, so the history of a deleted deployment can still be read
-    return _respond(
-        request, DeploymentUsage.objects.filter(namespace=namespace, deployment=deployment_name), DEPLOYMENT_FIELDS,
-    )
+    return JsonResponse(
+        deployment_usage_history(namespace, deployment_name, request.GET.get("range") or DEFAULT_RANGE))
 
 
 def machine_history(request, machine_name):

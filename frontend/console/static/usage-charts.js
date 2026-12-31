@@ -9,6 +9,11 @@ window.UsageCharts = (() => {
   const BYTE_UNITS = [["TiB", KIB ** 4], ["GiB", KIB ** 3], ["MiB", KIB ** 2]];
   const REFERENCE_STYLE = { request: ["#8f8f8f", [4, 4]], limit: ["#d0453b", [3, 3]] };
 
+  const RATE_UNITS = [["GiB/s", KIB ** 3], ["MiB/s", KIB ** 2], ["KiB/s", KIB], ["B/s", 1]];
+  // The first series is a solid line in the text color, the second a dashed blue one.
+  const SERIES_STYLE = [["--app-accent-strong", "#18181b", []], ["--md-blue", "#3d6fa8", [5, 4]]];
+
+  const rateUnit = (bytes) => RATE_UNITS.find(([, size]) => bytes >= size) || RATE_UNITS[RATE_UNITS.length - 1];
   const byteUnit = (bytes) => BYTE_UNITS.find(([, size]) => bytes >= size) || BYTE_UNITS[BYTE_UNITS.length - 1];
 
   function format(unit, value) {
@@ -18,6 +23,10 @@ window.UsageCharts = (() => {
       const amount = number / size;
       return `${amount.toFixed(name !== "MiB" ? 2 : amount >= 100 ? 0 : 1)} ${name}`;
     }
+    if (unit === "bytes_per_second") {
+      const [name, size] = rateUnit(number);
+      return `${(number / size).toFixed(name === "B/s" ? 0 : 1)} ${name}`;
+    }
     if (unit === "percent") return `${number.toFixed(1)}%`;
     if (unit === "celsius") return `${number.toFixed(1)}°C`;
     return `${number.toLocaleString([], { maximumFractionDigits: 1 })} mCPU`;
@@ -26,7 +35,8 @@ window.UsageCharts = (() => {
   // The top of the axis, and how to write its labels. Four steps from 0 are always round.
   function axisFor(unit, highest) {
     if (unit === "percent") return { max: 100, title: "%", label: (value) => String(value) };
-    const [title, size] = unit === "bytes" ? byteUnit(highest) : [unit === "celsius" ? "°C" : "mCPU", 1];
+    const [title, size] = unit === "bytes" ? byteUnit(highest)
+      : unit === "bytes_per_second" ? rateUnit(highest) : [unit === "celsius" ? "°C" : "mCPU", 1];
     const raw = Math.max(highest / size, unit === "bytes" ? 0.01 : 1);
     const magnitude = 10 ** Math.floor(Math.log10(raw));
     const factor = [1, 2, 4, 8, 10].find((candidate) => raw / magnitude <= candidate + 1e-9);
@@ -50,6 +60,8 @@ window.UsageCharts = (() => {
   class Chart {
     constructor(options, id) {
       this.options = { references: [], ...options };
+      // all lines of the chart; `series` alone is one without a name
+      this.lines = options.lines || [{ key: options.series }];
       this.canvas = document.getElementById(options.canvas);
       this.view = { points: [], range: "1h", step: 60, history: false };
       this.hovered = null;
@@ -74,7 +86,7 @@ window.UsageCharts = (() => {
       this.canvas.addEventListener("keydown", (event) => this.key(event));
     }
 
-    value(point) { return point[this.options.series]; }
+    value(point, { key } = this.lines[0]) { return point[key]; }
 
     show(view) {
       const time = this.hovered?.time;
@@ -87,15 +99,18 @@ window.UsageCharts = (() => {
 
     describe() {
       const { points, range } = this.view;
-      const { label, unit, series } = this.options;
+      const { label, unit } = this.options;
       if (!points.length) {
         this.canvas.setAttribute("aria-label", `${label}, last ${range}: nothing recorded`);
         return;
       }
-      const highest = Math.max(...points.map((point) => point[`${series}_max`] ?? this.value(point)));
+      const values = this.lines.map((line) => {
+        const highest = Math.max(...points.map((point) => point[`${line.key}_max`] ?? this.value(point, line)));
+        return `${line.name ? `${line.name} ` : ""}now ${format(unit, this.value(points[points.length - 1], line))}, ` +
+          `peak ${format(unit, highest)}`;
+      });
       this.canvas.setAttribute("aria-label",
-        `${label}, last ${range}: now ${format(unit, this.value(points[points.length - 1]))}, ` +
-        `peak ${format(unit, highest)}. Use the arrow keys to read values.`);
+        `${label}, last ${range}: ${values.join("; ")}. Use the arrow keys to read values.`);
     }
 
     nearest(x) {
@@ -127,22 +142,23 @@ window.UsageCharts = (() => {
       const point = this.hovered;
       this.tooltip.hidden = !point;
       if (!point) return;
-      const { unit, series } = this.options;
-      const line = (name, value) => {
-        const row = document.createElement("div");
+      const { unit } = this.options;
+      const row = (name, value) => {
+        const element = document.createElement("div");
         const strong = document.createElement("strong");
         strong.textContent = value;
-        row.append(strong, ` ${name}`);
-        return row;
+        element.append(strong, ` ${name}`);
+        return element;
       };
       const when = document.createElement("div");
       when.textContent = timeText(point.time, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-      const peak = point[`${series}_max`];
-      this.tooltip.replaceChildren(
-        when,
-        line(peak == null ? "now" : "average", format(unit, this.value(point))),
-        ...(peak == null ? [] : [line("peak", format(unit, peak))]),
-      );
+      this.tooltip.replaceChildren(when, ...this.lines.flatMap((line) => {
+        const peak = point[`${line.key}_max`];
+        const value = format(unit, this.value(point, line));
+        // a point of one minute has nothing to average, so its peak is the same
+        if (line.name) return [row(peak > this.value(point, line) ? `${line.name}, peak ${format(unit, peak)}` : line.name, value)];
+        return [row(peak == null ? "now" : "average", value), ...(peak == null ? [] : [row("peak", format(unit, peak))])];
+      }));
       const x = this.x(point.time);
       const width = this.tooltip.offsetWidth;
       this.tooltip.style.left = `${x + 12 + width > this.canvas.clientWidth ? Math.max(0, x - 12 - width) : x + 12}px`;
@@ -168,7 +184,7 @@ window.UsageCharts = (() => {
       const height = canvas.clientHeight;
       if (!width) return;
       const { points, range, step } = this.view;
-      const { unit, series, references } = this.options;
+      const { unit, references } = this.options;
       const ratio = window.devicePixelRatio || 1;
       canvas.width = Math.round(width * ratio);
       canvas.height = Math.round(height * ratio);
@@ -179,13 +195,12 @@ window.UsageCharts = (() => {
       const styles = getComputedStyle(document.documentElement);
       const color = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
       const muted = color("--app-muted", "#737373");
-      const lineColor = color("--app-accent-strong", "#18181b");
       const surface = color("--app-surface", "#fff");
       const right = width - PADDING.right;
       const bottom = height - PADDING.bottom;
       const latest = points[points.length - 1];
       const axis = axisFor(unit, Math.max(
-        0, ...points.map((point) => this.value(point)), ...references.map(({ key }) => latest?.[key] || 0),
+        0, ...points.flatMap((point) => this.lines.map((line) => this.value(point, line) || 0)), ...references.map(({ key }) => latest?.[key] || 0),
       ));
       const y = (value) => bottom - Math.min(1, value / axis.max) * (bottom - PADDING.top);
       const stroke = (style, lineWidth, dash, path) => {
@@ -247,14 +262,24 @@ window.UsageCharts = (() => {
         });
         context.lineCap = "round";
       }
-      stroke(lineColor, 2, [], () => trace(series));
+      const lines = this.lines.map((line, index) => {
+        const [name, fallback, dash] = SERIES_STYLE[index];
+        return { ...line, color: color(name, fallback), dash };
+      });
+      for (const line of lines) {
+        context.lineCap = line.dash.length ? "butt" : "round";
+        stroke(line.color, 2, line.dash, () => trace(line.key));
+      }
 
       const dot = (point) => {
-        context.beginPath();
-        context.arc(this.x(point.time), y(this.value(point)), 4, 0, Math.PI * 2);
-        context.fillStyle = lineColor;
-        context.fill();
-        stroke(surface, 2, [], () => context.arc(this.x(point.time), y(this.value(point)), 5, 0, Math.PI * 2));
+        for (const line of lines) {
+          const at = [this.x(point.time), y(this.value(point, line) || 0)];
+          context.beginPath();
+          context.arc(...at, 4, 0, Math.PI * 2);
+          context.fillStyle = line.color;
+          context.fill();
+          stroke(surface, 2, [], () => context.arc(...at, 5, 0, Math.PI * 2));
+        }
       };
       for (const run of runs) if (run.length === 1) dot(run[0]); // a line needs two points
       dot(latest);

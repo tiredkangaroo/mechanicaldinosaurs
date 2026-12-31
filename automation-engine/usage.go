@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 // The watchers already read every deployment's and machine's resource usage, so the engine
 // also records it for the console's usage charts: one averaged row a minute each, rolled up
 // into hourly rows. The tables are DeploymentUsage and MachineUsage in console/models.py.
+// DeploymentNetworkUsage is written by the network log (netlog.go), but rolled up here.
 
 const (
 	minuteResolution = 60   // seconds a row covers
@@ -27,6 +29,8 @@ const (
 	usageRetryFor = time.Hour
 	rollupWindow  = 2 * time.Hour
 	rollupEvery   = 10 * time.Minute
+	// a machine that was offline still has its traffic of that time
+	networkRollupWindow = 24 * time.Hour
 )
 
 // DeploymentUsage is a deployment's usage summed over its pods, as the console reports it.
@@ -74,6 +78,10 @@ func wholeBytes(v float64) int64 { return int64(math.Round(v)) }
 type deploymentMinute struct {
 	namespace, deployment string
 	at                    time.Time
+}
+
+func (a deploymentMinute) compare(b deploymentMinute) int {
+	return cmp.Or(cmp.Compare(a.namespace, b.namespace), cmp.Compare(a.deployment, b.deployment), a.at.Compare(b.at))
 }
 
 type deploymentStats struct {
@@ -176,11 +184,11 @@ func (u *usageRecorder) run(ctx context.Context) {
 		}
 		// the first time, roll up everything there is, in case the engine stopped
 		// between writing minutes and rolling them up
-		since := time.Time{}
+		since, networkSince := time.Time{}, time.Time{}
 		if !lastRollup.IsZero() {
-			since = now.Add(-rollupWindow)
+			since, networkSince = now.Add(-rollupWindow), now.Add(-networkRollupWindow)
 		}
-		if err := rollupUsage(ctx, since); err != nil {
+		if err := rollupUsage(ctx, since, networkSince); err != nil {
 			slog.Warn("could not roll up resource usage, will try again", "error", err)
 			return
 		}
@@ -337,14 +345,32 @@ ON CONFLICT (machine, resolution, sampled_at) DO UPDATE SET
 	memory_capacity_bytes = excluded.memory_capacity_bytes,
 	storage_used_bytes = excluded.storage_used_bytes, storage_capacity_bytes = excluded.storage_capacity_bytes`
 
+// The newest minutes are left out because their traffic is still being collected.
+const rollupDeploymentNetwork = `
+INSERT INTO console_deploymentnetworkusage (
+	namespace, deployment, resolution, sampled_at, samples,
+	bytes_received, bytes_received_max, bytes_sent, bytes_sent_max
+)
+SELECT namespace, deployment, $1, date_trunc('hour', sampled_at, 'UTC'), sum(samples),
+	sum(bytes_received::numeric * samples) / sum(samples), max(bytes_received_max),
+	sum(bytes_sent::numeric * samples) / sum(samples), max(bytes_sent_max)
+FROM console_deploymentnetworkusage
+WHERE resolution = $2 AND sampled_at >= $3 AND sampled_at < now() - interval '140 seconds'
+GROUP BY 1, 2, 4
+ON CONFLICT (namespace, deployment, resolution, sampled_at) DO UPDATE SET
+	samples = excluded.samples,
+	bytes_received = excluded.bytes_received, bytes_received_max = excluded.bytes_received_max,
+	bytes_sent = excluded.bytes_sent, bytes_sent_max = excluded.bytes_sent_max`
+
 // rollupUsage recomputes the hourly rows from the minute rows, from the hour since is in.
 // Only whole hours of minute rows are ever deleted (pruneUsage), so an hour that still has
 // minute rows has all of them.
-func rollupUsage(ctx context.Context, since time.Time) error {
-	since = since.UTC().Truncate(time.Hour)
+func rollupUsage(ctx context.Context, since, networkSince time.Time) error {
 	return inUsageTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		for _, query := range []string{rollupDeploymentUsage, rollupMachineUsage} {
-			if _, err := tx.Exec(ctx, query, hourResolution, minuteResolution, since); err != nil {
+		for query, from := range map[string]time.Time{
+			rollupDeploymentUsage: since, rollupMachineUsage: since, rollupDeploymentNetwork: networkSince,
+		} {
+			if _, err := tx.Exec(ctx, query, hourResolution, minuteResolution, from.UTC().Truncate(time.Hour)); err != nil {
 				return err
 			}
 		}
@@ -354,7 +380,7 @@ func rollupUsage(ctx context.Context, since time.Time) error {
 
 func pruneUsage(ctx context.Context, now time.Time) error {
 	return inUsageTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		for _, table := range []string{"console_deploymentusage", "console_machineusage"} {
+		for _, table := range []string{"console_deploymentusage", "console_machineusage", "console_deploymentnetworkusage"} {
 			for resolution, before := range map[int]time.Time{
 				minuteResolution: now.UTC().Add(-minuteRetention).Truncate(time.Hour), // whole hours, for rollupUsage
 				hourResolution:   now.Add(-hourRetention),
