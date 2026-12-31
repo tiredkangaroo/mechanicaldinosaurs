@@ -6,15 +6,19 @@ So some things are kept out of reach, for superusers too:
 - What is in the audit log can't be changed.
 - Secrets are never shown, and neither are hashes of them. Any field whose name sounds like
   one is hidden, so a new table is safe by default.
+- Logs can't be changed either. What else is changed here is itself in the audit log, with
+  the values from before and after.
 - Users are changed on their own page, and keys and apps can only be deleted, because the
   rules in grants.py have to hold.
 """
 
+import hashlib
 import json
 import re
 from datetime import datetime
 
 from django import forms
+from django.conf import settings
 from django.apps import apps
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -22,14 +26,19 @@ from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, models, router, transaction
 from django.db.models.deletion import Collector, ProtectedError, RestrictedError
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils.http import urlencode
+from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_http_methods
 
 from . import audit
+from .admin_filters import field_filter, hide_secrets, json_contains, keep_secrets
+from .log_filters import conditions
+from .ops import OperationError
 
 PAGE_SIZE = 50
 SECRET = re.compile(r"password|secret|token|hash|encrypted|credential|private|session_data")
@@ -44,7 +53,8 @@ LOGINS = {
     "console.kubernetesclustersettings", "console.cloudflareaccountsettings", "console.emailsettings",
     "console.registrycredential",
 }
-READ_ONLY = {"console.auditlog", "admin.logentry", "auth.user", "console.useraccess"} | LOGINS
+LOGS = {"console.auditlog", "admin.logentry", "console.networklogentry"}
+READ_ONLY = {"auth.user", "console.useraccess"} | LOGS | LOGINS
 DELETE_ONLY = {
     "console.apikey", "console.oauthclient", "console.oauthtoken", "console.oauthauthorizationcode",
     "console.userinvite",
@@ -52,6 +62,7 @@ DELETE_ONLY = {
 NOTES = {
     "console.auditlog": "The audit log can't be changed.",
     "admin.logentry": "What was done in the Django admin, which these pages replaced. It can't be changed.",
+    "console.networklogentry": "The network log can't be changed. Entries are removed after 7 days.",
     "auth.user": "Users are changed on their own page.",
     "console.useraccess": "Permissions are changed on the user's own page.",
     **dict.fromkeys(LOGINS, "This is changed in Settings."),
@@ -61,6 +72,8 @@ NOTES = {
     "console.apikey": "Keys can't be changed here. Deleting one also deletes the keys it created.",
     "console.oauthclient": "Deleting an app also disconnects everyone who connected it.",
 }
+# fields that can only be changed together with another, so not in their own cell of the table
+NOT_IN_CELLS = {("console.machine", "hostport")}
 OTHER_TABLES = ("auth.user", "admin.logentry")
 
 
@@ -137,6 +150,7 @@ def _cell(record, field):
     if isinstance(value, datetime):
         return {"text": f"{value:%Y-%m-%d %H:%M:%S} UTC", "time": value.isoformat()}
     if isinstance(field, models.JSONField):
+        value = hide_secrets(value)
         return {"text": json.dumps(value, ensure_ascii=False, default=str), "json": json.dumps(
             value, ensure_ascii=False, indent=2, default=str)}
     if field.choices:
@@ -181,11 +195,33 @@ def _search(records, fields, search):
     for field in fields:
         if _is_secret(field):
             continue
-        if isinstance(field, (models.CharField, models.TextField, models.GenericIPAddressField, models.JSONField)):
+        if isinstance(field, models.JSONField):
+            matches |= json_contains(field, search)
+        elif isinstance(field, (models.CharField, models.TextField, models.GenericIPAddressField)):
             matches |= models.Q(**{f"{field.name}__icontains": search})
         elif field.primary_key and search.isascii() and search.isdigit() and len(search) < 19:
             matches |= models.Q(pk=int(search))
     return records.filter(matches) if matches else records.none()
+
+
+def _in_cells(model):
+    """The names of the fields that can be edited in the table."""
+    table = model._meta.label_lower
+    if not _can_change(table):
+        return set()
+    return {
+        name for name in _editable(model, adding=False)
+        if not _is_secret(model._meta.get_field(name)) and (table, name) not in NOT_IN_CELLS
+    }
+
+
+def _row(record, fields, in_cells):
+    table = record._meta.label_lower
+    cells = [{**_cell(record, field), "field": field.name, "editable": field.name in in_cells} for field in fields]
+    for field, cell in zip(fields, cells):
+        if field.primary_key:
+            cell["url"] = _record_url(table, record.pk)
+    return {"pk": record.pk, "cells": cells}
 
 
 @login_required
@@ -193,12 +229,21 @@ def _search(records, fields, search):
 def records(request, table):
     model = _model(table)
     fields = model._meta.concrete_fields
+    in_cells = _in_cells(model)
+    filters = {field.name: field_filter(field) for field in fields if not _is_secret(field)}
     found = model._default_manager.select_related(
         *(field.name for field in fields if isinstance(field, models.ForeignKey))
     )
     search = request.GET.get("q", "").strip().replace("\0", "")
     if search:
         found = _search(found, fields, search)
+    error = ""
+    try:
+        found = found.filter(conditions(request.GET, {name: matches for name, (_, matches) in filters.items()}))
+    except OperationError as problem:
+        error = problem.message
+        audit.annotate(request, error=error)
+        found = found.none()
     sort = request.GET.get("sort", "")
     # sorting by a secret would tell something about it
     if sort.removeprefix("-") not in {field.name for field in fields if not _is_secret(field)}:
@@ -207,7 +252,9 @@ def records(request, table):
         request.GET.get("page"))
 
     def link(**changes):
-        params = {"q": search, "sort": "" if sort == "-pk" else sort, **changes}
+        params = {
+            "q": search, "filters": request.GET.get("filters", ""), "match": request.GET.get("match", ""), "sort": "" if sort == "-pk" else sort, **changes,
+        }
         return f"?{urlencode({key: value for key, value in params.items() if value})}"
 
     return render(request, "admin_panel/table.html", {
@@ -222,24 +269,38 @@ def records(request, table):
             "url": "" if _is_secret(field) else link(sort=f"-{field.name}" if sort == field.name else field.name),
             "order": {field.name: "ascending", f"-{field.name}": "descending"}.get(sort, ""),
         } for field in fields],
-        "rows": [
-            {"pk": record.pk, "url": _record_url(table, record.pk), "cells": [_cell(record, field) for field in fields]}
-            for record in page
-        ],
+        "rows": [_row(record, fields, in_cells) for record in page],
+        "filters": [shown for shown, _ in filters.values()],
+        "narrowed": bool(search or request.GET.get("filters")),
+        "error": error,
+        "in_cells": bool(in_cells),
         "page": page,
         "previous_url": link(page=page.previous_page_number()) if page.has_previous() else "",
         "next_url": link(page=page.next_page_number()) if page.has_next() else "",
         "can_add": _can_add(model),
         "can_delete": table not in READ_ONLY,
-    })
+    }, status=400 if error else 200)
 
 
 class _JSONField(forms.JSONField):
-    """Indented, to be readable."""
+    """Indented, to be readable, and without the secrets in it, which are kept when it is saved."""
+
+    empty_values = [None, ""]  # [] and {} are values
+    stored = None  # what is in the database
 
     def prepare_value(self, value):
-        shown = super().prepare_value(value)
-        return shown if value is None or isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
+        if value is None or isinstance(value, str):
+            return super().prepare_value(value)
+        return json.dumps(hide_secrets(value), ensure_ascii=False, indent=2)
+
+    def clean(self, value):
+        return keep_secrets(super().clean(value), self.stored)
+
+    def has_changed(self, initial, data):
+        try:
+            return self.clean(data) != self.stored
+        except ValidationError:
+            return True
 
 
 def _form_field(field, **kwargs):
@@ -266,18 +327,68 @@ def _form_field(field, **kwargs):
     return form_field
 
 
-def _form(model, *, adding, data=None, instance=None):
-    names = _editable(model, adding=adding)
+def _form(model, *, adding, data=None, instance=None, only=None):
+    names = _editable(model, adding=adding) if only is None else [only]
     form_class = forms.modelform_factory(model, fields=names, formfield_callback=_form_field)
     initial = {
         field.name: "" for field in model._meta.concrete_fields if field.name in names and _is_secret(field)
     }
     form = form_class(data, instance=instance, initial=initial)
+    for name, form_field in form.fields.items():
+        if isinstance(form_field, _JSONField) and instance is not None:
+            form_field.stored = getattr(instance, name)
     for name in initial:
         form.fields[name].required = adding
         if adding:
             form.fields[name].widget.attrs["placeholder"] = ""
     return form
+
+
+def _check(form, table, *, adding):
+    """Whether it can be saved, by the rules of the table too."""
+    if not form.is_valid():
+        return False
+    if table == "console.machine" and not adding and "hostport" in form.changed_data and not form.cleaned_data["secret_key"]:
+        form.add_error("secret_key", "Enter the key again to change the address it is sent to.")
+    if table == "console.automation":
+        # the console's pages don't open without it
+        automation, expected = form.cleaned_data["json_data"], form.instance.automation_id
+        if not isinstance(automation, dict) or automation.get("id") != expected:
+            form.add_error("json_data", f'It must be an object with "id": "{expected}".')
+    return form.is_valid()
+
+
+def _json_changes(before, after, path=""):
+    """Where two values differ, without the values: they can have anything in them."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        keys = [*before, *(key for key in after if key not in before)]
+        pairs = [(f"{path}.{key}" if path else str(key), before.get(key), after.get(key)) for key in keys]
+    elif isinstance(before, list) and isinstance(after, list) and len(before) == len(after):
+        pairs = [(f"{path}[{at}]", *pair) for at, pair in enumerate(zip(before, after))]
+    else:
+        return [] if before == after else [path or "everything"]
+    return [change for name, old, new in pairs if old != new for change in _json_changes(old, new, name)]
+
+
+def _shorten(value):
+    text = value if value is None or isinstance(value, (bool, int, float)) else str(value)
+    return f"{text[:499]}…" if isinstance(text, str) and len(text) > 500 else text
+
+
+def _changes(form, model):
+    """For the audit log: each changed field from what to what."""
+    changes = {}
+    for name in form.changed_data:
+        field = model._meta.get_field(name)
+        before, after = form.initial.get(name), field.value_from_object(form.instance)
+        if _is_secret(field):
+            changes[name] = "changed"
+        elif isinstance(field, models.JSONField):
+            places = _json_changes(before, after)
+            changes[name] = {"changed": places[:20], **({"more": len(places) - 20} if len(places) > 20 else {})}
+        else:
+            changes[name] = {"from": _shorten(before), "to": _shorten(after)}
+    return changes
 
 
 def _save(form, model, *, adding):
@@ -319,10 +430,7 @@ def record(request, table):
             messages.error(request, "This table can't be changed.")
             return redirect(_record_url(table, pk))
         form = _form(model, adding=adding, data=request.POST, instance=found)
-        if table == "console.machine" and not adding and form.is_valid():
-            if "hostport" in form.changed_data and not form.cleaned_data["secret_key"]:
-                form.add_error("secret_key", "Enter the key again to change the address it is sent to.")
-        if form.is_valid():
+        if _check(form, table, adding=adding):
             try:
                 with transaction.atomic():
                     _save(form, model, adding=adding)
@@ -331,7 +439,7 @@ def record(request, table):
         if form.is_valid():
             saved = form.instance
             audit.annotate(
-                request, metadata={"fields": form.changed_data}, context={"record": str(saved), "pk": saved.pk},
+                request, metadata={"fields": form.changed_data, **({} if adding else {"changes": _changes(form, model)})}, context={"record": str(saved), "pk": saved.pk},
                 **({"action": "database.record_added", "description": f"Added a record of {table}: {saved}"} if adding else {}),
             )
             messages.success(request, "Added." if adding else "Saved.")
@@ -357,6 +465,76 @@ def record(request, table):
         "delete_url": "" if adding or table in READ_ONLY
         else f"{reverse('admin_delete', args=[table])}?{urlencode({'pk': pk})}",
     }, status=status)
+
+
+def _version(record, field):
+    """Tells whether a value was changed since; not the value, which can have a secret in it."""
+    value = json.dumps(field.value_from_object(record), default=str, sort_keys=True)
+    return hashlib.sha256(f"{settings.SECRET_KEY}:{value}".encode()).hexdigest()[:24]
+
+
+def _cell_form(model, field, record, data=None):
+    form = _form(model, adding=False, data=data, instance=record, only=field.name)
+    widget = {"aria-label": field.name}
+    if isinstance(field, models.BooleanField) and not field.null:
+        form.fields[field.name].widget = forms.Select(choices=[("True", "Yes"), ("False", "No")])
+    elif isinstance(field, models.DateTimeField):
+        # the browser shows it in its own time zone
+        value = getattr(record, field.name)
+        widget["data-time"] = value.isoformat() if value else ""
+    form.fields[field.name].widget.attrs.update(widget)
+    return form
+
+
+@login_required
+@never_cache
+@sensitive_post_parameters()
+@require_http_methods(["GET", "HEAD", "POST"])
+def cell(request, table):
+    """One value of the table: what it is edited with, and saving it."""
+    model = _model(table)
+    data = request.POST if request.method == "POST" else request.GET
+    name, pk = data.get("field", ""), data.get("pk", "")
+    audit.annotate(request, context={"record": pk[:200] or "none", "pk": pk[:200] or "none"})
+
+    def refuse(message, status):
+        audit.annotate(request, error=message, metadata={"fields": [name[:100]]})
+        return JsonResponse({"error": message}, status=status)
+
+    if name not in _in_cells(model):
+        return refuse("This can't be changed in the table.", 403)
+    field = model._meta.get_field(name)
+    try:
+        found = _find(model, pk)
+    except Http404:
+        return refuse("This record was deleted.", 404)
+    if request.method != "POST":
+        request.audit_skip = True  # the table, which shows the same, is what's in the audit log
+        return JsonResponse({"input": str(_cell_form(model, field, found)[name]), "version": _version(found, field)})
+
+    try:
+        with transaction.atomic():
+            found = model._default_manager.select_for_update().filter(pk=found.pk).first()
+            if found is None:
+                return refuse("This record was deleted.", 404)
+            audit.annotate(request, context={"record": str(found), "pk": found.pk})
+            if data.get("version") != _version(found, field):
+                return refuse("Something else changed this in the meantime. Press Escape and open it again.", 409)
+            form = _cell_form(model, field, found, data)
+            if not _check(form, table, adding=False):
+                return refuse(" ".join(message for messages_ in form.errors.values() for message in messages_), 400)
+            _save(form, model, adding=False)
+    except IntegrityError:
+        return refuse("The database refused this, because it conflicts with another record.", 400)
+    if form.has_changed():
+        audit.annotate(request, metadata={"fields": form.changed_data, "changes": _changes(form, model)})
+    else:
+        request.audit_skip = True
+    # the others too: some change by themselves
+    row = _row(_find(model, pk), model._meta.concrete_fields, _in_cells(model))
+    return JsonResponse({"cells": {
+        cell["field"]: render_to_string("admin_panel/cell.html", {"cell": cell}) for cell in row["cells"]
+    }})
 
 
 def _also_deleted(model, chosen):

@@ -147,6 +147,7 @@ ROUTES = {
     "admin_user": SUPERUSER,
     "admin_database": SUPERUSER,
     "admin_table": SUPERUSER,
+    "admin_cell": SUPERUSER,
     "admin_record": SUPERUSER,
     "admin_delete": SUPERUSER,
 }

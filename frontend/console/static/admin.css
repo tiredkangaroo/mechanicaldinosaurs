@@ -23,8 +23,30 @@
 .admin-records th a:hover, .admin-records th[aria-sort] a { color: var(--app-ink); }
 .admin-records .admin-value { max-width: 280px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admin-records input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
-.admin-search { display: flex; gap: 8px; margin: 14px 0; }
-.admin-search input[type="search"] { flex: 1; max-width: 340px; }
+.admin-records .admin-select { width: 16px; }
+.admin-records .admin-select input { display: block; }
+#table-region[aria-busy] { opacity: .6; }
+.admin-toolbar { margin-top: 14px; }
+.admin-toolbar .filter-panel { width: min(820px, 100%); }
+
+/* Tables that can be edited look like a spreadsheet */
+.admin-sheet { border: 1px solid var(--app-line); padding: 0; background: var(--app-surface); }
+.admin-sheet table { border-collapse: separate; border-spacing: 0; }
+.admin-sheet th, .admin-sheet td { height: 36px; border: 0; border-right: 1px solid var(--app-line); border-bottom: 1px solid var(--app-line); padding: 6px 10px; }
+.admin-sheet th { background: var(--app-surface-soft); }
+.admin-sheet tr > :last-child { border-right: 0; }
+.is-editable [data-editable] { cursor: cell; }
+.is-editable [data-editable]:focus-visible { outline: 2px solid var(--app-accent-strong); outline-offset: -2px; }
+.admin-sheet td.is-editing { padding: 0; vertical-align: top; cursor: auto; }
+.app-page .admin-sheet .is-editing > :is(input, select, textarea) {
+  width: 100%; min-width: max(var(--cell-width), 150px); min-height: 36px; display: block; border: 0; border-radius: 0; padding: 6px 10px;
+  outline: 2px solid var(--app-accent-strong); outline-offset: -2px; background-color: var(--app-surface); box-shadow: none; font-size: 13px;
+}
+.app-page .admin-sheet .is-editing > textarea { min-width: max(var(--cell-width), 420px); min-height: 220px; font-family: var(--font-mono); font-size: 12px; resize: both; }
+.app-page .admin-sheet .is-editing > [aria-invalid] { outline-color: var(--app-danger); }
+.admin-sheet .is-editing small { margin: 0; padding: 4px 10px 6px; }
+.admin-sheet .is-editing .admin-cell-error { max-width: 320px; color: var(--app-danger); white-space: normal; }
+.admin-sheet [hidden] { display: none; }
 .admin-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
 .admin-pages .list-row-meta { margin-right: auto; }
 

@@ -2,10 +2,14 @@
 (() => {
   // times in the browser's time zone
   const local = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
-  document.querySelectorAll("time[data-local]").forEach((time) => {
-    time.title = time.textContent;
-    time.textContent = local.format(new Date(time.dateTime));
-  });
+  function localTimes(root) {
+    root.querySelectorAll("time[data-local]").forEach((time) => {
+      delete time.dataset.local;
+      time.title = time.textContent;
+      time.textContent = local.format(new Date(time.dateTime));
+    });
+  }
+  localTimes(document);
 
   // superusers have every permission, so there is nothing to pick
   const superuser = document.querySelector("[data-superuser]");
@@ -21,9 +25,10 @@
     link.href += `?${new URLSearchParams({ filters: JSON.stringify(filters) })}`;
   });
 
-  const records = document.querySelector("[data-records]");
-  const all = records?.querySelector("[data-select-all]");
-  if (all) {
+  // picking the records of a table to delete
+  function selection(records) {
+    const all = records.querySelector("[data-select-all]");
+    if (!all) return;
     const boxes = [...records.querySelectorAll("[name=pk]")];
     const button = records.querySelector("[data-delete-selected]");
     const update = () => {
@@ -40,4 +45,6 @@
     boxes.forEach((box) => box.addEventListener("change", update));
     update();
   }
+
+  window.adminPage = { localTimes, selection };
 })();
