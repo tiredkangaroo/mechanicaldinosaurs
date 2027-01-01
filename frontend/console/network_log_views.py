@@ -24,8 +24,8 @@ from .ops import OperationError
 from .permissions import permission_map, request_permissions
 
 PAGE_SIZE = 100
-# the engine checks every machine every 10 seconds
-STALE_AFTER = timedelta(minutes=2)
+# the engine checks every machine once a minute
+STALE_AFTER = timedelta(minutes=3)
 SHOW_DROPPED_FOR = timedelta(hours=24)
 
 KINDS = (

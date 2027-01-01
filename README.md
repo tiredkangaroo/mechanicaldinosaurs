@@ -60,7 +60,7 @@ the engine polls the console for deployment state every 20 seconds and the daemo
 
 the engine also records resource usage in the background, from the same polls: CPU, memory and network traffic of every deployment, and CPU, temperature, memory and storage of every machine. it's saved to the database once a minute. the averages per minute are kept for a week, and averages and peaks per hour for 30 days. the charts on the deployment and machine pages show it. nothing is recorded while the engine isn't running, and a machine that's offline (or a cluster without metrics-server) shows up as a gap. network traffic comes from the same data as the [network log](#network-log), so it needs machines that support that. when you upgrade to a version with this, run `python manage.py migrate` first, then restart the console and then the engine.
 
-it also collects the [network log](#network-log) from the daemons.
+it also collects the [network log](#network-log) from the daemons, once a minute.
 
 after upgrading from the old automation format, run `python manage.py migrate` (it converts existing automations) and then restart the automation engine.
 

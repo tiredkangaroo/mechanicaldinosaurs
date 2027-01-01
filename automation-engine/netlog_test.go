@@ -39,7 +39,7 @@ func TestClusterNames(t *testing.T) {
 	})
 	var c clusterNames
 	now := time.Now()
-	c.refresh(now, []server.NetworkRecord{podRecord("u1")})
+	c.refresh(now)
 	if e := c.entry("box", podRecord("u1")); e.kind != "deployment" || e.name != "web" || e.Local || e.RemoteHost != "example.com" {
 		t.Errorf("got %+v", e)
 	}
@@ -52,13 +52,13 @@ func TestClusterNames(t *testing.T) {
 		t.Error("a cluster name is not local")
 	}
 
-	c.refresh(now.Add(time.Second), []server.NetworkRecord{podRecord("u2")})
+	c.refresh(now.Add(time.Second))
 	if calls != 1 {
 		t.Errorf("asked %d times within a poll", calls)
 	}
-	// a new pod is looked up at once, and one that is gone keeps its deployment
+	// a new pod is looked up in the next poll, and one that is gone keeps its deployment
 	answer = &clusterWorkloads{Pods: []podOwner{{UID: "u2", Kind: "pod", Namespace: "prod", Name: "job-1"}}}
-	c.refresh(now.Add(networkPollInterval), []server.NetworkRecord{podRecord("u2")})
+	c.refresh(now.Add(networkPollInterval))
 	if e := c.entry("box", podRecord("u2")); calls != 2 || e.kind != "pod" || e.name != "job-1" {
 		t.Errorf("after %d calls: got %+v", calls, e)
 	}
@@ -70,7 +70,7 @@ func TestClusterNames(t *testing.T) {
 	}
 	// without the console, what the daemon knows is used
 	answer = nil
-	c.refresh(now.Add(time.Hour), nil)
+	c.refresh(now.Add(time.Hour))
 	if e := c.entry("box", podRecord("u3")); e.kind != "pod" || e.name != "web-abc-x1" {
 		t.Errorf("got %+v", e)
 	}
@@ -98,6 +98,23 @@ func TestNetworkEntryKey(t *testing.T) {
 			t.Errorf("%s has the same key as %s", name, other)
 		}
 		seen[e.key("box")] = name
+	}
+}
+
+func TestMergeEntries(t *testing.T) {
+	entry := func(port uint16, count uint64, first, last int64) networkEntry {
+		e := networkEntry{NetworkRecord: podRecord("u1"), kind: kindDeployment, name: "web"}
+		e.Port, e.Connections, e.Sent, e.Received, e.FirstSeen, e.LastSeen = port, count, 10*count, 100*count, first, last
+		return e
+	}
+	rows := mergeEntries("box", []networkEntry{entry(443, 1, 20, 30), entry(80, 5, 1, 2), entry(443, 2, 10, 25), entry(443, 0, 40, 50)})
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows, want 2", len(rows))
+	}
+	for _, want := range []networkEntry{entry(443, 3, 10, 50), entry(80, 5, 1, 2)} {
+		if got := rows[want.key("box")]; got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
 	}
 }
 
@@ -139,7 +156,7 @@ func TestIdleDeployments(t *testing.T) {
 	stubWorkloads(t, func() (*clusterWorkloads, error) { return &clusterWorkloads{Pods: pods}, nil })
 	var n networkCollector
 	now := mustTime(t, "2026-12-24 10:05").UTC()
-	n.names.refresh(now, nil)
+	n.names.refresh(now)
 	n.sawPods("box", []server.NetworkRecord{podRecord("u1"), podRecord("u2")})
 
 	minutes := trafficMinutes{}
@@ -151,10 +168,18 @@ func TestIdleDeployments(t *testing.T) {
 	if again := n.addIdle("box", minutes, now.Add(15*time.Second)); !again.IsZero() {
 		t.Errorf("recorded the same minute twice")
 	}
+	// polls a little over a minute apart can skip a minute, but a long gap stays one
+	for gap, want := range map[time.Duration]int{2 * time.Minute: 2, time.Hour: 1} {
+		minutes = trafficMinutes{}
+		n.addIdle("box", minutes, now.Add(gap))
+		if _, ok := minutes[deploymentMinute{"prod", "web", now.Add(gap)}]; !ok || len(minutes) != want {
+			t.Errorf("after %v: got %+v, want %d minutes", gap, minutes, want)
+		}
+	}
 	pods = pods[1:] // scaled to zero
-	n.names.refresh(now.Add(2*workloadsMaxAge), nil)
+	n.names.refresh(now.Add(2 * networkPollInterval))
 	minutes = trafficMinutes{}
-	n.addIdle("box", minutes, now.Add(2*workloadsMaxAge))
+	n.addIdle("box", minutes, now.Add(2*networkPollInterval))
 	if len(minutes) != 0 {
 		t.Errorf("got %+v without pods", minutes)
 	}
@@ -203,9 +228,11 @@ func TestNetworkLogDatabase(t *testing.T) {
 		},
 		func() (*server.NetworkLog, error) {
 			later := record
-			later.Connections, later.Sent, later.Received = 0, 11, 1
-			later.FirstSeen, later.LastSeen = later.FirstSeen+500, later.LastSeen+9000
-			return &server.NetworkLog{Boot: "b1", Next: 4, Dropped: 7, Records: []server.NetworkRecord{later}}, nil
+			later.Connections, later.Sent, later.Received = 0, 5, 1
+			later.FirstSeen, later.LastSeen = later.FirstSeen+500, later.LastSeen+4000
+			last := later // of the same row, in the same answer
+			last.Sent, last.Received, last.LastSeen = 6, 0, record.LastSeen+9000
+			return &server.NetworkLog{Boot: "b1", Next: 4, Dropped: 7, Records: []server.NetworkRecord{later, last}}, nil
 		},
 		func() (*server.NetworkLog, error) { return nil, errors.New("connection refused") },
 		func() (*server.NetworkLog, error) {
