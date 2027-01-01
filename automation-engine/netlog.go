@@ -23,10 +23,11 @@ import (
 // console/models.py.
 
 const (
-	networkPollInterval = 10 * time.Second
+	// The daemons keep their records until the engine has them, so asking rarely loses
+	// nothing and spares the disk that the database is on.
+	networkPollInterval = time.Minute
 	networkRetention    = 7 * 24 * time.Hour
 	networkPruneEvery   = 10 * time.Minute
-	workloadsMaxAge     = time.Minute
 	maxNetworkRequests  = 20 // per machine at a time, to catch up after the engine was down
 
 	kindDeployment = "deployment"
@@ -79,19 +80,11 @@ type clusterNames struct {
 	routes          []tunnelRoute
 }
 
-// refresh asks the console again if the answer is old, or a record has a pod that isn't
-// in it, but not more than once in a poll.
-func (c *clusterNames) refresh(now time.Time, records []server.NetworkRecord) {
+// refresh asks the console again, once in a poll of all machines.
+func (c *clusterNames) refresh(now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	age := now.Sub(c.fetchedAt)
-	stale := age > workloadsMaxAge
-	for _, r := range records {
-		if _, ok := c.pods[r.Workload.PodUID]; r.Workload.PodUID != "" && !ok {
-			stale = stale || age >= networkPollInterval/2
-		}
-	}
-	if !stale {
+	if now.Sub(c.fetchedAt) < networkPollInterval/2 {
 		return
 	}
 	c.fetchedAt = now
@@ -165,6 +158,24 @@ func (e networkEntry) key(machine string) [16]byte {
 		e.Direction, e.Protocol, e.RemoteHost, e.RemoteIP, e.Port, e.Local, e.Tunnel, e.PublicHost,
 	})
 	return md5.Sum(data)
+}
+
+// mergeEntries adds up the entries that belong in the same row, so that each row is written
+// once. The daemon makes new records for a connection every few seconds.
+func mergeEntries(machine string, entries []networkEntry) map[[16]byte]networkEntry {
+	rows := make(map[[16]byte]networkEntry, len(entries))
+	for _, e := range entries {
+		key := e.key(machine)
+		if row, ok := rows[key]; ok {
+			e.Connections += row.Connections
+			e.Sent += row.Sent
+			e.Received += row.Received
+			e.FirstSeen = min(e.FirstSeen, row.FirstSeen)
+			e.LastSeen = max(e.LastSeen, row.LastSeen)
+		}
+		rows[key] = e
+	}
+	return rows
 }
 
 const insertNetworkEntry = `
@@ -247,7 +258,8 @@ type machinePods struct {
 }
 
 // addIdle adds nothing to the current minute of every deployment with a pod on the machine,
-// which makes a row for it. It reports the minute, or zero if that was already done.
+// which makes a row for it. Minutes that fell between two polls get one too, unless the last
+// poll was long ago. It reports the current minute, or zero if that was already done.
 func (n *networkCollector) addIdle(machine string, minutes trafficMinutes, now time.Time) time.Time {
 	minute := now.UTC().Truncate(time.Minute)
 	n.mu.Lock()
@@ -256,6 +268,10 @@ func (n *networkCollector) addIdle(machine string, minutes trafficMinutes, now t
 	if pods == nil || !pods.idleAt.Before(minute) {
 		return time.Time{}
 	}
+	from := minute
+	if minute.Sub(pods.idleAt) <= 3*networkPollInterval {
+		from = pods.idleAt.Add(time.Minute)
+	}
 	for uid := range pods.uids {
 		owner, running := n.names.running(uid)
 		if !running {
@@ -263,8 +279,10 @@ func (n *networkCollector) addIdle(machine string, minutes trafficMinutes, now t
 			continue
 		}
 		if owner.Kind == kindDeployment {
-			key := deploymentMinute{owner.Namespace, owner.Name, minute}
-			minutes[key] = minutes[key]
+			for at := from; !at.After(minute); at = at.Add(time.Minute) {
+				key := deploymentMinute{owner.Namespace, owner.Name, at}
+				minutes[key] = minutes[key]
+			}
 		}
 	}
 	return minute
@@ -338,18 +356,21 @@ func (n *networkCollector) collect(ctx context.Context, m Machine) error {
 			_, err = pool.Exec(ctx, saveNetworkProblem, m.Name, "unsupported", log.Problem, now)
 			return err
 		}
-		n.names.refresh(now, log.Records)
+		n.names.refresh(now)
 		if len(log.Records) > 0 {
 			n.names.refreshRoutes(now, log.Records)
 		}
 		n.sawPods(m.Name, log.Records)
 		minutes := trafficMinutes{}
+		entries := make([]networkEntry, len(log.Records))
+		for i, r := range log.Records {
+			entries[i] = n.names.entry(m.Name, r)
+			minutes.add(entries[i], now)
+		}
 		batch := &pgx.Batch{}
-		for _, r := range log.Records {
-			e := n.names.entry(m.Name, r)
-			minutes.add(e, now)
+		for key, e := range mergeEntries(m.Name, entries) {
 			batch.Queue(insertNetworkEntry,
-				e.key(m.Name), m.Name, e.kind, e.namespace, e.name, e.Workload.Detail, e.Direction == server.NetworkIn,
+				key, m.Name, e.kind, e.namespace, e.name, e.Workload.Detail, e.Direction == server.NetworkIn,
 				e.Protocol, e.RemoteHost, e.RemoteIP, int32(e.Port), e.Local, e.Ongoing,
 				int64(e.Connections), int64(e.Sent), int64(e.Received), time.UnixMilli(e.FirstSeen), time.UnixMilli(e.LastSeen),
 				e.Tunnel, e.PublicHost)

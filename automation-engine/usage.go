@@ -345,7 +345,8 @@ ON CONFLICT (machine, resolution, sampled_at) DO UPDATE SET
 	memory_capacity_bytes = excluded.memory_capacity_bytes,
 	storage_used_bytes = excluded.storage_used_bytes, storage_capacity_bytes = excluded.storage_capacity_bytes`
 
-// The newest minutes are left out because their traffic is still being collected.
+// The newest minutes are left out because their traffic is still being collected
+// (NETWORK_DELAY in console/usage_history.py).
 const rollupDeploymentNetwork = `
 INSERT INTO console_deploymentnetworkusage (
 	namespace, deployment, resolution, sampled_at, samples,
@@ -355,7 +356,7 @@ SELECT namespace, deployment, $1, date_trunc('hour', sampled_at, 'UTC'), sum(sam
 	sum(bytes_received::numeric * samples) / sum(samples), max(bytes_received_max),
 	sum(bytes_sent::numeric * samples) / sum(samples), max(bytes_sent_max)
 FROM console_deploymentnetworkusage
-WHERE resolution = $2 AND sampled_at >= $3 AND sampled_at < now() - interval '140 seconds'
+WHERE resolution = $2 AND sampled_at >= $3 AND sampled_at < now() - interval '190 seconds'
 GROUP BY 1, 2, 4
 ON CONFLICT (namespace, deployment, resolution, sampled_at) DO UPDATE SET
 	samples = excluded.samples,

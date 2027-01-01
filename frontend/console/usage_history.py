@@ -27,8 +27,8 @@ DEPLOYMENT_FIELDS = (
     "cpu_request_millicores", "cpu_limit_millicores", "memory_request_bytes", "memory_limit_bytes",
 )
 NETWORK_FIELDS = ("bytes_received", "bytes_received_max", "bytes_sent", "bytes_sent_max")
-# The engine collects a minute's traffic for a moment after it ended; until then it looks too low.
-NETWORK_DELAY = timedelta(seconds=80)
+# The engine collects traffic once a minute, so a minute looks too low until a while after it ended.
+NETWORK_DELAY = timedelta(seconds=130)
 MACHINE_FIELDS = (
     "cpu_percent", "cpu_percent_max", "cpu_temp", "cpu_temp_max", "memory_used_bytes",
     "memory_used_bytes_max", "memory_capacity_bytes", "storage_used_bytes", "storage_capacity_bytes",
